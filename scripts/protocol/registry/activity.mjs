@@ -548,20 +548,6 @@ export default [
     ],
   },
   {
-    cmd: 13226,
-    dir: 'S2C',
-    note: 'push 泰坦祝福新箱广播（{uid,playerInfo,x,y,endTime}；EventId 别名 TitanBlessTreasureRefresh）',
-    src: '',
-    fields: '',
-    usages: [
-      {
-        name: 'CMD_PUSH_GIFT',
-        feat: 'titan-blessing',
-        file: 'feats/activity/titan-blessing/constants.js',
-      },
-    ],
-  },
-  {
     cmd: 13227,
     dir: 'S2C',
     note: 'push 泰坦祝福本人领取到账（{reward,uuid}）',

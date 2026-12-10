@@ -70,7 +70,12 @@ export default [
 
   // ---- Node 侧：dashcam 服务（ESM）与构建脚本 ----
   {
-    files: ['dashcam/**/*.js', 'esbuild.config.mjs', 'scripts/**/*.mjs'],
+    files: [
+      'dashcam/**/*.js',
+      'extension/mail-gateway/{server,register-native-host}.mjs',
+      'esbuild.config.mjs',
+      'scripts/**/*.mjs',
+    ],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',

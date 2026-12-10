@@ -10,6 +10,7 @@ import './core/event.js';
 import './core/chat.js';
 import './feats/activity/floatcar/index.js';
 import './feats/activity/titan-blessing/index.js';
+import './feats/activity/activity-mail/index.js';
 import './feats/alliance/alliance-help/index.js';
 import './feats/activity/domain-treasure/index.js';
 import './feats/player/mine-cave/index.js';

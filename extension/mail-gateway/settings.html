@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QQ 邮箱配置 · PocketCC</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(160deg, #1c2433, #12161f);
+        color: #e8eef7;
+        font:
+          14px/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 540px;
+        margin: 0 auto;
+        padding: 32px 20px;
+      }
+      h1 {
+        font-size: 24px;
+        margin: 0 0 18px;
+      }
+      h2 {
+        font-size: 16px;
+        color: #cfe8ff;
+        margin: 0 0 12px;
+      }
+      section {
+        margin-bottom: 14px;
+        padding: 18px;
+        border: 1px solid #3c485b;
+        border-radius: 10px;
+      }
+      label {
+        display: block;
+        margin: 0 0 12px;
+      }
+      input,
+      button {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #56657c;
+        border-radius: 6px;
+      }
+      input {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        padding: 7px 9px;
+        background: #161d28;
+        margin-top: 4px;
+      }
+      button {
+        padding: 6px 12px;
+        cursor: pointer;
+        background: #263448;
+      }
+      button[type='submit'] {
+        background: #294f7b;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      input:focus-visible,
+      button:focus-visible {
+        outline: 2px solid #9ecbff;
+        outline-offset: 2px;
+      }
+      p {
+        margin: 8px 0;
+      }
+      code {
+        display: block;
+        padding: 8px;
+        background: #161d28;
+        border-radius: 6px;
+        overflow-wrap: anywhere;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .status {
+        color: #a4cfff;
+        min-height: 1.55em;
+      }
+      .error {
+        color: #ffb6a8;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>活动邮件提醒</h1>
+      <section aria-labelledby="mail-title">
+        <h2 id="mail-title">QQ 邮箱配置</h2>
+        <form id="mail-form" autocomplete="off">
+          <label>发件邮箱 <input id="mail-from" type="email" required /></label>
+          <label
+            >SMTP 授权码 <input id="mail-code" type="password" autocomplete="new-password"
+          /></label>
+          <label
+            >收件邮箱
+            <input id="mail-to" type="email" multiple required placeholder="多个地址用英文逗号分隔"
+          /></label>
+          <div class="actions">
+            <button type="submit" id="mail-save" disabled>保存配置</button>
+            <button type="button" id="mail-clear" disabled>清空配置</button>
+          </div>
+          <p class="status" id="mail-status" role="status"></p>
+        </form>
+      </section>
+      <section aria-labelledby="gateway-title">
+        <h2 id="gateway-title">本机 QQ 邮件网关</h2>
+        <p>首次部署时，在 Chrome 加载的扩展目录中注册启动器。</p>
+        <code>node mail-gateway/register-native-host.mjs</code>
+        <p class="status" id="gateway-status" role="status">正在检查网关…</p>
+        <div class="actions">
+          <button type="button" id="gateway-start" disabled>启动网关</button>
+          <button type="button" id="gateway-check">检查网关</button>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="settings.js"></script>
+  </body>
+</html>

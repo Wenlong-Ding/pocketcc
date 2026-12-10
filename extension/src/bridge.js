@@ -1,6 +1,10 @@
 // 隔离世界脚本：扩展中唯一能访问 chrome.* API 的地方。
 // MAIN world 的 boot.js 无法调用 chrome.storage，故通过 window.postMessage 代理读写。
+import { MAIL_MESSAGE } from '../mail-gateway/contract.mjs';
+import { ACTIVITY_MAIL_CONFIG_KEY } from './core/constants.js';
 import { NS } from './core/constants.js';
+
+const replyDirection = 'bridge->main';
 
 (() => {
   // 幂等守卫：同一 world 内 bridge 的 message 监听只允许绑定一次。
@@ -37,7 +41,7 @@ import { NS } from './core/constants.js';
      * @param {string} [error] 失败原因
      */
     const reply = (result, error) =>
-      window.postMessage({ __ns: NS, dir: 'bridge->main', id: msg.id, result, error }, '*');
+      window.postMessage({ __ns: NS, dir: replyDirection, id: msg.id, result, error }, '*');
     if (contextDead) {
       reply(undefined, 'extension context invalidated');
       return;
@@ -67,6 +71,35 @@ import { NS } from './core/constants.js';
     }
   }
 
+  /** @param {object} msg 活动事件或打开 QQ 邮箱设置的请求。 */
+  async function relayActivityMail(msg) {
+    const opening = msg.op === 'activity-mail-settings';
+    let status = 'bridge-unavailable';
+    try {
+      if (!contextDead) {
+        const reply = await chrome.runtime.sendMessage({
+          type: MAIL_MESSAGE,
+          action: opening ? 'open' : 'send',
+          kind: msg.kind,
+          eventId: msg.eventId,
+        });
+        status = reply?.status || 'failed';
+      }
+    } catch (error) {
+      if (isContextGone(error)) contextDead = true;
+    }
+    window.postMessage(
+      {
+        __ns: NS,
+        dir: replyDirection,
+        ev: opening ? 'activity-mail-settings-result' : 'activity-mail-result',
+        id: opening ? msg.id : undefined,
+        status,
+      },
+      '*',
+    );
+  }
+
   /**
    * background 升级状态广播 → MAIN（EVT.UPDATE_STATE 的载体）。
    * 只转发本命名协议关心的那一条，其余消息不响应（包括自己刚发出的请求的回执方向）。
@@ -74,7 +107,7 @@ import { NS } from './core/constants.js';
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || msg.type !== 'pcc-update-state') return undefined;
     window.postMessage(
-      { __ns: NS, dir: 'bridge->main', ev: 'update-state', state: msg.state },
+      { __ns: NS, dir: replyDirection, ev: 'update-state', state: msg.state },
       '*',
     );
     return undefined;
@@ -153,11 +186,18 @@ import { NS } from './core/constants.js';
       relayUpdate(msg);
       return;
     }
+    if (msg.op === 'activity-mail-settings' || msg.op === 'activity-mail-send') {
+      await relayActivityMail(msg);
+      return;
+    }
 
     const { id, op, key, value } = msg;
     let result;
     let error;
     try {
+      if (typeof key !== 'string' || key === ACTIVITY_MAIL_CONFIG_KEY) {
+        throw new Error('storage key is unavailable to the game page');
+      }
       if (op === 'get') {
         result = (await chrome.storage.local.get(key))[key];
       } else if (op === 'set') {
@@ -172,6 +212,6 @@ import { NS } from './core/constants.js';
     } catch (err) {
       error = String((err && err.message) || err);
     }
-    window.postMessage({ __ns: NS, dir: 'bridge->main', id, result, error }, '*');
+    window.postMessage({ __ns: NS, dir: replyDirection, id, result, error }, '*');
   });
 })();

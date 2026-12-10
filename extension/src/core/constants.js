@@ -21,3 +21,6 @@ export const NS = `pocketcc${CHAN_SUFFIX}`;
 
 /** @type {string} 存储键前缀的根段（core/player.js 在其后接 `u{uid}.` 组成完整命名空间） */
 export const STORAGE_ROOT = `pocketcc${CHAN_SUFFIX}`;
+
+/** @type {string} 仅扩展后台可通过消息读写的设备级邮箱配置，独立于游戏账号设置备份。 */
+export const ACTIVITY_MAIL_CONFIG_KEY = `${STORAGE_ROOT}.activityMail.credentials`;

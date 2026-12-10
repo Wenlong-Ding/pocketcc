@@ -391,4 +391,18 @@ export default [
       },
     ],
   },
+  {
+    cmd: 13226,
+    dir: 'S2C',
+    note: 'push 泰坦祝福新箱广播（{uid,playerInfo,x,y,endTime}；EventId 别名 TitanBlessTreasureRefresh）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_PUSH_GIFT',
+        feat: 'activity-push',
+        file: 'core/activity-push.js',
+      },
+    ],
+  },
 ];

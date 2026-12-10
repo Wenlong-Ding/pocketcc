@@ -103,6 +103,16 @@ for (const f of await readdir(distDir)) {
 
 // 4. assets 整体拷贝
 await cp(`${root}extension/assets`, `${outDir}/assets`, { recursive: true });
+await mkdir(`${outDir}/mail-gateway`, { recursive: true });
+for (const file of [
+  'contract.mjs',
+  'server.mjs',
+  'settings.html',
+  'settings.js',
+  'register-native-host.mjs',
+]) {
+  await cp(`${root}extension/mail-gateway/${file}`, `${outDir}/mail-gateway/${file}`);
+}
 
 // 5. manifest：version 以构建版本覆写（单一真相源仍是根 package.json），name 按通道覆写。
 //    名字与 ID 无关（ID 只由 key 派生），改名字不会换实例；tracked 那份写「（开发版）」，因为那个目录就是 dev 实体。

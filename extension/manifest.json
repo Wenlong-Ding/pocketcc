@@ -10,6 +10,7 @@
     "128": "assets/icon.png"
   },
   "permissions": ["storage", "unlimitedStorage", "scripting", "activeTab", "alarms"],
+  "optional_permissions": ["nativeMessaging"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*",

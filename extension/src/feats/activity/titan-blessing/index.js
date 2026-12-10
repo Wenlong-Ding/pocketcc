@@ -60,12 +60,12 @@ import { bus, EVT } from '../../../core/bus.js';
 
 import {
   CMD_PUSH_ONE_ACTIVITY,
-  CMD_PUSH_GIFT,
   CMD_PUSH_REWARD_GET,
   CMD_PUSH_GIFT_CLEAR,
   CMD_HERO_EQUIP_WISH_FIND_BOX,
   CMD_GET_ACTIVITY_DATA,
 } from './constants.js';
+import { CMD_PUSH_GIFT } from '../../../core/activity-push.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=TITAN_BLESSING） */
 const log = createLog('TITAN_BLESSING');

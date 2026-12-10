@@ -56,6 +56,10 @@
         }
 
         .head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
             font-size: 14px;
             font-weight: 600;
             letter-spacing: 0.5px;
@@ -69,6 +73,21 @@
             font-weight: 400;
             opacity: 0.6;
             letter-spacing: 1.5px;
+        }
+
+        .mail-settings {
+            padding: 4px 9px;
+            border: 1px solid var(--line-strong);
+            border-radius: 6px;
+            color: var(--accent);
+            background: var(--fill);
+            font-size: 12px;
+            text-decoration: none;
+        }
+
+        .mail-settings:hover,
+        .mail-settings:focus-visible {
+            border-color: var(--focus);
         }
 
         /* 状态行：与面板 .pc-world 胶囊同款底/描边，只换圆角为方卡 */
@@ -264,7 +283,10 @@
 </head>
 
 <body>
-    <div class="head">登录凭证<span class="sub">导入 / 导出</span></div>
+    <div class="head">
+        <span>登录凭证<span class="sub">导入 / 导出</span></span>
+        <a class="mail-settings" href="../mail-gateway/settings.html" target="_blank" rel="noopener">QQ 邮箱配置</a>
+    </div>
     <div class="status" id="status">正在探测游戏页…</div>
 
     <div class="sec">

@@ -1,9 +1,10 @@
 /**
  * pocketcc background service worker（MV3）
- * 两条职责：
+ * 扩展后台职责：
  *   1. 代 bridge(ISOLATED) 向本地 dashcam 接收器发 POST，把录制报文与扩展日志落盘（报文只过路，写盘由 dashcam 工程负责）；
  *   2. 升级通道状态机：拉 latest.json、下远程体、验签、写全局缓存，并把状态广播给壳/远程体/面板。
- * 两件事都放这里而非 content/MAIN：service worker 用扩展自有源 + manifest host_permissions，
+ *   3. 活动邮件：扩展自有设置页管理 SMTP 配置，后台代活动提醒调用本机网关。
+ * 出网放在这里：service worker 用扩展自有源 + manifest host_permissions，
  * 不受游戏页 connect-src 与 https→http 混合内容限制，是绕开页面 CSP 的最干净出网口。
  * 判据全在 core/update.js（纯函数、可离线单测），本文件只做 I/O、状态持有与定时。
  * 状态机六态：unconfigured → idle → checking → uptodate | ready | failed；locked/autoCheck 为正交的用户开关位。
@@ -34,6 +35,8 @@ import {
   tagsFor,
   verifyIntegrity,
 } from './core/update.js';
+import { MAIL_MESSAGE } from '../mail-gateway/contract.mjs';
+import { handleActivityMail } from './mail-background.js';
 
 /** @type {string} 定时复检的 alarm 名（MV3 SW 会被回收，只能用 alarms，不能用 setInterval） */
 const ALARM = 'pcc-update';
@@ -523,7 +526,13 @@ function wakeCheck(opts) {
     .catch((e) => console.info('[pocketcc bg] wake check skipped:', why(e)));
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === MAIL_MESSAGE) {
+    handleActivityMail(msg, sender)
+      .then(sendResponse)
+      .catch(() => sendResponse({ status: 'failed' }));
+    return true;
+  }
   if (msg && (msg.type === 'dashcam-flush' || msg.type === 'dashcam-log-flush')) {
     // 异步回执：return true 保持端口；失败/无接收器回 err 仅供诊断，bridge 侧已忽略、不阻断录制。
     ingest(msg)

@@ -58,6 +58,7 @@ import { payloadOf } from '../../../core/net-payload.js';
 import { march } from '../../../core/march.js';
 import { item } from '../../../core/item.js';
 import { createDailyLedger } from '../../../core/daily-stats.js';
+import { FLOATS, readParadeShare } from '../../../core/activity-push.js';
 
 import {
   CMD_FLOAT_PARADE_QUERY_CAN_REWARD_BAG,
@@ -66,9 +67,6 @@ import {
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=FLOAT_CAR） */
 const log = createLog('FLOAT_CAR');
-
-/** @type {number} ChatShareLinkType.PARADE_FLOAT_MARCH_SHARE，花车行军分享卡（llm.t），卡片只带 marchId + expirationTime，不带坐标 */
-const SHARE_LINK_PARADE_FLOAT_MARCH = 38;
 
 /** @type {number} 每箱摊到的窗口秒数：真机三点吻合（1 箱=180s / 2 箱=360s / 8 箱=1440s） */
 const BOX_WINDOW_SEC = 180;
@@ -97,21 +95,6 @@ const ERR_QUEUE_FULL = 'world_130516';
  * 902 拒绝载荷里"发得太频繁"的限流文案键（march_time_control_info001）：走 per-key 指数退避专路。
  */
 const ERR_RATE_LIMIT = 'march_time_control_info001';
-
-/**
- * 花车活动配置表：DROP（投放/查询用）与 GET（派遣用）是**配对关系**，必须成对写死。
- * 源码里三组恰好都是 +1（256/257 芯片祝福、285/286 圣诞弹珠、287/288 新年弹珠），
- * 但那是命名约定不是推导依据，禁止写成 dropType + 1。
- * @type {object[]}
- */
-const FLOATS = [
-  { id: 'CHIP_BLESSING', label: '芯片祝福', dropType: 256, getType: 257 },
-  { id: 'NEWYEAR2026_PINBALL', label: '2026新年弹珠', dropType: 287, getType: 288 },
-];
-
-/** @type {Object<number,object>} dropType → 配置项；聊天卡 extra.marchType 与 8852 请求都只认 DROP 值，故以它建索引 */
-const FLOAT_BY_DROP = {};
-for (var i = 0; i < FLOATS.length; i++) FLOAT_BY_DROP[FLOATS[i].dropType] = FLOATS[i];
 
 /** @type {Object<number,boolean>} getType 集合副本：MarchTools 符号缺失时的活动行军归属回退判据 */
 var GET_TYPE_FALLBACK = {};
@@ -628,24 +611,9 @@ async function scheduleSlotFree(getType) {
  * @returns {object|null} {floatId, marchId, dropType, getType, tSec, expSec} 或 null
  */
 function parseParadeShare(msg) {
-  if (!msg || typeof msg !== 'object') return null;
-  if (typeof msg.m !== 'string' || msg.m.indexOf('link') !== 0) return null;
-  if (msg.llm == null || msg.llm === '') return null;
-
-  var payload = msg.llm;
-  if (typeof payload === 'string') {
-    try {
-      payload = JSON.parse(payload);
-    } catch (err) {
-      return null;
-    }
-  }
-  if (!payload || payload.t !== SHARE_LINK_PARADE_FLOAT_MARCH) return null;
-
-  var extra = payload.extra;
-  if (!extra) return null;
-  var float = FLOAT_BY_DROP[extra.marchType];
-  if (!float) return null;
+  var share = readParadeShare(msg);
+  if (!share) return null;
+  var { float, extra } = share;
 
   // 64 位 id 只能以 string 流转，禁止 Number()
   var marchId = extra.marchId != null && extra.marchId !== '' ? String(extra.marchId) : '';

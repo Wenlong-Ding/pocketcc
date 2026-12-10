@@ -131,6 +131,7 @@ export const MENU = [
       },
       { id: 'titanBlessing', kind: 'feature', label: '泰坦祝福', showFields: true },
       { id: 'floatCar', kind: 'feature', label: '花车空投', showFields: true },
+      { id: 'activityMail', kind: 'feature', label: '活动邮件提醒', showFields: true },
       { id: 'launchSilo', kind: 'feature', label: '占领发射井', showFields: true },
       { id: 'secretRealm', kind: 'feature', label: '异能秘境', showFields: true },
       { id: 'csHunt', kind: 'feature', label: '夺宝奇兵', showFields: true },
