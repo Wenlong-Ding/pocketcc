@@ -82,6 +82,7 @@ const replyDirection = 'bridge->main';
           action: opening ? 'open' : 'send',
           kind: msg.kind,
           eventId: msg.eventId,
+          serverId: msg.serverId,
         });
         status = reply?.status || 'failed';
       }

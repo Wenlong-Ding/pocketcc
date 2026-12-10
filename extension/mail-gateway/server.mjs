@@ -53,6 +53,26 @@ function base64(text) {
   return Buffer.from(text, 'utf8').toString('base64');
 }
 
+/** @param {string} subject 邮件主题，按完整 Unicode 字符分段编码。 */
+function encodeSubject(subject) {
+  // 42 字节编码后最多 56 个字符，连同 MIME 标记和 Subject: 前缀不超过 78 列。
+  const words = [];
+  let word = '';
+  let bytes = 0;
+  for (const char of subject) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > 42) {
+      words.push(word);
+      word = '';
+      bytes = 0;
+    }
+    word += char;
+    bytes += size;
+  }
+  words.push(word);
+  return words.map((part) => `=?UTF-8?B?${base64(part)}?=`).join('\r\n ');
+}
+
 /** @param {{from:string,to:string[],subject:string,text:string}} options SMTP DATA 内容。 */
 function mailData({ from, to, subject, text }) {
   const body = base64(text)
@@ -61,7 +81,7 @@ function mailData({ from, to, subject, text }) {
   return [
     `From: <${from}>`,
     `To: ${to.map((recipient) => `<${recipient}>`).join(', ')}`,
-    `Subject: =?UTF-8?B?${base64(subject)}?=`,
+    `Subject: ${encodeSubject(subject)}`,
     `Date: ${new Date().toUTCString()}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',

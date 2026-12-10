@@ -165,10 +165,12 @@ export async function handleActivityMail(message, sender, browser = chrome, requ
       ? `${message.kind}:${message.eventId}`
       : '';
   const receivedAt = new Date().toLocaleString('zh-CN', { hour12: false });
+  const { serverId } = message;
+  const prefix = Number.isSafeInteger(serverId) && serverId > 0 ? `[S${serverId}] ` : '';
   const status = await contactGateway(request, '/send-email', {
     ...settings,
     eventId,
-    subject: `PocketCC ${label}`,
+    subject: `${prefix}PocketCC ${label}`,
     text: `收到新的${label}。\n收到时间 ${receivedAt}`,
   });
   return { status };

@@ -4,6 +4,7 @@
  */
 import { CMD_PUSH_GIFT, readParadeShare } from '../../../core/activity-push.js';
 import { NS } from '../../../core/constants.js';
+import { worldMap } from '../../../core/game-api.js';
 import { createLog } from '../../../core/log.js';
 import { logCollectApi } from '../../../core/log-collect.js';
 import { reactor } from '../../../core/reactor.js';
@@ -22,6 +23,14 @@ let settingsRequestSequence = 0;
 /** @param {object} message 通往扩展后台的通知或设置操作。 */
 function post(message) {
   window.postMessage({ __ns: NS, dir: 'main->bridge', ...message }, window.location.origin);
+}
+
+/**
+ * @param {string} kind 活动类型
+ * @param {string} eventId 通知键
+ */
+function sendNotification(kind, eventId) {
+  post({ op: 'activity-mail-send', kind, eventId, serverId: worldMap.serverId() });
 }
 
 /** 等待扩展确认打开。旧桥接脚本和失效的扩展上下文也要给出恢复提示。 */
@@ -73,7 +82,7 @@ function onChatPush(msg) {
   } else if (msg.seq != null && msg.t != null) {
     eventId = JSON.stringify(['seq', msg.c, String(msg.seq), msg.t]);
   }
-  post({ op: 'activity-mail-send', kind: share.float.id, eventId });
+  sendNotification(share.float.id, eventId);
 }
 
 /** @param {object} ev 已解包的 13226 新箱广播。 */
@@ -85,7 +94,7 @@ function onGiftPush(ev) {
     x != null && y != null && endTime != null
       ? JSON.stringify(['gift', String(x), String(y), String(endTime)])
       : '';
-  post({ op: 'activity-mail-send', kind: 'titan', eventId });
+  sendNotification('titan', eventId);
 }
 
 /** @param {MessageEvent} event 只接收扩展后台返回的固定失败类型。 */
