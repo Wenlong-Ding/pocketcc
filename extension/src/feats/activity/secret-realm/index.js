@@ -25,7 +25,7 @@
  *   • shop.js 商店补货：**低保（type3 跨店限量箱）为系统默认前置闸——无面板开关、与自动驾驶/清单勾选无关、
  *     队长队员同权**：到店先买低保，晶块不够买低保时本轮商店什么都不买；买到（或全场额度尽）后才轮到
  *     补货清单（#grabType3 只由前置闸调用）。补货项＝条目 shop=1 的道具；香肠 41011 恒补到 10（#grabSausage，
- *     仅自动驾驶开启时）；补货总闸＝清单任一行勾了「店」或自动驾驶开启（低保闸不受总闸限制）。
+ *     与自动驾驶解耦：停店即买）；补货总闸＝清单任一行勾了「店」/自动驾驶开启/香肠低于目标（低保闸不受总闸限制）。
  *     **只在队伍已停靠 161 商店点（marchState=ARRIVED）时买货**，本引擎绝不开车，到店由 pilot kickShop 叫醒；
  *     到店先 8540 拉货单（每次到店只一次——8540 重查会把本店非 type3 货位的 getTime 归零），再逐项 8542 买；
  *     货行买完（`_lastNum=0`）而 T 未达时发 8543 刷新（每次扣 1 个 41010，dataConfig 3029 预检，余额耗尽即停）；
@@ -103,7 +103,7 @@ var engines = {
   team: null,
 };
 /**
- * 终局闩（大BOSS 死局→奖励弹窗 hold→最后一趟商店→本场收场）的**模块级**快照：
+ * 终局闩（大BOSS 死局→奖励弹窗 hold→本场收场）的**模块级**快照：
  *   `{fb, phase, until}`（fb=fightBeginTime 毫秒）。pilot 每次相位转场经 env.noteMatchOver 写穿；
  *   放模块级而非引擎实例：pause/resume/开关翻转会重建引擎（run 重跑），实例态会丢——
  *   用户拍板「大BOSS 死后哪怕再勾启用也不复活」，闩必须活过引擎重建；换场 fb 不同自然失效。
@@ -914,6 +914,13 @@ function run(ctx) {
       if (t && typeof t.kick === 'function') t.kick();
     });
   }
+  // 商店计划倒计时：面板只读行需要每秒重算（面板关着时 core 侧 EVT.UI_REFRESH 早退，无 DOM 开销）。
+  //   只在自动驾驶开着且身处秘境时播报，其余时段这一拍直接返回；句柄由 reactor 托管、pause 自动清。
+  ctx.setInterval(function () {
+    if (!modCfg.drive || !modCfg.drive.enabled) return;
+    if (!realmActive()) return;
+    bus.emit(EVT.UI_REFRESH);
+  }, 1000);
   log.info(
     'started (item overrides=%d, buff classes=%d, boss=%s/%s, stone=%s, shop=%s, drive=%s/wild=%s/boss=%s/petLevel=%d).',
     Object.keys(modCfg.pickItems).length,
@@ -1163,6 +1170,24 @@ reactor.register({
       label: '自动驾驶（异能井/商店/BOSS）',
       section: '自动驾驶',
       hint: '默认关（风险最高）：开启后自动驾驶统一决定去向——受击逃营帐、BOSS 窗上平台、缺料去商店、空闲巡航资源/掉落箱。仅队长生效。',
+    },
+    {
+      key: '_shopPlan',
+      type: 'text',
+      label: '商店计划',
+      section: '自动驾驶',
+      showIf: function (cfg) {
+        return !!(cfg && cfg.driveEnabled);
+      },
+      get: function () {
+        try {
+          const e = engines.drive;
+          return e && typeof e.shopPlanText === 'function' ? e.shopPlanText() : '—';
+        } catch (err) {
+          return '—';
+        }
+      },
+      hint: '下一趟去商店的计划与倒计时：去店中 / 在店补货剩余 / 距大BOSS前商店勤务 / 距下次巡店 / 冷却 / 香肠缺口（空闲即去）。大BOSS 死后改为回商店待命（安全区），不再采购。',
     },
     {
       key: 'driveWildEngage',
