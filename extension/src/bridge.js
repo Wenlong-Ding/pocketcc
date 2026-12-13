@@ -99,6 +99,7 @@ import { NS } from './core/constants.js';
         chrome.runtime.sendMessage(
           {
             type: 'dashcam-flush',
+            port: msg.port,
             url: msg.url,
             session: msg.session,
             ndjson: msg.ndjson,
@@ -129,6 +130,7 @@ import { NS } from './core/constants.js';
         chrome.runtime.sendMessage(
           {
             type: 'dashcam-log-flush',
+            port: msg.port,
             url: msg.url,
             run: msg.run,
             uid: msg.uid,
