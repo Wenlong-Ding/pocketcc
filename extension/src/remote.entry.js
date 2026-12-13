@@ -33,6 +33,7 @@ import './feats/cq26/wl-beast/index.js';
 import './feats/activity/mask-dance/index.js';
 import './feats/activity/super-value-gift/index.js';
 import './feats/player/auto-farm/index.js';
+import './feats/player/gather-preset/index.js';
 import './feats/player/auto-hunt/index.js';
 import './feats/player/fear-star-rally/index.js';
 import './feats/player/radar-task/index.js';
