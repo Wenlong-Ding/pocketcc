@@ -439,6 +439,16 @@ export const CAPS = {
     var m = game.get('PresetMarchController');
     return !!(m && m.default && m.default.instance);
   },
+  // 采集编队本地托管（feats/player/gather-preset）：PresetMarchController 实例与其采集数据对象在场
+  gatherPreset: () => {
+    var m = game.get('PresetMarchController');
+    var inst =
+      m &&
+      ((m.default && m.default.instance) ||
+        m.instance ||
+        (m.PresetMarchController && m.PresetMarchController.instance));
+    return !!(inst && inst._gatherPresetMarchData);
+  },
   heroController: () => !!game.get('HeroController'),
   mechaController: () => !!game.get(SYM.modules.mechaCtrl),
   // 一键领取（TaskRelax）重装母舰子玩法闸依赖；软依赖（'?'）——subpack2 未接管时 isOpenFunc 不可用，该子玩法按未开降级
