@@ -1131,6 +1131,19 @@ reactor.register({
       hint: '从开战时刻起延迟多少分钟发「出发」（0~60，默认 0=开战立即发）。',
     },
     {
+      key: '_teamGo',
+      type: 'text',
+      label: '出发状态',
+      section: '自动组队',
+      showIf: function (cfg) {
+        return !!(cfg && cfg.teamAutoGo);
+      },
+      get: function () {
+        return TeamEngine.goStatusText();
+      },
+      hint: '自动出发的最近结果：成功、被拒后重试中还剩几次、或已停止重试请手动出发（含服务端文案与时刻）。',
+    },
+    {
       key: 'pickItems',
       type: 'itemlist',
       label: '持有清单',
