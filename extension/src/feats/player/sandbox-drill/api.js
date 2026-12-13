@@ -3,8 +3,12 @@
  *
  * 静默模式：不打开任何游戏面板、不读写 CurBattleData，挑战正文由扩展自己组：
  *   armyListNew / heroList / formationV2 / extraArmy 走 core/battle.js 的预设装载与重算
- *   （与快捷攻击同源，每格兵数由游戏 MarchStorageController 实时校准），
+ *   （每格兵数由游戏 MarchStorageController 实时校准），
  *   type 为用户配置的霸主军类别（101 陆 / 201 海 / 301 空），challenge 恒 0（普通挑战）。
+ * 口径：arena PVE 是快照战斗，出征队列**不排除已外派单位**——原生面板取兵走
+ *   getAttackerMyArmys(!1,!1)（Normal 即收，不看 March），英雄选择器因 ARENA_PVE_BATTLE 属
+ *   enableAllHeroBattleTypes 取 getHeroAll（含行军中）；重算对应 checkMarch=false。
+ *   故必须 adjust({ignoreMarched:true})：否则全员在外时每格被剔光 → 被判 empty-army/empty-heroes 而不打。
  *   报文逐键对齐真实录制（dashcam 20261130T153313 seq=18280）：
  *   {armyListNew,heroList,type,challenge,formation,formationV2[,extraArmy]}。
  *
@@ -41,7 +45,7 @@ export const sandboxArena = {
     var enemyType = (c && Number(c.enemyType)) || 101;
     var data;
     try {
-      data = new Battle().plan().preset(preset).adjust().build();
+      data = new Battle().plan().preset(preset).adjust({ ignoreMarched: true }).build();
     } catch (e) {
       log.warn('sandbox build threw: %s', e && e.message);
       return { ok: false, reason: 'build-threw' };

@@ -154,15 +154,30 @@ test('配置的霸主类别与预设号进入挑战正文', async () => {
   spec.configure({ presetIndex: 1, enemyType: 101 });
 });
 
-test('time=0 且 attempts=0：短重查 3 次后落日戳', async () => {
+test('time=0 且 attempts=0：短重查 3 次（约 90s）仍为 0 才判已满', async () => {
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   assert.equal(await feat.cycleRun(), 30000);
   assert.equal(await feat.cycleRun(), 30000);
+  assert.equal(await feat.cycleRun(), 30000);
   assert.ok((await feat.cycleRun()) > 0);
-  assert.equal(stamps.get('sandboxDrill.resolved').resetTs, nextReset());
   assert.deepEqual(
     sent.map((s) => s.cmd),
-    [1661, 1661, 1661],
+    [1661, 1661, 1661, 1661],
+  );
+  sent = [];
+  assert.ok((await feat.cycleRun()) > 0);
+  assert.equal(sent.length, 0);
+});
+
+test('time=0 且 attempts=0：滞后恢复后正常挑战、不判已满', async () => {
+  respond = () => ({ ok: true, code: 0, data: { time: 0 } });
+  assert.equal(await feat.cycleRun(), 30000);
+  assert.equal(await feat.cycleRun(), 30000);
+  respond = () => ({ ok: true, code: 0, data: { time: 5 } });
+  assert.equal(await feat.cycleRun(), 5000);
+  assert.deepEqual(
+    sent.map((s) => s.cmd),
+    [1661, 1661, 1661, 3223],
   );
 });
 
@@ -174,11 +189,13 @@ test('time=0 且 attempts>0：真正完成，落日戳', async () => {
   await feat.cycleRun();
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   assert.ok((await feat.cycleRun()) > 0);
-  assert.equal(stamps.get('sandboxDrill.resolved').resetTs, nextReset());
   assert.deepEqual(
     sent.map((s) => s.cmd),
     [1661, 3223, 1661],
   );
+  sent = [];
+  assert.ok((await feat.cycleRun()) > 0);
+  assert.equal(sent.length, 0);
 });
 
 test('CODE_NOT_SENT/畸形应答：不挑战、不落成功日戳', async () => {
@@ -191,6 +208,17 @@ test('CODE_NOT_SENT/畸形应答：不挑战、不落成功日戳', async () => 
     sent.map((s) => s.cmd),
     [1661, 1661],
   );
+});
+
+test('跨日短重查中的瞬态失败不消耗重试次数', async () => {
+  respond = () => ({ ok: false, code: CODE_NOT_SENT });
+  assert.equal(await feat.cycleRun(), 20000);
+  assert.equal(await feat.cycleRun(), 20000);
+  respond = () => ({ ok: true, code: 0, data: { time: 0 } });
+  assert.equal(await feat.cycleRun(), 30000);
+  assert.equal(await feat.cycleRun(), 30000);
+  assert.equal(await feat.cycleRun(), 30000);
+  assert.ok((await feat.cycleRun()) > 0);
 });
 
 test('业务拒绝（查询）：带 code 重试，不谎报完成', async () => {
@@ -212,7 +240,12 @@ test('预设不可用：不组装不发包、不增加次数', async () => {
     sent.map((s) => s.cmd),
     [1661],
   );
-  assert.equal(stamps.has('sandboxDrill.resolved'), false);
+  sent = [];
+  assert.equal(await feat.cycleRun(), 15 * 60 * 1000);
+  assert.deepEqual(
+    sent.map((s) => s.cmd),
+    [1661],
+  );
 });
 
 test('挑战业务拒绝：不计数、不落日戳，下一轮可重试', async () => {
@@ -221,7 +254,6 @@ test('挑战业务拒绝：不计数、不落日戳，下一轮可重试', async
       ? { ok: true, code: 0, data: { time: 5 } }
       : { ok: false, code: 1001, data: 'system_131840' };
   assert.equal(await feat.cycleRun(), 15 * 60 * 1000);
-  assert.equal(stamps.has('sandboxDrill.resolved'), false);
   assert.deepEqual(
     sent.map((s) => s.cmd),
     [1661, 3223],
@@ -239,7 +271,12 @@ test('挑战投递失败（CODE_NOT_SENT）：短重试、不计数', async () =
   respond = (cmd) =>
     cmd === 1661 ? { ok: true, code: 0, data: { time: 5 } } : { ok: false, code: CODE_NOT_SENT };
   assert.equal(await feat.cycleRun(), 20000);
-  assert.equal(stamps.has('sandboxDrill.resolved'), false);
+  sent = [];
+  assert.equal(await feat.cycleRun(), 20000);
+  assert.deepEqual(
+    sent.map((s) => s.cmd),
+    [1661, 3223],
+  );
 });
 
 test('完整五次循环：日戳只由服务器 time=0 落定', async () => {
@@ -250,11 +287,9 @@ test('完整五次循环：日戳只由服务器 time=0 落定', async () => {
   for (let i = 0; i < 5; i++) {
     assert.equal(await feat.cycleRun(), 5000);
   }
-  // 第五次接受后仍未落日戳，须等下一次 1661 确认余额为 0
-  assert.equal(stamps.has('sandboxDrill.resolved'), false);
+  // 第五次接受后仍未判完成，须等下一次 1661 确认余额为 0
   assert.ok((await feat.cycleRun()) > 5000);
   assert.equal(sent.filter((s) => s.cmd === 3223).length, 5);
-  assert.equal(stamps.get('sandboxDrill.resolved').resetTs, nextReset());
   sent = [];
   assert.ok((await feat.cycleRun()) > 0);
   assert.equal(sent.length, 0);
@@ -279,7 +314,12 @@ test('服务器余额未清零时本地保险上限只停发包，不落日戳',
   for (let i = 0; i < 5; i++) assert.equal(await feat.cycleRun(), 5000);
   assert.equal(await feat.cycleRun(), 15 * 60 * 1000);
   assert.equal(sent.filter((s) => s.cmd === 3223).length, 5);
-  assert.equal(stamps.has('sandboxDrill.resolved'), false);
+  sent = [];
+  assert.equal(await feat.cycleRun(), 15 * 60 * 1000);
+  assert.deepEqual(
+    sent.map((s) => s.cmd),
+    [1661],
+  );
 });
 
 test('海军霸主未解锁时回退陆军，读不到开关按放行', async () => {
