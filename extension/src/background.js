@@ -13,6 +13,7 @@ import {
   BASELINE_URL,
   BUNDLE_TIMEOUT_MS,
   CACHE_KEY,
+  CACHE_SCHEMA,
   CHECK_INTERVAL_MIN,
   LATEST_TIMEOUT_MS,
   PREF_KEY,
@@ -37,6 +38,7 @@ import {
   shellUrl,
   shouldCheck,
   tagsFor,
+  verifyCachedBundle,
   verifyIntegrity,
 } from './core/update.js';
 import { CRED_KEY, GAME_HOME, STARTUP_KEY } from './core/constants.js';
@@ -249,23 +251,35 @@ function publish() {
 }
 
 /**
- * 读已下载远程体（内存镜像优先；text 为空的半截记录按不存在处理，不得被执行）
- * @returns {Promise<{ver:string, text:string, sha256:string, ts:number}|null>}
+ * 读已下载远程体：内存镜像优先，首次读盘必须重新验签。
+ * 缓存键不是可信边界（页面可经 bridge 写入），text 为空的半截记录、旧版无签名记录、
+ * 摘要/签名不符的记录一律丢弃并清键，壳随后只能退到包内基线。
+ * @returns {Promise<{v:number, ver:string, text:string, sha256:string, sig:string, ts:number}|null>}
  */
 async function readCached() {
   if (cacheLoaded) return cached;
   cacheLoaded = true;
   try {
     const rec = (await chrome.storage.local.get(CACHE_KEY))[CACHE_KEY];
-    cached =
-      rec && rec.text
-        ? {
-            ver: String(rec.ver || ''),
-            text: rec.text,
-            sha256: String(rec.sha256 || ''),
-            ts: Number(rec.ts) || 0,
-          }
-        : null;
+    if (!rec || !rec.text) {
+      cached = null;
+      return cached;
+    }
+    const v = await verifyCachedBundle(rec);
+    if (!v.ok) {
+      console.warn('[pocketcc bg] cached bundle rejected (%s), drop it', v.reason);
+      cached = null;
+      await chrome.storage.local.remove(CACHE_KEY).catch(() => {});
+      return cached;
+    }
+    cached = {
+      v: CACHE_SCHEMA,
+      ver: String(rec.ver || ''),
+      text: String(rec.text),
+      sha256: v.sha256 || String(rec.sha256 || ''),
+      sig: String(rec.sig || ''),
+      ts: Number(rec.ts) || 0,
+    };
   } catch (e) {
     console.warn('[pocketcc bg] bundle cache read failed', e);
     cached = null;
@@ -443,7 +457,14 @@ function runCheck(opts) {
         const text = await timedText(fileUrl, BUNDLE_TIMEOUT_MS, 'bundle');
         const v = await verifyIntegrity(text, d.ver, tags);
         if (!v.ok) throw fail(`verify ${v.reason}`, v.reason || 'no-crypto');
-        cached = { ver: d.ver, text: text, sha256: v.sha256, ts: Date.now() };
+        cached = {
+          v: CACHE_SCHEMA,
+          ver: d.ver,
+          text: text,
+          sha256: v.sha256,
+          sig: String(tags.sig),
+          ts: Date.now(),
+        };
         cacheLoaded = true;
         await chrome.storage.local.set({ [CACHE_KEY]: cached });
         snap.notes = String(latest.notes || '');
