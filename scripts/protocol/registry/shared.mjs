@@ -292,6 +292,11 @@ export default [
         file: 'feats/alliance/alliance-defender/constants.js',
       },
       {
+        name: 'CMD_MARCH_INFO',
+        feat: 'auto-defense',
+        file: 'feats/battle/auto-defense/constants.js',
+      },
+      {
         name: 'PUSH_MARCH_INFO',
         feat: 'secret-realm',
         file: 'feats/activity/secret-realm/constants.js',
