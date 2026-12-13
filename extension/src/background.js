@@ -43,6 +43,7 @@ import {
 } from './core/update.js';
 import { CRED_KEY, GAME_HOME, STARTUP_KEY } from './core/constants.js';
 import { planStartupOpen, startupPrefsOf } from './core/startup-plan.js';
+import { updateTokenInDoc } from './core/accounts-io.js';
 import { normalizePort } from './core/dashcam-endpoint.js';
 import { redactJsonText } from './core/redact.js';
 
@@ -876,6 +877,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ ok: false, err: why(e) }));
     return true;
   }
+  if (msg && msg.type === 'pcc-cred-refresh') {
+    // MAIN 只能提交「本次登录 token」，不能读库；记录存在与否、属于哪个 uid 都在后台判定。
+    const token = String(msg.token || '');
+    if (!token || token.length > 16384) {
+      sendResponse({ ok: false, err: 'bad token' });
+      return false;
+    }
+    chrome.storage.local
+      .get(CRED_KEY)
+      .then((raw) => {
+        const r = updateTokenInDoc(raw[CRED_KEY], token);
+        if (!r.changed) return r;
+        return chrome.storage.local
+          .set({ [CRED_KEY]: r.doc })
+          .then(() => ({ changed: true, uid: r.uid, serverId: r.serverId }));
+      })
+      .then((r) =>
+        sendResponse({
+          ok: true,
+          data: { changed: !!r.changed, uid: r.uid || '', serverId: r.serverId || 0 },
+        }),
+      )
+      .catch((e) => sendResponse({ ok: false, err: why(e) }));
+    return true;
+  }
   if (msg && (msg.type === 'dashcam-flush' || msg.type === 'dashcam-log-flush')) {
     // 异步回执：return true 保持端口；失败/无接收器回 err 仅供诊断，bridge 侧已忽略、不阻断录制。
     ingest(msg)
@@ -912,7 +938,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => wakeCheck({ force: true }));
 chrome.runtime.onStartup.addListener(() => {
   wakeCheck({ force: true });
-  scheduleStartupOpen().catch((e) => console.warn('[pocketcc bg] startup open schedule failed:', why(e)));
+  scheduleStartupOpen().catch((e) =>
+    console.warn('[pocketcc bg] startup open schedule failed:', why(e)),
+  );
 });
 
 // 标签关闭即清心跳键（storage.session 本身随浏览器退出自清，这里是同会话内的及时清理）
