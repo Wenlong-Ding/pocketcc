@@ -204,8 +204,6 @@ export const MENU = [
       { id: 'imperialDecree', kind: 'feature', label: '奉旨出征', showFields: true },
       { id: 'autoDefense', kind: 'feature', label: '自动防御', showFields: true },
       { id: 'quickRepair', kind: 'feature', label: '快速修理', showFields: true },
-      // 采集编队解锁：本地托管（军10 门控客户端旁路 + 保存拦截存本机），只出开关 + 只读状态行
-      { id: 'gatherPreset', kind: 'feature', label: '采集编队解锁', inlineStatus: true },
       // 机甲坞：世界地图内联机甲图标排（可勾选显示哪几台、坞可拖拽），属战斗类展示
       { id: 'mechaDock', kind: 'feature', label: '机甲坞', showFields: true },
     ],

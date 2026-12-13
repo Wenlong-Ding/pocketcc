@@ -15,8 +15,10 @@
  *   - 采集 _MarchList 补空槽位 → 槽位出「设置」按钮，游戏原生出征面板照常配置编队；
  *   - 拦截 requestSavePresetMarchData(type=GATHER)：**不发服务器**（发必被拒），把请求体存进
  *     本机扩展存储（UID 命名空间），再复刻游戏保存成功的 UI 表现（tips + 关面板 + 成功事件）；
- *   - 启动/装填时把本地托管数据写回 _gatherPresetMarchData，面板与 auto-farm（预设号 9~16）
- *     读到的就是你的编队。
+ *     与原生同口径：一个兵都没选时只 tips march_queue_presets_007，不存不关；
+ *   - 启动/装填时把本地托管数据（含 formation/formationV2 与补位形状）写回 _gatherPresetMarchData，
+ *     面板、auto-farm（预设号 9~16）与 battle.js 阵型校准读到的就是你的编队；
+ *     服务器推送重置列表后，巡检按数据指纹检测漂移并自动重放。
  *
  * 数据边界（明确告知，不做隐瞒）：这些编队只存在于本设备的扩展存储，不是服务器真实编队；
  *   换设备/清扩展数据即丢失。采集出征本身（902 body）不依赖服务器预设系统，派兵能力不受影响。
@@ -58,6 +60,8 @@ var loadPromise = null;
 var lastPanelFp = '';
 /** @type {object|null} 最近一次抓到的面板组件（保留引用跨轮复用） */
 var panelComp = null;
+/** @type {string} 上次回放后的游戏数据指纹（tick 漂移检测基准） */
+var lastAppliedSig = '';
 
 /** @returns {boolean} 当前激活代次是否存活 */
 function aliveFn() {
@@ -86,7 +90,8 @@ function loadLocal() {
  * @param {Array<object>} slots 槽位数组（服务器保存口径：{icon,armyInfo,heroIds,formation,formationV2} 等）
  */
 function saveLocal(slots) {
-  localData = { slots: slots, savedAt: Date.now() };
+  // 合并写：slots 之外的首选项（useGather 等）必须保留，不能因保存编队被清掉
+  localData = Object.assign({}, localData || {}, { slots: slots, savedAt: Date.now() });
   storage.data.set(STORE_KEY, localData).catch(function (err) {
     log.warn('local gather presets persist failed: %s', err && err.message);
   });
@@ -107,58 +112,21 @@ function normalizeSaveBody(body) {
 }
 
 /**
- * 存储槽位 → 游戏 _MarchList 槽位形态（Armys/HeroIds/extraArmy getter 名与下划线名并存）。
- * @param {object} stored 存储的槽位对象
- * @returns {object}
+ * @param {object} item 归一后的保存体
+ * @returns {boolean} 是否至少有一个 armyId>0 的兵（原生 requestSavePresetMarchData 同判据）
  */
-function storedToSlotItem(stored) {
-  var armys = [];
-  var info = Array.isArray(stored.armyInfo) ? stored.armyInfo : [];
+function hasAnyArmy(item) {
+  var info = Array.isArray(item.armyInfo) ? item.armyInfo : [];
   for (var i = 0; i < info.length; i++) {
     var a = info[i] || {};
-    var armyId = Number(a.armyId || a.ArmyId) || 0;
-    if (!armyId) continue;
-    armys.push({
-      ArmyId: armyId,
-      Pos: Number(a.pos != null ? a.pos : a.Pos) || 0,
-      Num: Number(a.num != null ? a.num : a.Num) || 0,
-      heroCap: Number(a.heroCap) || 0,
-      isMecha: !!(a.isMecha || a.mechaId),
-      mechaId: Number(a.mechaId) || 0,
-    });
+    if (Number(a.armyId || a.ArmyId) > 0) return true;
   }
-  var heroes = (Array.isArray(stored.heroIds) ? stored.heroIds : []).filter(function (h) {
-    return Number(h) > 0;
-  });
-  var s = {
-    icon: Number(stored.icon) || 0,
-    _Armys: armys,
-    _extraArmy: stored.extraArmy || [],
-    _HeroIds: heroes,
-  };
-  Object.defineProperty(s, 'Armys', {
-    enumerable: false,
-    get: function () {
-      return s._Armys;
-    },
-  });
-  Object.defineProperty(s, 'HeroIds', {
-    enumerable: false,
-    get: function () {
-      return s._HeroIds;
-    },
-  });
-  Object.defineProperty(s, 'extraArmy', {
-    enumerable: false,
-    get: function () {
-      return s._extraArmy;
-    },
-  });
-  return s;
+  return false;
 }
 
 /**
  * 本地托管数据 → _gatherPresetMarchData 回放（登录/装填/面板打开时）。
+ * 槽位形状与补位数组转换交给 ACL（slotFromStored），阵型随槽位一起写回两张 formation 表；
  * 同时回放「采集队列出征时开启」本地开关值（useGather 存在时）。
  * @returns {number} 回放的槽位数（-1=数据对象不可用）
  */
@@ -166,10 +134,10 @@ function applyLocalToGame() {
   if (localData && localData.useGather != null) {
     gatherPreset.setUseGather(localData.useGather);
   }
+  var injected = gatherPreset.inject();
   if (!localData || !localData.slots.length) {
-    // 无本地数据也补空槽（保证 8 槽位可编辑），有已存数据则按已存数据重建
-    var r = gatherPreset.inject();
-    return r.ok ? 0 : -1;
+    // 无本地数据也补空槽（保证全槽位可编辑），有已存数据则按已存数据重建
+    return injected.ok ? 0 : -1;
   }
   var d = gatherPreset.data();
   if (!d) return -1;
@@ -180,12 +148,51 @@ function applyLocalToGame() {
       list.push(null);
       continue;
     }
-    list.push(storedToSlotItem(st));
+    list.push(gatherPreset.slotFromStored(st));
+    if (st.formation != null || st.formationV2 != null) {
+      gatherPreset.setFormation(i, st.formation, st.formationV2);
+    }
   }
   if (!gatherPreset.applyLocal(list)) return -1;
-  gatherPreset.inject(); // 槽位不足 8 时补齐
+  gatherPreset.inject(); // 槽位不足时补齐（含 formation 两表）
   log.debug('local gather presets applied to game: %d slots.', list.length);
   return list.length;
+}
+
+/**
+ * 游戏侧采集数据指纹（槽位内容 + 阵型表）：服务器推送/面板重建会整体替换列表，
+ * 用指纹检测漂移后重放本地托管数据。
+ * @returns {string}
+ */
+function gameDataSig() {
+  var d = gatherPreset.data();
+  if (!d) return '';
+  var list = d._MarchList || [];
+  var parts = [];
+  for (var i = 0; i < list.length; i++) {
+    var it = list[i] || {};
+    var armys = it.Armys || it._Armys || [];
+    var ids = [];
+    for (var j = 0; j < armys.length; j++) {
+      ids.push(Number(armys[j] && (armys[j].ArmyId || armys[j].armyId)) || 0);
+    }
+    var heroes = it.HeroIds || it._HeroIds || [];
+    parts.push(ids.join('.') + ':' + heroes.join('.') + ':' + (Number(it.icon) || 0));
+  }
+  var forms = gatherPreset.formations().map(function (f) {
+    return f[0] + '/' + f[1];
+  });
+  return parts.join('|') + '#' + forms.join(',');
+}
+
+/**
+ * 回放并记录指纹：自身回放会改变游戏数据，须同步刷新指纹，避免 tick 误判漂移反复回放。
+ * @returns {number} 回放的槽位数（同 applyLocalToGame）
+ */
+function applyAndTrack() {
+  var n = applyLocalToGame();
+  lastAppliedSig = gameDataSig();
+  return n;
 }
 
 /**
@@ -265,17 +272,20 @@ function findPanelComp() {
  * @returns {boolean} 当前是否已解锁
  */
 function ensureGate() {
-  if (gatherPreset.isOpen()) {
+  // isOpen 为真也可能来自上一代补丁（热重载）或原生高军级；没有 restore 时仍走 open() 接住还原句柄
+  if (gatherPreset.isOpen() && gateRestore) {
     gatePatched = true;
     return true;
   }
   var r = gatherPreset.open();
   if (r.ok) {
-    if (!gatePatched) {
+    if (r.patched.length > 0 || !gateRestore) {
       gateRestore = r.restore;
-      gatePatched = true;
-      log.info('gather preset gate opened (panel tabs unlocked).');
-      lastPanelFp = '';
+      if (!gatePatched) {
+        gatePatched = true;
+        log.info('gather preset gate opened (panel tabs unlocked).');
+        lastPanelFp = '';
+      }
     }
     return true;
   }
@@ -363,6 +373,8 @@ function onIconLocal(index, icon) {
     });
   }
   gatherPreset.setSlotIcon(index, icon);
+  // 图标是本地写的，刷新指纹避免下一轮巡检把它当漂移又回放掉
+  lastAppliedSig = gameDataSig();
   // 图标变化后刷新面板（tagCmp 由 UpdateItem 重读 slot.icon）
   var comp = panelComp || findPanelComp();
   if (comp) refreshPanel(comp);
@@ -383,8 +395,17 @@ function onGatherSaveRequest(type, body, panelItem, closeCb) {
     return;
   }
   if (!aliveFn()) {
-    // 暂停后游戏仍可点保存：本地能力已卸，静默丢弃会害用户以为存了——至少 toast 告知
+    // 暂停时拦截随 pause() 一起还原，此路径仅防御性兜底（正常不可达）
     log.debug('gather save received while paused, dropped.');
+    return;
+  }
+  // 与游戏原生同口径：一个兵都没选时 tips march_queue_presets_007，不存也不关面板
+  if (!hasAnyArmy(item)) {
+    var tip = l10n.text('march_queue_presets_007');
+    if (!ui.toast(tip || '请至少选择一名士兵')) {
+      log.debug('native toast unavailable, empty-save tip skipped.');
+    }
+    log.info('gather save rejected locally: no army selected.');
     return;
   }
   // 先并入本地数据（以 index 定位），再落盘
@@ -393,7 +414,7 @@ function onGatherSaveRequest(type, body, panelItem, closeCb) {
   slots[item.index] = item;
   saveLocal(slots);
   // 回放当前保存项到游戏数据对象（同槽位替换），让面板与 auto-farm 立即可读
-  var fresh = applyLocalToGame();
+  var fresh = applyAndTrack();
   log.info(
     'gather preset saved locally: index=%d armys=%d heroes=%d (slots total=%d, applied=%d).',
     item.index,
@@ -446,6 +467,13 @@ function tick() {
   ensureSaveIntercept();
   ensureUseIntercept();
   ensureIconIntercept();
+  // 服务器推送（PushPresetMarchData → updatePresetMarchData 整体重置列表）或面板重建后，
+  // 游戏数据指纹会变；检测到漂移即重放本地托管数据与开关值。
+  if (gatherPreset.data() && gameDataSig() !== lastAppliedSig) {
+    log.info('gather preset data drift detected, replaying local presets.');
+    applyAndTrack();
+    lastPanelFp = '';
+  }
   var comp = findPanelComp();
   panelComp = comp;
   if (comp) {
@@ -491,11 +519,11 @@ function run(ctx) {
   panelComp = null;
   var start = function () {
     if (!aliveFn()) return;
-    applyLocalToGame();
+    applyAndTrack();
     ensureGate();
     ensureSaveIntercept();
     ensureUseIntercept();
-  ensureIconIntercept();
+    ensureIconIntercept();
     var comp = findPanelComp();
     if (comp) refreshPanel(comp);
     scanTimer = ctx.setInterval(tick, SCAN_INTERVAL_MS);
@@ -568,31 +596,15 @@ reactor.register({
   places: ['base', 'world'],
   // 战斗模式下同样没有理由下线——否则切战斗态时页签凭空消失
   offInCombat: false,
-  defaults: { enabled: false },
-  fields: [
-    {
-      key: '_gatherPresetState',
-      type: 'text',
-      label: '状态',
-      get: function () {
-        if (!gatherPreset.controller()) return '游戏未就绪';
-        var open = gatherPreset.isOpen();
-        var snap = gatherPreset.snapshot();
-        var filled = 0;
-        for (var i = 0; i < snap.length; i++) if (!snap[i].empty) filled++;
-        return (
-          (open ? '已解锁' : '未解锁') +
-          ' · 本地编队 ' +
-          ((localData && localData.slots ? localData.slots.length : 0) || 0) +
-          ' 份 · 当前 ' +
-          filled +
-          '/' +
-          snap.length +
-          ' 槽'
-        );
-      },
-    },
-  ],
+  // 默认启用、面板无入口（core/menu.js 不再登记）：采集编队解锁对所有账号一视同仁，
+  // 不需要用户选择；旧档被关掉的由 migrate 拉起（面板已无开关，留 false 等于永久失效）。
+  version: 2,
+  migrate: function (c) {
+    var out = Object.assign({}, c);
+    out.enabled = true;
+    return out;
+  },
+  defaults: { enabled: true },
   toModuleCfg: function (c) {
     return { enabled: !!(c && c.enabled) };
   },
@@ -601,7 +613,12 @@ reactor.register({
   pause: pause,
 });
 
-export { tick as tickForTest, onGatherSaveRequest as onGatherSaveForTest };
+export { tick as tickForTest, onGatherSaveRequest as onGatherSaveForTest, ensureGate as ensureGateForTest, pause as pauseForTest };
+/** 单测专用：发起本地数据回读。 */
+export function loadLocalForTest() {
+  loadPromise = loadLocal();
+  return loadPromise;
+}
 /** 单测专用：模拟激活态（aliveFn 读 ctx.alive()）。 */
 export function setAliveForTest(alive) {
   ctxRef = { alive: function () { return !!alive; }, setInterval: function () { return -1; }, clearInterval: function () {} };
@@ -616,6 +633,7 @@ export function resetForTest() {
   localData = null;
   loadPromise = null;
   lastPanelFp = '';
+  lastAppliedSig = '';
   panelComp = null;
   scanTimer = -1;
 }
