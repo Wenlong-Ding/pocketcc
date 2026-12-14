@@ -58,7 +58,8 @@ WebView 下载过的**哈希命名**静态资源（Cocos 产物里的 `index.d9c
 - 范围：仅同源（`warh5.rivergame.net`）、`/webgame/` 下、静态后缀、**内容寻址**的 GET；入口 HTML（`?t=` 时间桶）、接口、Range 媒体一律交还 WebView。
 - 落盘位置选 `filesDir` 而非 `cacheDir`：系统清缓存与空间回收不会带走它，这是相对 Chromium 自带 HTTP 缓存的主要增益。
 - 布局：URL 的 sha256 前两位分片，`<sha>.bin` + `<sha>.meta`（Content-Type / 长度 / ETag），写入用 tmp + rename 原子落盘。
-- 观测：每页 `onPageFinished` 后 4 秒打一条 `PccPerf` 汇总（`webcache:hit=…:miss=…:fail=…:new=…MB`），`adb logcat -s PccPerf` 对比开/关。
+- 观测：每页 `onPageFinished` 后 4 秒打一条 `PccPerf` 汇总（`webcache:hit=…:miss=…:fail=…:new=…MB:cand=…`），`adb logcat -s PccPerf` 对比开/关。
+- 第二阶段候选观测：同源静态但非内容寻址（`isImmutable=false`）而被透传的 URL 会去重后逐条打 `webcache:cand:<path?query>`（每进程上限 200 条），`cand` 为去重数——用于真机评估「无哈希资源条件再验证」是否值得落地（见 ADR-0002 第二阶段；主城实测候选仅 1 个，暂缓实现）。
 - 开关：`SharedPreferences("pcc_webcache").enabled = false`，下次启动生效（排障兜底）。
 - 容量：单文件上限 64MB，目录总量上限 512MB；超限按最久未修改淘汰到 80%（版本迭代产生的旧哈希不会无限堆积）。
 - 边界：首次启动仍要下载；不带哈希的资源本期不缓存（条件再验证设计见 `docs/adr/0002-webview-resource-cache.md`）；命中统计与清理 UI 尚未做。
@@ -217,7 +218,7 @@ mobile/android/<channel>/pocketcc-<ver>-<sha8>.apk.bin   # snapshot 发布件（
 ## 已知边界
 
 - **远程升级（通道绑定构建时定死）**：`apk:dev` / `apk:snapshot` / `apk:release` 分别对应「自带本体、不启用远程 / 快照通道远程 / 正式通道远程」。正式包（`snapshot`/`release`）**不带任何本体**：启动即从对应 OSS 拉 `latest.json` 与正文，SHA-256 + ECDSA 验签通过才写缓存并执行；下载失败或验签失败时本页无玩法（`toast` 提示重开），下次启动重试——这是有意的取舍：过期/未验证的本体比暂时没功能更危险。首次启动需联网；之后每次启动直接读已验签缓存。桌面版扩展与手机 App 共用同一份 `latest.json` 与正文。切通道后 NS 随之变化（`pocketcc.dev` / `pocketcc.snapshot` / `pocketcc`），面板配置由 bridge 首次启动时从旧命名空间（`pocketcc.dev.mobile` / `pocketcc.mobile`）一次性迁移（升级缓存不搬）。
-- **dashcam 录制默认常开**：`netRecord`（报文录制）在 `extension/src/core/registry.js` 的默认值为 `enabled:true`（旧存档经 v3 迁移强制开启一次，面板可手动关）；`logRecord`（日志上送）仍为 `enabled:false`，需面板「系统设置 → 日志上送」手动勾选才开始录制；App 侧没有 dashcam 后台进程或 Service，`PccBridge.appendRecord` 只在扩展发来批次时被动追加落盘，「导出排障记录」也只是把已有 ndjson 打包，不含任何录制逻辑。
+- **dashcam 默认关闭**：`netRecord`（报文录制）与 `logRecord`（日志上送）在 `extension/src/core/registry.js` 的默认值均为 `enabled:false`，只有面板「系统设置 → 报文录制 / 日志上送」手动勾选才会开始录制；App 侧没有 dashcam 后台进程或 Service，`PccBridge.appendRecord` 只在扩展发来批次时被动追加落盘，「导出排障记录」也只是把已有 ndjson 打包，不含任何录制逻辑。
 - **长挂机保活**：`MainActivity` 开 `FLAG_KEEP_SCREEN_ON`（挂机时屏幕不熄），`KeepAliveService` 持 `PARTIAL_WAKE_LOCK` 并按 8 小时续期（单次上限 10 小时，避免系统到期释放）；Android 13+ 首次启动会请求通知权限，通知栏点击可回到游戏页。首次启动另弹一次系统「忽略电池优化」对话框（每台设备只问一次，拒绝后不再打扰），规避部分 ROM 深度休眠冻结后台进程；前台服务 + WakeLock 只能维持进程，切后台后 WebView 定时器仍可能被系统降频，长挂机建议保持前台。
 - **冷启动与渲染进程恢复**：`PccApp.onCreate` 先在 assets 空页（`pcc/warmup.html`）上预热一个 WebView，`MainActivity` 领取并换成 Activity 上下文复用，60 秒无人领取自动销毁（进程只被前台服务拉起时不白占渲染进程）。全链路埋点走 `PccPerf`（TAG `PccPerf`，每条带距进程启动毫秒数）：`adb logcat -s PccPerf` 可看「冷启动 → 页面加载 → 壳注入 → 远程体执行 → 面板挂载」各段，页面侧经 `PccBridge.perfMark` 写同一 TAG。渲染进程崩溃/被回收自动重建，但 10 分钟内最多 3 次；超限转错误页引导手动重启（前台提交全新启动再杀进程，后台 BAL 限制下闹钟拉起会失败）。
 - **返回键 = PC 端 Esc**：`onBackPressed` 先把返回键交给页面入口 `window.__pccMobileBack()`（`mobile-ui.js` 暴露），按层收窗口：自绘下拉 → 设置浮层（`bus` 的 `panel.close`，同步 `aria-expanded`）→ 游戏原生弹窗（远程体 `ui.closeTop()`，与 PC 端 Esc 同一实现且同一场景门控：基地/大世界可用，另放行登录场景以收手机号登录层；邮件等「回退型」面板走组件 `close()` 回退链）。战斗/转场/球体等场景不碰（战斗场景的 `CurrentUIDataInfo` 可能是战斗主 HUD `NBattleMain`，误收等于关掉战斗界面）。回执 `true` 即消费本次返回键；回执 `false` 或 1 秒内无回执才走兜底：有页面历史先 `webView.goBack()`，无历史弹退出确认对话框（「仅停挂机」停前台服务退桌面、保进程秒回；「退出进程」停服务后彻底关闭；「取消」留在游戏），避免挂机中误触杀会话。退出时 `onDestroy` 会停掉前台服务并清通知。
