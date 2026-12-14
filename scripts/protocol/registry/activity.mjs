@@ -254,6 +254,20 @@ export default [
     ],
   },
   {
+    cmd: 7991,
+    dir: null,
+    note: '',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_SHIP_REWARD',
+        feat: 'cs-hunt',
+        file: 'feats/activity/cs-hunt/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 8521,
     dir: 'C2S',
     note: '秘境行军移动（被拒是常态：158 小队尚未抵达/163 目标点不能行军/17 战场即将封闭）',
@@ -983,6 +997,20 @@ export default [
     usages: [
       {
         name: 'PUSH_REWARD_MULTIPLE',
+        feat: 'cs-hunt',
+        file: 'feats/activity/cs-hunt/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 21454,
+    dir: 'S2C',
+    note: '',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'PUSH_SHIP_RED',
         feat: 'cs-hunt',
         file: 'feats/activity/cs-hunt/constants.js',
       },

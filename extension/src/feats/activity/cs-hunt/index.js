@@ -14,6 +14,11 @@
  *      pickSkill 7538（按 cfg.skillPool 择优，无命中且有刷新23 则重洗≤2 次）、defPVE/nothing 无动作；幸运降临(18) 命中 cfg.luckyRewards 先开。
  *      **P4 全自动默认开**（无 UI 开关）：来袭保命盾/隐身/闪现、末回合清空背包、转场复制/转换/先知串联。
  *
+ *   P5 夺宝飞船（用户口径 2026-12-14，报文 dashcam-rec-20261214T1812xx「夺宝材料运输」）：
+ *     面板「夺宝飞船」区两块开关（默认关）：① 自动建造 = 7989 拉飞船态 → 902 marchType 160
+ *     `ext.treasureShipNum=全部材料`（treasure_ship_para.material_march_num 限在途）；② 个人奖励自动领取 =
+ *     档位 7991{specId} + 无限宝箱 7991{specId:-1}，21454 红点推送唤醒。流程在 ship.js、可领判据在 ship-model.js。
+ *
  * 分层：index.js 只做装配（spec + createCycle + env 注入），协议常量在 constants.js，编排在 engine-team.js；
  *   游戏符号（CSHuntController / DataCenter.UID）一律经本目录 api.js（ACL 下沉试点），此处不摸 game.get。
  *
@@ -31,6 +36,7 @@ import { createLog } from '../../../core/log.js';
 import { bits } from '../../../core/game-api.js';
 import { csHunt } from './api.js';
 import { TeamEngine, DEFAULT_WAIT_MIN } from './engine-team.js';
+import { ShipFlow } from './ship.js';
 import { SKILL_GROUP_IDS, groupName, skillGroupRep } from './skills.js';
 import {
   SESSION_KEYS,
@@ -56,11 +62,16 @@ var installed = false;
  */
 var engine = null;
 /**
+ * 夺宝飞船流程（材料建造 902 + 个人奖励领取 7991，run 建、pause 收）。
+ * @type {ShipFlow|null}
+ */
+var shipFlow = null;
+/**
  * 面板模块配置（configure 灌入，引擎经 env.cfg() 惰性读）。
  *   modeBySession=「按场次设置模式」开关（默认关）：关=有效模式恒等 mode 主设置（矩阵隐藏且引擎忽略）；
  *   开=附 9 个场次键 modeFri1..modeSun3（'main'|'helper'，见 session-mode.js SESSION_KEYS）按场覆盖，
  *   follow 仅作未定制标记（开启瞬间播种为当时主设置）；引擎 #cfg() 按当前场次解析有效模式并按局锁存。
- * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, autoSwitchToHelper:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
+ * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, autoSwitchToHelper:boolean, shipBuild:boolean, shipReward:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
  *   presetPool = 单元素数组（面板单选一个预设 1~8）；skillPool = 族代表 id 的优先级序（见 skills.js SKILL_GROUPS）。
  */
 var modCfg = normalize({});
@@ -289,6 +300,9 @@ function normalize(raw) {
     // 自动转陪跑（用户口径 2026-11-28）：主跑次数耗尽且无法信标补次数时转陪跑找队；
     //   旧存档（带已删除的 dailyRuns 键）升级后默认开，新版按显式值（缺省开）保留用户关闭
     autoSwitchToHelper: raw.dailyRuns != null ? true : raw.autoSwitchToHelper !== false,
+    // 夺宝飞船（材料建造 902 / 个人奖励 7991）：独立于组队引擎，默认关（建造耗材料，须显式开启）
+    shipBuild: !!raw.shipBuild,
+    shipReward: !!raw.shipReward,
     // 面板单选一个预设，但引擎（buildPlanFromPool）仍收数组：包成单元素保持出兵语义链路不变
     presetPool: (function () {
       var p = sanitizePreset(
@@ -334,6 +348,18 @@ function statusText() {
   }
   if (eng && eng.helperFallback) modeLine += '｜次数耗尽且无法补信标，已自动转陪跑';
   var lines = ['剩余次数：' + count + '（未知显示 0）', '玩法开关：' + st.open, modeLine];
+  var ship = shipFlow && shipFlow.snapshot();
+  if (ship) {
+    lines.push(
+      '飞船：材料 ' +
+        ship.itemAmount +
+        '｜个人积分 ' +
+        ship.myScore +
+        '｜服务分数 ' +
+        ship.myServerScore +
+        (ship.canMarch ? '' : '｜当前不可运输'),
+    );
+  }
   if (!team) return lines.join('\n') + '\n当前无队';
   lines.push(
     '队伍 ' +
@@ -372,6 +398,30 @@ function buildEnv() {
 /** @type {{kick: function(), pending: boolean}} 兜底调和循环（主推进靠 push，这里只补漏推） */
 var cycle = null;
 
+/** @type {{kick: function(), dispose: function()}|null} 飞船流程的调和循环（7989 拉态/建造/领奖节奏） */
+var shipCycle = null;
+
+/**
+ * 装配夺宝飞船流程底座（与 buildEnv 同形，onWake 指向飞船自己的 cycle）。
+ * @returns {object} TeamEnv 同形（alive/cfg/net/onWake）
+ */
+function buildShipEnv() {
+  return {
+    alive: function () {
+      return !!(ctxRef && ctxRef.alive());
+    },
+    cfg: function () {
+      return modCfg;
+    },
+    net: function () {
+      return net || (ctxRef && ctxRef.net) || null;
+    },
+    onWake: function () {
+      if (shipCycle) shipCycle.kick();
+    },
+  };
+}
+
 /**
  * 安装：取网络底座。符号自检由 reactor 依 spec.symbols 走 CAPS，此处不重复探测。
  * @param {object} ctx reactor 上下文
@@ -399,7 +449,9 @@ function install(ctx) {
 function run(ctx) {
   ctxRef = ctx;
   stopEngine();
+  stopShip();
   if (cycle) cycle.dispose();
+  if (shipCycle) shipCycle.dispose();
   engine = new TeamEngine(buildEnv());
   engine.start(ctx);
   // P0 只读闭环：状态机主推送与技能/来袭推送在本期只转储留痕（动作在 P3/P4，强依赖 §7-6/§7-8 未捕项）
@@ -427,6 +479,20 @@ function run(ctx) {
   // 7501 只读拉态（P0 闭环首步，req 体逐键 `{header:{}}`，实录报文实证）：
   //   发包与应答落地都在引擎里（resp 订阅已挂），装配层只负责点火强拉一次
   engine.refreshInfo(true);
+  // 夺宝飞船：材料建造（902 marchType 160）+ 个人奖励（7991）与组队引擎并列，独立调和循环
+  shipFlow = new ShipFlow(buildShipEnv());
+  shipFlow.start(ctx);
+  shipCycle = createCycle({
+    log: log,
+    alive: function () {
+      return !!(ctxRef && ctxRef.alive());
+    },
+    run: function () {
+      return shipFlow ? shipFlow.tick() : 60000;
+    },
+    fallback: 60000,
+  });
+  shipCycle.kick();
   log.info(
     'started (mode=%s, bySession=%s, targetMembers=%d, gatherTimeout=%dmin, marchPresets=%j, beaconRefill=%s, skillPool=%j, luckyPool(rollDice)=%s, sessionModes=%j).',
     modCfg.mode,
@@ -469,13 +535,30 @@ function stopEngine() {
 }
 
 /**
+ * 收夺宝飞船流程（幂等）：引擎自持的在飞 await 经 #stopped 自查；订阅由 reactor 统一摘除。
+ */
+function stopShip() {
+  if (!shipFlow) return;
+  const s = shipFlow;
+  shipFlow = null;
+  try {
+    s.stop();
+  } catch (err) {
+    log.warn('ship flow stop threw.', err);
+  }
+}
+
+/**
  * 暂停钩子（core/reactor.js 的 pause() 末尾调）：收引擎自建状态 + 停循环。
  * 不显式收就会在 resume 后拿陈旧队伍快照对已解散/已开跑的队重发写请求。
  */
 function pause() {
   stopEngine();
+  stopShip();
   if (cycle) cycle.dispose();
   cycle = null;
+  if (shipCycle) shipCycle.dispose();
+  shipCycle = null;
 }
 
 reactor.register({
@@ -524,6 +607,9 @@ reactor.register({
     useBeaconWhenShort: false,
     autoSwitchToHelper: true,
     preset: 1,
+    // 夺宝飞船：材料建造（902 marchType 160）与个人奖励领取（7991）；默认关，按需开启
+    shipBuild: false,
+    shipReward: false,
     skillPool: SKILL_GROUP_IDS.slice(),
     // 幸运池只留 rollDice 一组勾选（键与 luckyFieldKey(rollDice) 对应）；旧 luckyPickReward/luckyCodeBox/luckyDefPVE 及全量勾选存档已废弃、不再读
     luckyRollDice: [],
@@ -634,6 +720,20 @@ reactor.register({
         { value: 8, label: '预设 8' },
       ],
       hint: '满编出征只用这一个预设组兵；预设全在外则等回城补派，不发空包。',
+    },
+    {
+      key: 'shipBuild',
+      type: 'checkbox',
+      label: '自动建造飞船（运材料）',
+      section: '夺宝飞船',
+      hint: '勾选后每约 60 秒查一次飞船（7989）：可运输且背包有夺宝材料时，把全部材料运往飞船（marchType 160，在途运输达到配置上限时等待）；仅本服图执行，跨服图或活动未开时自动停手。',
+    },
+    {
+      key: 'shipReward',
+      type: 'checkbox',
+      label: '自动领取个人奖励',
+      section: '夺宝飞船',
+      hint: '个人积分达到档位后自动领取「个人奖励」档位与无限个人宝箱（7991）；红点推送到达时立即触发一轮。档位与宝箱参数取自 treasure_build_personal_reward / treasure_ship_para。',
     },
     {
       key: 'skillPool',

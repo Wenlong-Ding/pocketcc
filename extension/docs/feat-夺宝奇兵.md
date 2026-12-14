@@ -920,3 +920,33 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 **`-1---` 识别**：`parseCodeSegments('-1---')` → `{view:[-1,1,-1,-1,-1]}`（5 字符直接按完整视图收取，不会被 §29 的「短段数字提取」误读成裸数字 `1`）。2 人队中该位正是本端唯一掩码时，`merge` 直接补全；若队友已知位恰好落在本端已知位（非互补、异常视图），不写入新信息、本端视图不变；带说明文字（如「我这里是-1---」）也能切出该视图。先发 `-1---` 再发裸数字纠正时，裸数字仍按该队友报过的已知位落位。
 
 **验证**：`cs-hunt-codebox.test.js` 新增 2 例（`-1---` 补位/非互补位无信息/带文字切段；`-1---` 后裸数字纠正），19/19 通过。
+
+## 32. 夺宝飞船：自动建造（运材料）+ 个人奖励自动领取（2026-12-14，报文实证）
+
+**需求**（用户口径）：夺宝奇兵菜单新增两块——① 夺宝飞船建造（把夺宝材料运到飞船）；② 个人奖励自动领取。
+
+**报文与协议**（录制 `dashcam/store/rec/11819197501063/dashcam-rec-20261214T1812xx-夺宝材料运输.ndjson` 三份 + 18:18 长录制）：
+
+| 协议                                                | 形态与语义                                                                                                                                                  | 实证                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 7989 GET_SNATCH_TREASURE_SHIP_INFO                  | V1 send，req `{}`；resp 直接是信息体 `{x,y,canMarch,myScore,myServerScore,receiveList,overReceive,…}`。x/y=飞船地块；myScore=个人交付材料累计；receiveList=已领个人档 specId；overReceive=已领无限宝箱次数 | 多份录制逐条                                                      |
+| 902 MARCH_WORLD_POINT（marchType=160）              | `{marchType:160,x,y,armyList:[],armyListNew:[],heroList:[],trapList:[],ext:{treasureShipNum:N}}`；N=本次运往飞船的材料数（客户端运输滑条默认全量）           | 三份录制 N=1/1/14/33；运 14/33 后 myScore 4→18→51                 |
+| 7991 RECEIVE_SNATCH_TREASURE_SHIP_REWARD            | V1 send，req `{specId}`；specId=treasure_build_personal_reward 行 id，-1=无限个人宝箱。resp `{reward}`（客户端以 reward 存在判成功）                          | 公开客户端 CSHuntController.receiveSnatchPersonalReward 逐字       |
+| 21454 SNATCH_TREASURE_SHIP_RED_POINT                | push `{redCount}`；客户端 handler `updateRewardRed(redCount)`，红点=可领个人奖励数                                                                           | 长录制 18:31 运送 33 材料后推 `{"redCount":2}`                     |
+
+**配置表**（公开客户端 SnatchTreasureRewardNode / WorldCrossServerShipPanel 读法逐字）：
+
+- `treasure_ship_para[1]`：`ship_material_item`（材料道具 id，实机活动 extras 同值 77001010）、`material_march_num`（在途运输上限）、`infinite_personal_box = "预览奖励|每档分 t|上限 o"`。
+- `treasure_build_personal_reward`：`id` / `treasure_build_personal_score`（个人积分门槛）/ `ship_personal_reward`（奖励）。
+
+**实现**（`index.js` 装配 + `ship.js` 流程 + `ship-model.js` 纯函数）：
+
+- 面板「夺宝飞船」区两块开关（默认关）：`shipBuild` 自动建造、`shipReward` 自动领取个人奖励；状态行展示材料持有量/个人积分/服务分数。
+- 调和拍（独立 createCycle，60s；21454 红点唤醒）：7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
+- 建造闸：`canMarch` && 背包材料 > 0 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输；发出后 45s 回查（约 40s 到货）。
+- 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms；成功后 10s 回查 7989 收口。
+- 安全：7989 被拒（活动未开/已结束）退避 5min 且本拍不动作；902/7991 拒退避 60s；只发 7989/902/7991，不调游戏写方法。
+
+**与现有功能边界**：活动 BP 的「积分奖励一键领取」（1777）与任务 842 已由「超值活动一键领取」全局处理（录制里可见其自动链路），本功能只负责飞船面板的「个人奖励」（7991 档位 + 无限宝箱）。
+
+**验证**：新增 `tests/feats/cs-hunt-ship.test.js`（6 例：档位解析/宝箱配置/可领计划/字符串 receiveList/封顶/畸形 fail-closed），`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过；`npm test` 仅余 1 个与本改动无关的既有失败（`tests/core/registry.test.js`，源于工作区预存的 netRecord 默认开启改动）。
