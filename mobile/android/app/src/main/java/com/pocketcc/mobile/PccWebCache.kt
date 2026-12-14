@@ -42,6 +42,12 @@ class PccWebCache(context: Context) {
     private val failures = AtomicInteger()
     private val storedBytes = AtomicLong()
 
+    /**
+     * 第二阶段（无哈希资源条件再验证）候选：同源 + 静态后缀但不满足内容寻址的 URL。
+     * 只去重记录并打点，不改变透传行为；真机跑几页后从 PccPerf 评估这类资源的量与分布。
+     */
+    private val phase2Candidates = LinkedHashSet<String>()
+
     /** 目录总占用（懒初始化：首次落盘扫盘一次，之后按新增累加）。 */
     private val knownBytes = AtomicLong(-1)
 
@@ -60,7 +66,11 @@ class PccWebCache(context: Context) {
         // Range 请求（音视频拖动）本地回 200 全量会破坏语义，直接放行
         if (request.requestHeaders.keys.any { it.equals("Range", ignoreCase = true) }) return null
         val url = request.url?.toString() ?: return null
-        if (!PccCachePolicy.isCacheable(url) || !PccCachePolicy.isImmutable(url)) return null
+        if (!PccCachePolicy.isCacheable(url)) return null
+        if (!PccCachePolicy.isImmutable(url)) {
+            notePhase2Candidate(url)
+            return null
+        }
 
         val key = keyOf(url)
         readHit(key, url)?.let {
@@ -101,8 +111,29 @@ class PccWebCache(context: Context) {
         val m = misses.getAndSet(0)
         val f = failures.getAndSet(0)
         val bytes = storedBytes.getAndSet(0L)
-        if (h + m + f == 0) return
-        PccPerf.mark("webcache:hit=$h:miss=$m:fail=$f:new=${bytes / (1024 * 1024)}MB")
+        val cand = synchronized(phase2Candidates) { phase2Candidates.size }
+        if (h + m + f == 0 && cand == 0) return
+        PccPerf.mark("webcache:hit=$h:miss=$m:fail=$f:new=${bytes / (1024 * 1024)}MB:cand=$cand")
+    }
+
+    /**
+     * 记录第二阶段候选（仅观测）：去重、每进程最多 [PHASE2_CANDIDATE_LOG_LIMIT] 条，
+     * 命中数写进整页汇总，逐条路径打 `webcache:cand:<path?query>`。
+     */
+    private fun notePhase2Candidate(url: String) {
+        val added = synchronized(phase2Candidates) {
+            if (phase2Candidates.size >= PHASE2_CANDIDATE_LOG_LIMIT) false
+            else phase2Candidates.add(url)
+        }
+        if (!added) return
+        val uri = try {
+            URI(url)
+        } catch (e: Exception) {
+            null
+        }
+        val path = uri?.rawPath ?: url
+        val query = uri?.rawQuery
+        PccPerf.mark("webcache:cand:$path" + if (query.isNullOrEmpty()) "" else "?$query")
     }
 
     /** 下载并落盘；返回可直接交给 WebView 的响应，失败返回 null（走原生网络）。 */
@@ -305,6 +336,9 @@ class PccWebCache(context: Context) {
         const val MAX_CACHE_BYTES = 512L * 1024 * 1024
         const val BIG_FILE_LOG_BYTES = 1024L * 1024
         const val GENERIC_TYPE = "application/octet-stream"
+
+        /** 第二阶段候选去重日志上限：每进程最多打这么多条，防止动态参数 URL 刷屏 */
+        const val PHASE2_CANDIDATE_LOG_LIMIT = 200
         val CHARSET_FROM_TYPE = Regex("""charset\s*=\s*"?([\w-]+)""", RegexOption.IGNORE_CASE)
     }
 }
