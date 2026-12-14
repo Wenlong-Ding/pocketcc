@@ -44,26 +44,6 @@ export function parseInfiniteBox(text) {
 }
 
 /**
- * 运输时机（用户口径 2026-12-15：攒够当日获取上限后每天只运一批，避免有料就拉线）。
- *   配表缺失（limit<=0）退回旧口径「有材料就运」，保证功能不因表未就绪而哑火；
- *   当日批次闩按服务器日界判：同一 dayStart 已成功运过就等次日，dayStart<=0（时钟未知）时不设闩，
- *   仍由在途上限与 902 在途去重兜底。
- * @param {number} amount 背包当前材料数
- * @param {number} limitDay 配表 ship_material_limit_day（当日获取上限）
- * @param {number} dayStart 服务器当日 0 点绝对毫秒（gameData.serverDayStartMs()）
- * @param {number} lastSentDay 上一次成功运输所属 dayStart（0=本会话未运过）
- * @returns {boolean} 是否该发本次运输
- */
-export function shouldShipTransport(amount, limitDay, dayStart, lastSentDay) {
-  const n = Number(amount) || 0;
-  if (!(n > 0)) return false;
-  const limit = Number(limitDay) || 0;
-  if (!(limit > 0)) return true;
-  if (n < limit) return false;
-  return !(dayStart > 0 && Number(lastSentDay) === dayStart);
-}
-
-/**
  * 由 7989 应答态 + 档位表 + 宝箱配置算本轮可领项。
  * @param {object|null} info 7989 应答（myScore/receiveList/overReceive；Int64 时间等字段不参与）
  * @param {Array<{id:number, score:number}>} tiers parseRewardTiers 产物（升序）

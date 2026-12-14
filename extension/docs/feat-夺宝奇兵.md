@@ -936,17 +936,17 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **配置表**（公开客户端 SnatchTreasureRewardNode / WorldCrossServerShipPanel 读法逐字）：
 
-- `treasure_ship_para[1]`：`ship_material_item`（材料道具 id，实机活动 extras 同值 77001010）、`material_march_num`（在途运输上限）、`ship_material_limit_day`（材料当日获取上限，实机 60；达到后当日不再掉料，服务器 0 点重置，不影响已有材料的运输）、`infinite_personal_box = "预览奖励|每档分 t|上限 o"`。
+- `treasure_ship_para[1]`：`ship_material_item`（材料道具 id，实机活动 extras 同值 77001010）、`material_march_num`（在途运输上限）、`ship_material_limit_day`（材料当日获取上限，实机 60；达到后当日不再掉料，服务器 0 点重置，本模块不据此限制运输量）、`infinite_personal_box = "预览奖励|每档分 t|上限 o"`。
 - `treasure_build_personal_reward`：`id` / `treasure_build_personal_score`（个人积分门槛）/ `ship_personal_reward`（奖励）。
 
 **实现**（`index.js` 装配 + `ship.js` 流程 + `ship-model.js` 纯函数）：
 
-- 面板「夺宝飞船」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。「玩法状态」区只读展示夺宝次数与飞船材料；材料口径同游戏运输滑条的「已选 / 持有」（本插件恒选全量，两值相同）。
-- 调和拍（独立 createCycle）：常规 60s；0 材料 / 不可运输 / 当日批次已完成时退避到 10min，减少空转 7989；21454 红点推送、到货 45s 与领奖 10s 回查都会提前唤醒。每拍 7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
-- 建造闸（2026-12-15 用户口径：攒够当日上限后只送一批，避免有料就拉线）：`canMarch`（客户端仅周一至周四开放运输）&& 背包材料 ≥ `ship_material_limit_day`（配表缺失时退回材料 > 0）&& 同一服务器日未成功运过 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输；发出后 45s 回查（约 40s 到货）。日批次闩按 `gameData.serverDayStartMs()` 计，仅本会话内存态（成功运输后背包清零且当日掉料已封顶，无需落盘）。
-- 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms；成功后 10s 回查 7989 收口。
-- 安全：7989 被拒（活动未开/已结束）退避 5min 且本拍不动作；902/7991 拒退避 60s；只发 7989/902/7991，不调游戏写方法。
+- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。「玩法状态」区只读展示夺宝次数与飞船材料；飞船材料显示**今日已送材料个数**（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
+- 调和拍（独立 createCycle）：每 5min 一拍；21454 红点推送、配置/页面恢复可提前唤醒。每拍 7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
+- 建造闸（2026-12-15 用户口径：有材料就发，检测降到 5min）：`canMarch`（客户端仅周一至周四开放运输）&& 背包材料 > 0 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输。成功发车后 5min 内不再发（防红点/领奖唤醒时提前补发）；刷新页面会重置该内存冷却，但在途 856 闸仍防重复。
+- 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms。
+- 安全：7989 被拒（活动未开/已结束）退避 5min 且本拍不动作；902/7991 拒退避 5min；只发 7989/902/7991，不调游戏写方法。
 
 **与现有功能边界**：活动 BP 的「积分奖励一键领取」（1777）与任务 842 已由「超值活动一键领取」全局处理（录制里可见其自动链路），本功能只负责飞船面板的「个人奖励」（7991 档位 + 无限宝箱）。
 
-**验证**：`tests/feats/cs-hunt-ship.test.js` 覆盖档位解析/宝箱配置/可领计划/畸形 fail-closed 与运输时机（攒满才发、同日只一批、跨日解闩、配表/时钟缺失降级），`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过。
+**验证**：`tests/feats/cs-hunt-ship.test.js` 覆盖档位解析/宝箱配置/可领计划/畸形 fail-closed，`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过。

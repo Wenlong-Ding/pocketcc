@@ -15,9 +15,10 @@
  *      **P4 全自动默认开**（无 UI 开关）：来袭保命盾/隐身/闪现、末回合清空背包、转场复制/转换/先知串联。
  *
  *   P5 夺宝飞船（用户口径 2026-12-14，报文 dashcam-rec-20261214T1812xx「夺宝材料运输」）：
- *     面板「夺宝飞船」区一个总开关（默认关）：开 = 7989 拉飞船态 → 902 marchType 160
+ *     面板「活动设置」下一枚总开关（默认关）：开 = 7989 拉飞船态 → 902 marchType 160
  *     `ext.treasureShipNum=全部材料`（treasure_ship_para.material_march_num 限在途），个人奖励同步自动领取
  *     （档位 7991{specId} + 无限宝箱 7991{specId:-1}，21454 红点推送唤醒）。流程在 ship.js、可领判据在 ship-model.js。
+ *     「玩法状态」的飞船材料显示今日已送个数（日账持久化、服务器日界清零）。
  *     旧存档两个开关（shipBuild/shipReward）经 v2 迁移合并为 shipAuto：任一开即视为开。
  *
  * 分层：index.js 只做装配（spec + createCycle + env 注入），协议常量在 constants.js，编排在 engine-team.js；
@@ -37,7 +38,7 @@ import { createLog } from '../../../core/log.js';
 import { bits } from '../../../core/game-api.js';
 import { csHunt } from './api.js';
 import { TeamEngine, DEFAULT_WAIT_MIN } from './engine-team.js';
-import { ShipFlow } from './ship.js';
+import { ShipFlow, shipTodaySentMaterials } from './ship.js';
 import { SKILL_GROUP_IDS, groupName, skillGroupRep } from './skills.js';
 import {
   SESSION_KEYS,
@@ -327,15 +328,14 @@ function normalize(raw) {
 }
 
 /**
- * 面板状态快照（只读，零发包）：夺宝次数与飞船材料共用一份，避免各 getter 重复取数。
+ * 面板状态快照（只读，零发包）：夺宝次数与引擎状态共用一份，避免各 getter 重复取数。
  * 控制器未接管（未进过玩法子包）时 st 为 null，各 getter 回 '—'。
- * @returns {{st:object|null, eng:object|null, ship:object|null}}
+ * @returns {{st:object|null, eng:object|null}}
  */
 function huntView() {
   var eng = engine && engine.snapshot();
   var st = (eng && eng.ctrl) || csHunt.readState();
-  var ship = shipFlow && shipFlow.snapshot();
-  return { st: st, eng: eng, ship: ship || null };
+  return { st: st, eng: eng };
 }
 
 /** @returns {string} 夺宝次数（huntCount 唯一来源是推送 21375，7501 不带） */
@@ -349,13 +349,13 @@ function huntCountText() {
 }
 
 /**
- * 飞船材料：口径对齐游戏运输滑条的「已选 / 持有」——本插件恒选全量，故两值相同。
+ * 飞船材料：今日已送材料个数（core/daily-stats 日账，跨页持久化、服务器日界清零）。
+ * 只计本模块 902 受理成功的运输，游戏内手动运输不计；未读回回 '—'，不谎报 0。
  * @returns {string}
  */
 function shipMaterialText() {
-  var ship = huntView().ship;
-  if (!ship) return '—';
-  return ship.itemAmount + ' / ' + ship.itemAmount;
+  var n = shipTodaySentMaterials();
+  return n == null ? '—' : '今日已送 ' + n + ' 个';
 }
 
 /**
@@ -622,13 +622,13 @@ reactor.register({
       section: '玩法状态',
       get: shipMaterialText,
     },
-    // 夺宝飞船（用户口径 2026-12-14：排在「玩法状态」之下、「组队」之前；两个开关合并为一个总开关）
+    // 夺宝飞船（用户口径 2026-12-15：「活动设置」分组下只放一枚开关）
     {
       key: 'shipAuto',
       type: 'checkbox',
-      label: '自动运材料 + 领个人奖励',
-      section: '夺宝飞船',
-      hint: '勾选后每约 60 秒查一次飞船（7989）：背包材料攒够当日获取上限（treasure_ship_para 的 ship_material_limit_day）后，当天只运一批（marchType 160，在途运输达到配置上限时等待），不再有料就拉线；个人积分达到档位后自动领取档位与无限宝箱（7991，红点推送到达立即触发）；仅本服图执行，跨服图或活动未开时自动停手。',
+      label: '夺宝飞船',
+      section: '活动设置',
+      hint: '勾选后每 5 分钟查一次飞船（7989）：背包有材料就运（marchType 160，在途运输达到配置上限时等待），发车后 5 分钟内不再补发；个人积分达到档位后自动领取档位与无限宝箱（7991，红点推送到达立即唤醒）；仅本服图执行，跨服图或活动未开时自动停手。',
     },
     {
       key: 'modeBySession',
