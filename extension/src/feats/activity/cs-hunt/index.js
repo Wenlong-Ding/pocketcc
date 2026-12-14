@@ -615,6 +615,21 @@ reactor.register({
     luckyRollDice: [],
   },
   fields: [
+    // 夺宝飞船置顶（用户口径 2026-12-14）：分区按字段出现顺序渲染，这两行放在数组最前
+    {
+      key: 'shipBuild',
+      type: 'checkbox',
+      label: '自动建造飞船（运材料）',
+      section: '夺宝飞船',
+      hint: '勾选后每约 60 秒查一次飞船（7989）：可运输且背包有夺宝材料时，把全部材料运往飞船（marchType 160，在途运输达到配置上限时等待）；仅本服图执行，跨服图或活动未开时自动停手。',
+    },
+    {
+      key: 'shipReward',
+      type: 'checkbox',
+      label: '自动领取个人奖励',
+      section: '夺宝飞船',
+      hint: '个人积分达到档位后自动领取「个人奖励」档位与无限个人宝箱（7991）；红点推送到达时立即触发一轮。档位与宝箱参数取自 treasure_build_personal_reward / treasure_ship_para。',
+    },
     {
       key: 'status',
       type: 'text',
@@ -720,20 +735,6 @@ reactor.register({
         { value: 8, label: '预设 8' },
       ],
       hint: '满编出征只用这一个预设组兵；预设全在外则等回城补派，不发空包。',
-    },
-    {
-      key: 'shipBuild',
-      type: 'checkbox',
-      label: '自动建造飞船（运材料）',
-      section: '夺宝飞船',
-      hint: '勾选后每约 60 秒查一次飞船（7989）：可运输且背包有夺宝材料时，把全部材料运往飞船（marchType 160，在途运输达到配置上限时等待）；仅本服图执行，跨服图或活动未开时自动停手。',
-    },
-    {
-      key: 'shipReward',
-      type: 'checkbox',
-      label: '自动领取个人奖励',
-      section: '夺宝飞船',
-      hint: '个人积分达到档位后自动领取「个人奖励」档位与无限个人宝箱（7991）；红点推送到达时立即触发一轮。档位与宝箱参数取自 treasure_build_personal_reward / treasure_ship_para。',
     },
     {
       key: 'skillPool',
