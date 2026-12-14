@@ -15,6 +15,8 @@
  *
  * 边界：
  *   - 只读配置（treasure_ship_para / treasure_build_personal_reward）+ 只发 7989/902/7991，不调游戏写方法；
+ *   - 运输节奏：背包材料攒够 treasure_ship_para[1].ship_material_limit_day（当日获取上限）才发，
+ *     同一服务器日只运一批；配表缺失时退回「有料就运」。材料获取本身受日上限约束，攒满后当日不再掉料；
  *   - 本服图闸：客户端仅在 `ServerId === OriginServerId` 时开放飞船面板与运输，本模块同口径
  *     （取不到任一侧时降级放行，与 ACL 三态惯例一致）；
  *   - 7989 被拒（活动未开/已结束）按 5min 退避，期间不发任何飞船写包；
@@ -31,19 +33,26 @@ import {
   CMD_SHIP_REWARD,
   MARCH_TYPE_SNATCH_SHIP,
   PUSH_SHIP_RED,
-  REQ_SHIP_INFO,
+  CMD_SHIP_INFO,
   TABLE_TREASURE_BUILD_PERSONAL_REWARD,
   TABLE_TREASURE_SHIP_PARA,
 } from './constants.js';
-import { parseInfiniteBox, parseRewardTiers, planShipClaims } from './ship-model.js';
+import {
+  parseInfiniteBox,
+  parseRewardTiers,
+  planShipClaims,
+  shouldShipTransport,
+} from './ship-model.js';
 
 /** @type {ReturnType<createLog>} feat 日志器（tag 与 engine-team 同命名空间） */
 const log = createLog('CSHUNT');
 
 /** @type {number} 飞船信息（7989）刷新周期：运输/领奖都以此快照决策，1min 足够跟上材料与红点节奏 */
 const INFO_TTL_MS = 60 * 1000;
-/** @type {number} 两个开关全关/无信息时的长睡间隔（毫秒） */
+/** @type {number} 功能未开/无信息时的兜底拍间隔（毫秒） */
 const IDLE_TICK_MS = 60 * 1000;
+/** @type {number} 空闲退避：0 材料 / 不可运输 / 今日批次已完成时的兜底拍（红点与到货/领奖回查仍会提前唤醒） */
+const IDLE_BACKOFF_MS = 10 * 60 * 1000;
 /** @type {number} 7989 业务拒（活动未开/已结束）后的退避（毫秒）：期间不碰任何飞船写包 */
 const INFO_FAIL_BACKOFF_MS = 5 * 60 * 1000;
 /** @type {number} 902/7991 业务拒后的退避（毫秒） */
@@ -75,6 +84,8 @@ export class ShipFlow {
   #overSeen = 0;
   /** @type {number} 902 拒后解禁时刻 */
   #buildRetryAt = 0;
+  /** @type {number} 上一次成功运输所属服务器日界（dayStart；0=本会话未运过） */
+  #lastShipDay = 0;
   /** @type {number} 7991 拒后解禁时刻 */
   #claimRetryAt = 0;
   /** @type {boolean} treasure_ship_para 缺失只告警一次（周期拍不刷屏） */
@@ -97,10 +108,15 @@ export class ShipFlow {
    * @returns {ShipFlow}
    */
   start(ctx) {
-    ctx.on.resp(REQ_SHIP_INFO, (ev) => this.#absorb(ev && ev.data));
+    ctx.on.resp(CMD_SHIP_INFO, (ev) => this.#absorb(ev && ev.data));
     ctx.on.push(PUSH_SHIP_RED, (ev) => {
       const red = Number(ev && ev.data && ev.data.redCount) || 0;
-      if (red > 0) this.#wake();
+      if (red > 0) {
+        // 红点先于 7989 的 myScore 更新（dashcam 20261214T041603：红点 t+127s，分数 t+234s 才可见）：
+        // 只唤醒会拿旧快照算出空计划，必须让下一拍强拉 7989 再决策
+        this.#infoAt = 0;
+        this.#wake();
+      }
     });
     return this;
   }
@@ -111,20 +127,14 @@ export class ShipFlow {
   }
 
   /**
-   * 面板状态行（只读，零发包）：最近一次 7989 快照 + 当前材料持有量。
-   * @returns {object|null} 无快照回 null
+   * 面板状态行（只读，零发包）：当前背包材料持有量（游戏运输滑条的「持有」口径）。
+   * @returns {{itemAmount:number}|null} 无快照回 null
    */
   snapshot() {
-    const info = this.#info;
-    if (!info) return null;
+    if (!this.#info) return null;
     const row = this.#shipCfg();
     const itemId = row ? Number(row.ship_material_item) || 0 : 0;
-    return {
-      canMarch: info.canMarch === true,
-      myScore: Number(info.myScore) || 0,
-      myServerScore: Number(info.myServerScore) || 0,
-      itemAmount: itemId > 0 ? gameData.itemAmount(itemId) : 0,
-    };
+    return { itemAmount: itemId > 0 ? gameData.itemAmount(itemId) : 0 };
   }
 
   /**
@@ -134,9 +144,8 @@ export class ShipFlow {
   async tick() {
     if (this.#stopped || !this.#env.alive()) return IDLE_TICK_MS;
     const cfg = this.#env.cfg() || {};
-    const build = !!cfg.shipBuild;
-    const reward = !!cfg.shipReward;
-    if (!build && !reward) return IDLE_TICK_MS;
+    // 一个总开关：运材料与领个人奖励同开同关（旧存档两开关由 index.js v2 迁移合并）
+    if (!cfg.shipAuto) return IDLE_TICK_MS;
     const net = this.#env.net();
     if (!net) return IDLE_TICK_MS;
     // 功能开关关（客户端 FunctionOn(mix_treasure_ship_switch)）：整块不动作
@@ -151,21 +160,21 @@ export class ShipFlow {
     }
     let next = IDLE_TICK_MS;
     if (!this.#info || Date.now() < this.#infoFailAt) return next;
-    if (build) {
-      const sent = await this.#tryBuild(net);
-      if (this.#stopped || !this.#env.alive()) return IDLE_TICK_MS;
-      if (sent) {
-        this.#infoAt = 0; // 到货后 myScore/材料变化：按到货节奏回查
-        next = BUILD_FOLLOWUP_MS;
-      }
+    const built = await this.#tryBuild(net);
+    if (this.#stopped || !this.#env.alive()) return IDLE_TICK_MS;
+    if (built) {
+      this.#infoAt = 0; // 到货后 myScore/材料变化：按到货节奏回查
+      next = BUILD_FOLLOWUP_MS;
     }
-    if (reward) {
-      const sent = await this.#claimRewards(net);
-      if (this.#stopped || !this.#env.alive()) return IDLE_TICK_MS;
-      if (sent > 0) {
-        this.#infoAt = 0; // 领后回查：以服务器 receiveList/overReceive 收口
-        next = CLAIM_FOLLOWUP_MS;
-      }
+    const claimed = await this.#claimRewards(net);
+    if (this.#stopped || !this.#env.alive()) return IDLE_TICK_MS;
+    if (claimed > 0) {
+      this.#infoAt = 0; // 领后回查：以服务器 receiveList/overReceive 收口
+      next = CLAIM_FOLLOWUP_MS;
+    }
+    // 无事可做（0 材料 / 不可运输 / 今日已运）且无待重试领奖：拉长兜底拍，减少空转 7989
+    if (!built && claimed === 0 && Date.now() >= this.#claimRetryAt && this.#shouldIdle()) {
+      next = IDLE_BACKOFF_MS;
     }
     return next;
   }
@@ -189,6 +198,22 @@ export class ShipFlow {
     return l10n.tableRow(TABLE_TREASURE_SHIP_PARA, '1');
   }
 
+  /** @returns {number} 服务器当日 0 点绝对毫秒；服务器时钟不可用退回本地 UTC 日界 */
+  #dayStart() {
+    const t = gameData.serverDayStartMs();
+    return t > 0 ? t : Math.floor(Date.now() / 86400000) * 86400000;
+  }
+
+  /** @returns {boolean} 当前没有可期待的运输动作：0 材料、不可运输或今日批次已完成 */
+  #shouldIdle() {
+    const info = this.#info;
+    if (!info || !info.canMarch) return true;
+    if (this.#lastShipDay > 0 && this.#lastShipDay === this.#dayStart()) return true;
+    const row = this.#shipCfg();
+    const itemId = row ? Number(row.ship_material_item) || 0 : 0;
+    return !(itemId > 0) || !(gameData.itemAmount(itemId) > 0);
+  }
+
   /** 唤醒兜底循环（红点推送/领后回查）。 */
   #wake() {
     if (this.#env && typeof this.#env.onWake === 'function') this.#env.onWake();
@@ -200,10 +225,10 @@ export class ShipFlow {
    * @returns {Promise<boolean|undefined>} false=本次拉态被拒（本拍不得动作）；true/undefined=可继续沿用快照
    */
   async #refresh(net) {
-    if (net.isSending(REQ_SHIP_INFO)) return true;
+    if (net.isSending(CMD_SHIP_INFO)) return true;
     let threw = false;
     const ret = await net.sendGuarded(
-      REQ_SHIP_INFO,
+      CMD_SHIP_INFO,
       {},
       {
         gate: false,
@@ -228,7 +253,7 @@ export class ShipFlow {
   }
 
   /**
-   * 建造：可运输 + 背包有材料 + 本服图 + 在途船运未满时，把全部材料一次性运往飞船（marchType 160）。
+   * 建造：攒够当日获取上限后每天只运一批；可运输 + 本服图 + 在途船运未满时，把全部材料一次性运往飞船（marchType 160）。
    * @param {object} net 网络底座
    * @returns {Promise<boolean>} 是否已发出（调用方据此安排到货回查拍）
    */
@@ -254,7 +279,10 @@ export class ShipFlow {
     const minLv = Number(row.level_condition) || 0;
     if (minLv > 0 && gameData.level() < minLv) return false;
     const amount = gameData.itemAmount(itemId);
-    if (!(amount > 0)) return false;
+    const dayStart = this.#dayStart();
+    const limitDay = Number(row.ship_material_limit_day) || 0;
+    // 攒够日上限才发、同一服务器日只发一批（配表缺失时退回有料就运）
+    if (!shouldShipTransport(amount, limitDay, dayStart, this.#lastShipDay)) return false;
     const maxMarch = Number(row.material_march_num) || 1;
     const marches = await march.list();
     if (this.#stopped || !this.#env.alive()) return false;
@@ -276,6 +304,7 @@ export class ShipFlow {
     });
     if (this.#stopped) return false;
     if (ret && ret.ok) {
+      this.#lastShipDay = dayStart;
       log.info('ship transport sent. x=%d;y=%d;materials=%d', x, y, amount);
       return true;
     }

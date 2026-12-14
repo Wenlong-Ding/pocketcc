@@ -426,7 +426,7 @@ export const CMD_PLAYER_INFO = 630;
  *   receiveList = 已领个人档位 specId 列表；overReceive = 已领无限个人宝箱次数。
  *   报文实证 dashcam-rec-20261214T181200/181312/181423（同名录制 `夺宝材料运输`）。
  */
-export const REQ_SHIP_INFO = 7989;
+export const CMD_SHIP_INFO = 7989;
 /**
  * @type {number} 7991 RECEIVE_SNATCH_TREASURE_SHIP_REWARD：领取飞船「个人奖励」（V1 send，req `{specId}`）。
  *   specId = treasure_build_personal_reward 行 id；-1 = 无限个人宝箱（应答成功后客户端 overReceive+1）。

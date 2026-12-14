@@ -15,9 +15,10 @@
  *      **P4 全自动默认开**（无 UI 开关）：来袭保命盾/隐身/闪现、末回合清空背包、转场复制/转换/先知串联。
  *
  *   P5 夺宝飞船（用户口径 2026-12-14，报文 dashcam-rec-20261214T1812xx「夺宝材料运输」）：
- *     面板「夺宝飞船」区两块开关（默认关）：① 自动建造 = 7989 拉飞船态 → 902 marchType 160
- *     `ext.treasureShipNum=全部材料`（treasure_ship_para.material_march_num 限在途）；② 个人奖励自动领取 =
- *     档位 7991{specId} + 无限宝箱 7991{specId:-1}，21454 红点推送唤醒。流程在 ship.js、可领判据在 ship-model.js。
+ *     面板「夺宝飞船」区一个总开关（默认关）：开 = 7989 拉飞船态 → 902 marchType 160
+ *     `ext.treasureShipNum=全部材料`（treasure_ship_para.material_march_num 限在途），个人奖励同步自动领取
+ *     （档位 7991{specId} + 无限宝箱 7991{specId:-1}，21454 红点推送唤醒）。流程在 ship.js、可领判据在 ship-model.js。
+ *     旧存档两个开关（shipBuild/shipReward）经 v2 迁移合并为 shipAuto：任一开即视为开。
  *
  * 分层：index.js 只做装配（spec + createCycle + env 注入），协议常量在 constants.js，编排在 engine-team.js；
  *   游戏符号（CSHuntController / DataCenter.UID）一律经本目录 api.js（ACL 下沉试点），此处不摸 game.get。
@@ -71,7 +72,7 @@ var shipFlow = null;
  *   modeBySession=「按场次设置模式」开关（默认关）：关=有效模式恒等 mode 主设置（矩阵隐藏且引擎忽略）；
  *   开=附 9 个场次键 modeFri1..modeSun3（'main'|'helper'，见 session-mode.js SESSION_KEYS）按场覆盖，
  *   follow 仅作未定制标记（开启瞬间播种为当时主设置）；引擎 #cfg() 按当前场次解析有效模式并按局锁存。
- * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, autoSwitchToHelper:boolean, shipBuild:boolean, shipReward:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
+ * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, autoSwitchToHelper:boolean, shipAuto:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
  *   presetPool = 单元素数组（面板单选一个预设 1~8）；skillPool = 族代表 id 的优先级序（见 skills.js SKILL_GROUPS）。
  */
 var modCfg = normalize({});
@@ -277,7 +278,7 @@ function sanitizePreset(raw) {
 
 /**
  * 面板配置 → 运行时配置（toModuleCfg 与 configure 共用同一份归一化，防两处口径漂移）。
- *   事件/技能全项默认自动（无布尔开关），此处只归一「玩法模式/组队/出兵/两个 sortlist」。
+ *   事件/技能全项默认自动（无布尔开关），此处只归一「玩法模式/组队/出兵/飞船总开关/两个 sortlist」。
  * @param {object} raw 面板 configs 快照
  * @returns {object} 归一化模块配置
  */
@@ -300,9 +301,8 @@ function normalize(raw) {
     // 自动转陪跑（用户口径 2026-11-28）：主跑次数耗尽且无法信标补次数时转陪跑找队；
     //   旧存档（带已删除的 dailyRuns 键）升级后默认开，新版按显式值（缺省开）保留用户关闭
     autoSwitchToHelper: raw.dailyRuns != null ? true : raw.autoSwitchToHelper !== false,
-    // 夺宝飞船（材料建造 902 / 个人奖励 7991）：独立于组队引擎，默认关（建造耗材料，须显式开启）
-    shipBuild: !!raw.shipBuild,
-    shipReward: !!raw.shipReward,
+    // 夺宝飞船（材料建造 902 / 个人奖励 7991）：一个总开关，独立于组队引擎，默认关（建造耗材料，须显式开启）
+    shipAuto: !!raw.shipAuto,
     // 面板单选一个预设，但引擎（buildPlanFromPool）仍收数组：包成单元素保持出兵语义链路不变
     presetPool: (function () {
       var p = sanitizePreset(
@@ -327,51 +327,35 @@ function normalize(raw) {
 }
 
 /**
- * 面板状态行（只读，零发包）：优先控制器快照，缺席时退回引擎已落地的推送态。
- * @returns {string} 多行文本
+ * 面板状态快照（只读，零发包）：夺宝次数与飞船材料共用一份，避免各 getter 重复取数。
+ * 控制器未接管（未进过玩法子包）时 st 为 null，各 getter 回 '—'。
+ * @returns {{st:object|null, eng:object|null, ship:object|null}}
  */
-function statusText() {
-  var st = csHunt.readState();
-  if (!st) return '控制器未接管（未进过玩法子包），开跑后由 7501/推送驱动';
+function huntView() {
   var eng = engine && engine.snapshot();
-  var team = st.team || (eng && eng.team) || null;
-  var count = eng && eng.count != null ? eng.count : st.huntCount; // huntCount 唯一来源是推送 21375（7501 不带）
-  var eff = eng && eng.mode ? eng.mode : modCfg.mode;
-  var bySession = !!modCfg.modeBySession;
-  var modeLine = bySession
-    ? '玩法模式：按场次矩阵（主设置兜底：' + (modCfg.mode === 'helper' ? '陪跑' : '主跑') + '）'
-    : '玩法模式：' + (modCfg.mode === 'helper' ? '陪跑（不耗次数）' : '主跑（要奖励）');
-  if (bySession && eng) {
-    modeLine += eng.session
-      ? '｜本场 ' + eng.session.label + ' → ' + (eff === 'helper' ? '陪跑' : '主跑')
-      : '｜未在场次（到点按对应格子运行）';
-  }
-  if (eng && eng.helperFallback) modeLine += '｜次数耗尽且无法补信标，已自动转陪跑';
-  var lines = ['剩余次数：' + count + '（未知显示 0）', '玩法开关：' + st.open, modeLine];
+  var st = (eng && eng.ctrl) || csHunt.readState();
   var ship = shipFlow && shipFlow.snapshot();
-  if (ship) {
-    lines.push(
-      '飞船：材料 ' +
-        ship.itemAmount +
-        '｜个人积分 ' +
-        ship.myScore +
-        '｜服务分数 ' +
-        ship.myServerScore +
-        (ship.canMarch ? '' : '｜当前不可运输'),
-    );
-  }
-  if (!team) return lines.join('\n') + '\n当前无队';
-  lines.push(
-    '队伍 ' +
-      team.id +
-      '：' +
-      team.memberCount +
-      ' 人，status=' +
-      team.status +
-      (st.leader ? '（我是队长）' : ''),
-  );
-  lines.push('成员：' + (team.memberUids || []).join(', '));
-  return lines.join('\n');
+  return { st: st, eng: eng, ship: ship || null };
+}
+
+/** @returns {string} 夺宝次数（huntCount 唯一来源是推送 21375，7501 不带） */
+function huntCountText() {
+  var v = huntView();
+  if (!v.st) return '—';
+  var count = v.eng && v.eng.count != null ? v.eng.count : v.st.huntCount;
+  var s = String(count == null ? 0 : count);
+  if (v.eng && v.eng.helperFallback) s += '（已自动转陪跑）';
+  return s;
+}
+
+/**
+ * 飞船材料：口径对齐游戏运输滑条的「已选 / 持有」——本插件恒选全量，故两值相同。
+ * @returns {string}
+ */
+function shipMaterialText() {
+  var ship = huntView().ship;
+  if (!ship) return '—';
+  return ship.itemAmount + ' / ' + ship.itemAmount;
 }
 
 /**
@@ -585,6 +569,16 @@ reactor.register({
     return csHunt.openFlag() === 1 ? true : { ok: false, reason: '夺宝奇兵当前未在开赛期' };
   },
   offInCombat: true, // 出征由 7519 满编行军承载，战斗演出模式让位（与发射井/打野同侧）
+  // v2：夺宝飞船两个开关（shipBuild/shipReward）合并为 shipAuto，旧存档任一开即迁移为开
+  version: 2,
+  migrate: function (cfg, from) {
+    if (from < 2 && (cfg.shipBuild != null || cfg.shipReward != null)) {
+      cfg.shipAuto = !!(cfg.shipBuild || cfg.shipReward);
+    }
+    delete cfg.shipBuild;
+    delete cfg.shipReward;
+    return cfg;
+  },
   defaults: {
     enabled: false,
     mode: 'main',
@@ -607,37 +601,34 @@ reactor.register({
     useBeaconWhenShort: false,
     autoSwitchToHelper: true,
     preset: 1,
-    // 夺宝飞船：材料建造（902 marchType 160）与个人奖励领取（7991）；默认关，按需开启
-    shipBuild: false,
-    shipReward: false,
+    // 夺宝飞船：材料建造（902 marchType 160）与个人奖励领取（7991）由一个总开关控制；默认关，按需开启
+    shipAuto: false,
     skillPool: SKILL_GROUP_IDS.slice(),
     // 幸运池只留 rollDice 一组勾选（键与 luckyFieldKey(rollDice) 对应）；旧 luckyPickReward/luckyCodeBox/luckyDefPVE 及全量勾选存档已废弃、不再读
     luckyRollDice: [],
   },
   fields: [
     {
-      key: 'status',
+      key: '_huntCount',
       type: 'text',
-      label: '当前状态',
+      label: '夺宝次数',
       section: '玩法状态',
-      multiline: true,
-      get: statusText,
-      hint: '只读：剩余次数与队伍态自动同步。',
-    },
-    // 夺宝飞船（用户口径 2026-12-14：排在「玩法状态」之下、「组队」之前）
-    {
-      key: 'shipBuild',
-      type: 'checkbox',
-      label: '自动建造飞船（运材料）',
-      section: '夺宝飞船',
-      hint: '勾选后每约 60 秒查一次飞船（7989）：可运输且背包有夺宝材料时，把全部材料运往飞船（marchType 160，在途运输达到配置上限时等待）；仅本服图执行，跨服图或活动未开时自动停手。',
+      get: huntCountText,
     },
     {
-      key: 'shipReward',
+      key: '_shipMaterial',
+      type: 'text',
+      label: '飞船材料',
+      section: '玩法状态',
+      get: shipMaterialText,
+    },
+    // 夺宝飞船（用户口径 2026-12-14：排在「玩法状态」之下、「组队」之前；两个开关合并为一个总开关）
+    {
+      key: 'shipAuto',
       type: 'checkbox',
-      label: '自动领取个人奖励',
+      label: '自动运材料 + 领个人奖励',
       section: '夺宝飞船',
-      hint: '个人积分达到档位后自动领取「个人奖励」档位与无限个人宝箱（7991）；红点推送到达时立即触发一轮。档位与宝箱参数取自 treasure_build_personal_reward / treasure_ship_para。',
+      hint: '勾选后每约 60 秒查一次飞船（7989）：背包材料攒够当日获取上限（treasure_ship_para 的 ship_material_limit_day）后，当天只运一批（marchType 160，在途运输达到配置上限时等待），不再有料就拉线；个人积分达到档位后自动领取档位与无限宝箱（7991，红点推送到达立即触发）；仅本服图执行，跨服图或活动未开时自动停手。',
     },
     {
       key: 'modeBySession',

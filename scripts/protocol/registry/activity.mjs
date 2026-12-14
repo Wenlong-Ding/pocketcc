@@ -254,6 +254,21 @@ export default [
     ],
   },
   {
+    cmd: 7989,
+    dir: null,
+    note: '夺宝飞船信息（GET_SNATCH_TREASURE_SHIP_INFO，V1，req 恒空对象）',
+    src: '公开 H5 客户端 CSHuntController / WorldCrossServerShipPanel',
+    fields:
+      'req {} → resp 无 rtype 包裹、直接信息体 {x,y,canMarch,myScore,myServerScore,dropNum,receiveList[],overReceive,…}；dashcam 20261214T041603 逐帧实证',
+    usages: [
+      {
+        name: 'CMD_SHIP_INFO',
+        feat: 'cs-hunt',
+        file: 'feats/activity/cs-hunt/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 7991,
     dir: null,
     note: '',

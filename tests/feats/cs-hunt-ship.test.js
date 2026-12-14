@@ -6,6 +6,7 @@ import {
   parseInfiniteBox,
   parseRewardTiers,
   planShipClaims,
+  shouldShipTransport,
 } from '../../extension/src/feats/activity/cs-hunt/ship-model.js';
 
 test('parseRewardTiers：合法行保留、非法过滤、按 id 升序', () => {
@@ -114,4 +115,31 @@ test('planShipClaims：档位表/宝箱配置缺失或应答畸形时 fail-close
     tiers: [1],
     boxes: 0,
   });
+});
+
+test('shouldShipTransport：攒够日上限才发，同一服务器日只发一批', () => {
+  const day1 = 1765737600000; // 2026-12-15 00:00 UTC+8
+  const day2 = day1 + 86400000;
+  assert.equal(shouldShipTransport(0, 60, day1, 0), false);
+  // 未攒满不运，避免有料就拉线
+  assert.equal(shouldShipTransport(59, 60, day1, 0), false);
+  assert.equal(shouldShipTransport(60, 60, day1, 0), true);
+  assert.equal(shouldShipTransport(75, 60, day1, 0), true);
+  // 当日已运过：即便应答材料数短暂滞后也不再发
+  assert.equal(shouldShipTransport(60, 60, day1, day1), false);
+  assert.equal(shouldShipTransport(75, 60, day1, day1), false);
+  // 跨日解闩
+  assert.equal(shouldShipTransport(60, 60, day2, day1), true);
+});
+
+test('shouldShipTransport：日上限缺失退回有料就运，日界未知时不设闩', () => {
+  const day1 = 1765737600000;
+  assert.equal(shouldShipTransport(1, 0, day1, day1), true);
+  assert.equal(shouldShipTransport(1, null, day1, 0), true);
+  // 配表有上限但时钟不可用（dayStart=0）：不为 0 材料发起，攒满仍可运
+  assert.equal(shouldShipTransport(59, 60, 0, 0), false);
+  assert.equal(shouldShipTransport(60, 60, 0, 0), true);
+  // 畸形数值一律按 0 处理
+  assert.equal(shouldShipTransport('x', 60, day1, 0), false);
+  assert.equal(shouldShipTransport(60, 'x', day1, 0), true);
 });
