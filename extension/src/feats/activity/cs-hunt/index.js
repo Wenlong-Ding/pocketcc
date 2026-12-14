@@ -615,7 +615,16 @@ reactor.register({
     luckyRollDice: [],
   },
   fields: [
-    // 夺宝飞船置顶（用户口径 2026-12-14）：分区按字段出现顺序渲染，这两行放在数组最前
+    {
+      key: 'status',
+      type: 'text',
+      label: '当前状态',
+      section: '玩法状态',
+      multiline: true,
+      get: statusText,
+      hint: '只读：剩余次数与队伍态自动同步。',
+    },
+    // 夺宝飞船（用户口径 2026-12-14：排在「玩法状态」之下、「组队」之前）
     {
       key: 'shipBuild',
       type: 'checkbox',
@@ -629,15 +638,6 @@ reactor.register({
       label: '自动领取个人奖励',
       section: '夺宝飞船',
       hint: '个人积分达到档位后自动领取「个人奖励」档位与无限个人宝箱（7991）；红点推送到达时立即触发一轮。档位与宝箱参数取自 treasure_build_personal_reward / treasure_ship_para。',
-    },
-    {
-      key: 'status',
-      type: 'text',
-      label: '当前状态',
-      section: '玩法状态',
-      multiline: true,
-      get: statusText,
-      hint: '只读：剩余次数与队伍态自动同步。',
     },
     {
       key: 'modeBySession',
