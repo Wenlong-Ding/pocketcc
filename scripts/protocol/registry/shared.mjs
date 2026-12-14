@@ -159,6 +159,11 @@ export default [
       },
       {
         name: 'CMD_MARCH_WORLD_POINT',
+        feat: 'cs-hunt',
+        file: 'feats/activity/cs-hunt/constants.js',
+      },
+      {
+        name: 'CMD_MARCH_WORLD_POINT',
         feat: 'domain-treasure',
         file: 'feats/activity/domain-treasure/constants.js',
       },

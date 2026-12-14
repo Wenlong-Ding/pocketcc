@@ -539,6 +539,10 @@ export class PilotEngine {
   #workUntil = 0;
   /** @type {number} 拿空兜底强制离点截止时刻 */
   #workDeadline = 0;
+  /** @type {boolean} 本驻留窗队长已领完（pickup 回灌「本轮无我可领候选」）；true 后进入队员拾取窗口 */
+  #captainDone = false;
+  /** @type {number} 队员拾取窗口截止时刻（0=窗口未启动；队长领完时按 driveMateDwellMs 起算） */
+  #mateUntil = 0;
   /** @type {number} 进入 WORK 驻留时的点型（`#enterWork` 记录，供 `#workTick` 稳定判 BOSS/商店相位，不依赖实时 pointType） */
   #workPt = 0;
   /** @type {number} HOLD 驻留点型（④ 闸每拍锁存/清零）：硬刚档 BOSS 域不进 WORK，败后回攻补记靠它认出「败前在 BOSS 相关点」 */
@@ -1022,24 +1026,33 @@ export class PilotEngine {
   }
 
   /**
-   * 拾取引擎→方向盘的「此点对我已采完/无需采」口（零引用红线：pickup 不 import pilot，经 env 惰性回调）。
-   *   单人开车时一个资源井常会剩下自己勾除外/达单项上限的货——服务器看仍非空（bagFree>0 且 rTime 不在未来），
-   *   双路拿空判据（CHANGE 空位数 + 10018 现状态）都抓不到，只能由 pickup 侧主动回灌。
-   * 只标记「即时离站」（#isTileEmpty 认它）+ kick 重评；防重派仍靠离站时既有的 #consume（driveConsumedTtlMs 10min）。
+   * 拾取引擎→方向盘的「队长已领完」口（零引用红线：pickup 不 import pilot，经 env 惰性回调）。
+   *   语义只有「本轮没有我可领的候选」（批次 0 任务），**不含**领取失败（限频/超时仍算没领完）；
+   *   余货是队员的，服务器看仍非空 → 判空失效，故由 pickup 主动回灌。
+   * 动作：记 #exhausted 供选点避重；若正停靠本点的 empty 相位 → 起「队员拾取窗口」
+   *   （work-mode tick 在窗口内继续驻留，井/箱真领空仍当拍走；窗口 0=领完即走）。
+   * 防重派仍靠离站时既有的 #consume（driveConsumedTtlMs 10min）。
    * @param {string} key 点位键
    */
-  markTileExhausted(key) {
+  markTileDone(key) {
     if (!key) return;
     if (!this.#exhausted.has(key)) {
       // 对象载荷 {at}：#enterWork 按发车时刻区分新旧标记（在途期间写的新标记保留）；存数值会被 sweep 当过期时刻误清
       this.#exhausted.set(key, { at: Date.now() });
-      this.#env.log.debug(
-        'pilot: point %s marked exhausted (nothing left for me), leave ASAP.',
-        key,
-      );
+      this.#env.log.debug('pilot: point %s has no claimable left for captain (done).', key);
     }
-    // 当前正停靠在该点且处于「拿空即走」相位 → 踢一拍让它立刻走 empty 分支，不等 45s 兑底天花板。
-    if (this.#workMode === 'empty' && key === this.#toXY) this.#kick();
+    if (this.#workMode === 'empty' && key === this.#toXY && !this.#captainDone) {
+      this.#captainDone = true;
+      const d = this.#env.cfg().drive || {};
+      const ms = Number.isFinite(d.mateDwellMs) ? d.mateDwellMs : 5000;
+      this.#mateUntil = Date.now() + ms;
+      this.#env.log.info(
+        'pilot: captain done at %s, start teammate pickup window %ds.',
+        key,
+        Math.round(ms / 1000),
+      );
+      this.#kick();
+    }
   }
 
   /**
@@ -1211,6 +1224,8 @@ export class PilotEngine {
     this.#returnPending = false;
     this.#escapeFrom = null;
     this.#workMode = '';
+    this.#captainDone = false;
+    this.#mateUntil = 0;
     this.#pvpFleePending = false;
     this.#fightLockKey = '';
     this.#env.log.info(
@@ -2986,10 +3001,11 @@ export class PilotEngine {
     this.#toBoss = ''; // 已到达：在途单结束，撤单闸不得再对驻留相位生效
     this.#toAt = 0;
     // 到点重评：只清**本次发车前**的「对我已采完」旧标记（若因面板/上限变了这次可能又要采）；
-    //   行军途中 pickup 经 markTileExhausted 写的新标记（at≥发车时刻）说明「路上已确认没得采」，必须保留——
+    //   行军途中 pickup 经 markTileDone 写的新标记（at≥发车时刻）说明「路上已确认队长没得采」，必须保留——
     //   旧实现无条件删会在到点那一刻把它抹掉，empty 相位白等到 45s 天花板（问题2/17）。
     const ex = this.#exhausted.get(key);
-    if (!ex || typeof ex !== 'object' || !(ex.at >= marchStart)) this.#exhausted.delete(key);
+    const knownDone = !!(ex && typeof ex === 'object' && ex.at >= marchStart);
+    if (!knownDone) this.#exhausted.delete(key);
     const env = this.#env;
     const base = env.secret.getRoomBaseInfo();
     const pt = Number((base && base.pointType) || 0);
@@ -3009,6 +3025,20 @@ export class PilotEngine {
     this.#workMode = patch.workMode;
     this.#workUntil = patch.workUntil;
     this.#workDeadline = patch.workDeadline;
+    this.#captainDone = false;
+    this.#mateUntil = 0;
+    // 在途期间 pickup 已确认「队长没得采」（新鲜标记保留）→ 到点直接起队员拾取窗口，不白等兜底天花板
+    if (this.#workMode === 'empty' && knownDone) {
+      this.#captainDone = true;
+      const d = env.cfg().drive || {};
+      const ms = Number.isFinite(d.mateDwellMs) ? d.mateDwellMs : 5000;
+      this.#mateUntil = now + ms;
+      env.log.info(
+        'pilot: arrived %s already known done, teammate window %ds.',
+        key,
+        Math.round(ms / 1000),
+      );
+    }
     this.#shopGiveUp = false; // 新一次驻留不带上一站的止损信号
     if (patch.shopErrandDone) this.#shopErrandDone = true;
     if (patch.shopLastAt) this.#shopLastAt = patch.shopLastAt;
@@ -3056,6 +3086,8 @@ export class PilotEngine {
       d: env.cfg().drive || {},
       t: tuning,
       isEmpty: this.#workMode === 'empty' ? this.#isTileEmpty(this.#toXY) : false,
+      captainDone: this.#captainDone,
+      mateUntil: this.#mateUntil,
       captureBusy: false,
       bossLeaveWhy: null,
       bossWin: null,
@@ -3355,27 +3387,24 @@ export class PilotEngine {
   }
 
   /**
-   * 点位是否已「拿空」：
-   *   ① 过渡路：21522/21532 按点记账，res → bagFree==0 且 buffFree==0；drop → dropFree==0 且 beastFree==0；
-   *   ② 当前态路：快照 173 的 `rTime` 落在未来（井已被抽空、正在刷新）或 163 的 `iNum<=0`。
+   * 点位是否**真的**被领空（全员口径，唯一真空判据）：
+   *   ① 21522/21532 全量快照按点记账：res → bagFree==0 且 buffFree==0；drop → dropFree==0 且 beastFree==0；
+   *   ② 当前态路只保留 163 的 `iNum<=0`。
+   * 注意：
+   *   • `rTime` 是**下一波刷新倒计时**，井上仍可能有货，不能当判空（游戏 UI 同口径，报文实录亦共存）；
+   *   • `#exhausted`（对我没得采）≠ 井空，余货是队员的 → 只用于选点避重与起队员窗口，不在此判离。
    * @param {string} key 点位键
    * @returns {boolean}
    */
   #isTileEmpty(key) {
     if (!key) return false;
-    // 第三路（本队口径）：拾取引擎已判此点对我无可采/无需采（单人开车剩下的都是不要的）。
-    //   前两条（CHANGE 空位数 / 10018 rTime·iNum 现状态）只看服务器全局态，抓不到「有货但我不要」。
-    if (this.#exhausted.has(key)) return true;
     const c = this.#change.get(key);
     if (c) {
       if (c.kind === 'res' && c.bagFree <= 0 && c.buffFree <= 0) return true;
       if (c.kind === 'drop' && c.dropFree <= 0 && c.beastFree <= 0) return true;
     }
     const t = this.#tiles.get(key);
-    if (t) {
-      if (t.pt === PAB_RESOURCE) return t.rTime > Date.now() && !(c && c.buffFree > 0);
-      if (t.pt === PAB_DROP) return t.iNum != null && t.iNum <= 0;
-    }
+    if (t && t.pt === PAB_DROP) return t.iNum != null && t.iNum <= 0;
     return false;
   }
 
@@ -3898,6 +3927,8 @@ export class PilotEngine {
       this.#workMode = '';
       this.#workDeadline = 0;
       this.#workUntil = 0;
+      this.#captainDone = false;
+      this.#mateUntil = 0;
       this.#workPt = 0;
       this.#holdPt = 0;
       this.#shopGiveUp = false;
@@ -4228,6 +4259,8 @@ export class PilotEngine {
         this.#workMode = '';
         this.#workUntil = 0;
         this.#workDeadline = 0;
+        this.#captainDone = false;
+        this.#mateUntil = 0;
         this.#workPt = 0;
         this.#shopGiveUp = false;
         this.#heartbeat(now);
@@ -4290,6 +4323,8 @@ export class PilotEngine {
       this.#workMode = '';
       this.#workDeadline = 0;
       this.#workUntil = 0;
+      this.#captainDone = false;
+      this.#mateUntil = 0;
       this.#shopGiveUp = false;
       // BOSS 相关点（176/177/178）驻留满**不记消费**：攻打未完时走人等于把平台弃在战斗中，
       //   且它们不靠消费账防重派（下一拍由 #bossWindow 决定去留，窗口散了自然落下去巡航）。
@@ -4685,6 +4720,8 @@ export class PilotEngine {
     this.#workMode = '';
     this.#workUntil = 0;
     this.#workDeadline = 0;
+    this.#captainDone = false;
+    this.#mateUntil = 0;
     this.#shopGiveUp = false;
     this.#told = {};
   }
@@ -4932,7 +4969,8 @@ export class PilotEngine {
     const now = Date.now();
     if (this.#endgame) {
       if (this.#endgame.phase === 'done') return '大BOSS 已死：本场已收场，商店待命（不再采购）';
-      if (this.#endgame.phase === 'hold') return '大BOSS 已死：奖励结算中，随后回商店待命（不再采购）';
+      if (this.#endgame.phase === 'hold')
+        return '大BOSS 已死：奖励结算中，随后回商店待命（不再采购）';
       return '大BOSS 已死：前往商店待命（不再采购）';
     }
     if (!this.#active) return '未启动';
@@ -4943,9 +4981,7 @@ export class PilotEngine {
     if (this.#workMode && this.#workPt === PAB_SHOP) {
       if (this.#shopGiveUp) return '在商店：无货可补，准备离店';
       const left = this.#workUntil ? Math.max(0, this.#workUntil - now) : 0;
-      return left > 0
-        ? '在商店补货，驻留剩 ' + fmtWait(left / 1000)
-        : '在商店：驻留已满，准备离店';
+      return left > 0 ? '在商店补货，驻留剩 ' + fmtWait(left / 1000) : '在商店：驻留已满，准备离店';
     }
     if (this.#shopLockNow(now)) return 'BOSS 开台让路中，暂不去商店';
     const elapsed = this.#elapsedSec(now);
