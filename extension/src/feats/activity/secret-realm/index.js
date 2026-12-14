@@ -935,7 +935,7 @@ function run(ctx) {
     modCfg.drive.petLevel,
   );
   // 跑前录制提醒（只读提醒，不改任何面板默认值与日志等级定义）：本 feat 的决策依据几乎全在 debug，
-  //   而日志上送/报文录制两个开关缺省都是关——忘开任一 = 这场试验没有离线证据。
+  //   报文录制已默认常开；只剩日志上送缺省是关——忘开它 = 这场试验没有离线证据。
   //   中文面板名经 %s 代入，属数据不是模板（见 core/log.js 英文例外条款）。
   log.info(
     'rec reminder: set panel「%s」minLvl=debug and enable「%s」before this match.',

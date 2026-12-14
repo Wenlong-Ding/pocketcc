@@ -109,7 +109,7 @@
 
 想从源码自行编译的读者（面向贡献者与审计者）：请转 [extension/README.md · 构建与安装](./extension/README.md#构建与安装) 与 [mobile/README.md](./mobile/README.md)。
 
-**可选：启用报文录制**（仅在你需要自行逆向或核对协议时）：
+**报文录制已默认常开**（面板「系统设置 → 报文录制」可手动关；旧存档经 v3 迁移强制开启一次）。录制落盘由 dashcam 承接，需先起服务：
 
 ```bash
 cd dashcam
