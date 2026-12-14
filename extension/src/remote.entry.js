@@ -19,7 +19,6 @@ import './feats/player/hero-recruit/index.js';
 import './feats/activity/launch-silo/index.js';
 import './feats/activity/secret-realm/index.js';
 import './feats/activity/cs-hunt/index.js';
-import './feats/activity/bonfire-party/index.js';
 import './feats/cq26/train/index.js';
 import './feats/cq26/excav/index.js';
 import './feats/cq26/shop/index.js';

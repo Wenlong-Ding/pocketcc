@@ -12,11 +12,6 @@ export default [
     usages: [
       {
         name: 'CMD_GET_ACTIVITY_REWARD',
-        feat: 'bonfire-party',
-        file: 'feats/activity/bonfire-party/constants.js',
-      },
-      {
-        name: 'CMD_GET_ACTIVITY_REWARD',
         feat: 'super-value-gift',
         file: 'feats/activity/super-value-gift/constants.js',
       },
@@ -76,21 +71,6 @@ export default [
         name: 'CMD_GET_GUN_FIGHT_USER_REWARD',
         feat: 'launch-silo',
         file: 'feats/activity/launch-silo/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 1714,
-    dir: 'C2S',
-    note: '篝火派对捐雪松（ACTIVITY_CAMPFIRE_BURN，V1 send，{aid,buildId}）',
-    src: '公开 H5 客户端 game-script.js ChirstmasFirePanel.onDonateItem（NET.send 1714）',
-    fields:
-      'req {aid:活动id, buildId:Number(活动para3)=捐的雪松道具id} → resp d 为 JSON（源码 JSON_PARSE(t.d)，含 combo 等）；燃烧值增量由 10904 推送带回 extra.fssc',
-    usages: [
-      {
-        name: 'CMD_BURN',
-        feat: 'bonfire-party',
-        file: 'feats/activity/bonfire-party/constants.js',
       },
     ],
   },

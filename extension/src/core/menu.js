@@ -150,7 +150,6 @@ export const MENU = [
           { id: 'redBag', kind: 'feature', label: '红包自动领取', inlineStatus: true },
           { id: 'aureoleSlot', kind: 'feature', label: '摇摇机', inlineStatus: true },
           { id: 'cityAward', kind: 'feature', label: '城市庆典宝箱', inlineStatus: true },
-          { id: 'bonfireParty', kind: 'feature', label: '篝火派对', inlineStatus: true },
         ],
       },
       // 惊喜折扣砍价：自动分享/自动兑换两个独立开关属独立参数，group 子项不渲染详细参数
