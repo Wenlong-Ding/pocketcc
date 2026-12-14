@@ -96,18 +96,16 @@ const INTERNAL_FEATURES = [
     label: '报文录制',
     storageKey: 'pocketcc.netRecord.config',
     internal: true,
-    version: 3,
+    version: 2,
     // v1 存的是完整 ingestUrl；v2 只存端口（主机固定 127.0.0.1）。旧自定义 loopback 端口搬过来，外部 URL 丢弃。
-    // v3：录制改为默认常开——旧存档即使显式存过 enabled:false 也强制开启一次（迁移后用户仍可手动关）。
     migrate: (cfg, from) => {
       if (from < 2 && typeof cfg.ingestUrl === 'string') {
         const p = portFromUrl(cfg.ingestUrl);
         if (p != null) cfg.port = p;
       }
-      if (from < 3) cfg.enabled = true;
       return cfg;
     },
-    defaults: { enabled: true, port: 7391, flushSec: 2, note: '' },
+    defaults: { enabled: false, port: 7391, flushSec: 2, note: '' },
     fields: [
       {
         key: 'port',

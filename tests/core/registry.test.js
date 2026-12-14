@@ -133,8 +133,7 @@ test('startFeatures：底座 install 先于 internal apply；reactor 只推启�
     registry.startFeatures();
     assert.deepEqual(
       order,
-      // netRecord 默认常开（v3 迁移）：internal apply 阶段它也会装一次 net 底座
-      ['net.install', 'event.install', 'keepAlive.apply', 'net.install'],
+      ['net.install', 'event.install', 'keepAlive.apply'],
       '两个底座 install 必须先于 internal apply（恢复持久化态依赖底座就位）',
     );
     assert.deepEqual(
