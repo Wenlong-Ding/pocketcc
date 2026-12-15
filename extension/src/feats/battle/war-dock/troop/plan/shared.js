@@ -134,11 +134,11 @@ export function channel(key, status, confidence, reason) {
 
 /**
  * 展示聚合：把内部动作行按渠道合并成「一行一个渠道」。
- * 有任意可执行行的渠道只展示合计 take；全部不可用的渠道合并成一条未采用原因。
+ * 有任意可执行行的渠道只展示合计 take；让位渠道单列；全部不可用的渠道合并成一条未采用原因。
  * 顺序按 routes（有效设置顺序）排，派生渠道跟随其所属渠道的位置。
  * @param {object[]} channels 计划渠道行
  * @param {string[]|null} routes 有效路由顺序
- * @returns {{used:Array<{key:string,label:string,take:number,cost:object}>,missed:Array<{key:string,label:string,reason:string,status:string}>}}
+ * @returns {{used:Array<{key:string,label:string,take:number,cost:object}>,missed:Array<{key:string,label:string,reason:string,status:string}>,deferred:Array<{key:string,label:string,reason:string,status:string}>}}
  */
 export function groupChannels(channels, routes) {
   var groups = Object.create(null);
@@ -154,6 +154,8 @@ export function groupChannels(channels, routes) {
         key: gk,
         label: ch.label || gk,
         used: false,
+        defer: false,
+        deferReason: '',
         take: 0,
         cost: emptyCost(),
         reasons: [],
@@ -166,6 +168,9 @@ export function groupChannels(channels, routes) {
       g.used = true;
       g.take += Math.max(0, Number(ch.take) || 0);
       addCost(g.cost, ch.cost);
+    } else if (ch.status === 'defer') {
+      g.defer = true;
+      if (!g.deferReason) g.deferReason = String(ch.reason || '');
     } else {
       var why = String(ch.reason || '');
       if (why && g.reasons.indexOf(why) < 0) g.reasons.push(why);
@@ -180,6 +185,7 @@ export function groupChannels(channels, routes) {
   }
   var used = [];
   var missed = [];
+  var deferred = [];
   for (var s = 0; s < seen.length; s++) {
     var g2 = groups[seen[s]];
     var row = { key: g2.key, label: g2.label, order: g2.key in rank ? rank[g2.key] : 1e9 };
@@ -187,6 +193,10 @@ export function groupChannels(channels, routes) {
       row.take = g2.take;
       row.cost = g2.cost;
       used.push(row);
+    } else if (g2.defer) {
+      row.reason = g2.deferReason || g2.reasons.join('；');
+      row.status = 'defer';
+      deferred.push(row);
     } else {
       row.reason = g2.reasons.join('；');
       row.status = g2.status;
@@ -198,7 +208,8 @@ export function groupChannels(channels, routes) {
   };
   used.sort(byOrder);
   missed.sort(byOrder);
-  return { used: used, missed: missed };
+  deferred.sort(byOrder);
+  return { used: used, missed: missed, deferred: deferred };
 }
 
 /**

@@ -77,10 +77,6 @@ export function evaluate(ctx) {
       ctx.covered += kPairs;
       // 合兵渠道只看实例：仓内对被本行计划消耗后要扣掉，避免同一批料被两个渠道重复计
       ctx.mergeConsumed = (Number(ctx.mergeConsumed) || 0) + kExisting;
-      // 本轮 50 对上限之外仍有兵卡供给：下级训练渠道据此让位，避免有卡却下单训练
-      ctx.cardPairsLeft = Math.max(0, pairsCards - kCards);
-    } else if (!why) {
-      ctx.cardPairsLeft = pairsCards;
     }
     out.push(mc);
   }

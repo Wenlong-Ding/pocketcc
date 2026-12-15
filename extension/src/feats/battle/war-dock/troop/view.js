@@ -4,6 +4,8 @@ import { fmtLargeNum } from '../../../../core/map.js';
 import { l10n } from '../../../../core/acl/l10n.js';
 import { addCost, emptyCost, groupChannels } from './plan/shared.js';
 
+const FOLD_END = '</div></details>';
+
 /**
  * 单兵种槽的渲染数据：环 = 可战/目标，缺口用文本胶囊角标。
  * @param {object} m 投影
@@ -453,7 +455,7 @@ export function renderReportHtml(planPop) {
     ' 个渠道</summary>' +
     '<div class="rows">' +
     (rows || '<div class="auto">本次没有收到落地的动作回执</div>') +
-    '</div></details>' +
+    FOLD_END +
     '<div class="note">材料按开修前后资源余额实测（应答不披露明细）；钻石为约值</div>' +
     '</div>' +
     '<div class="acts"><button type="button" class="close">关闭</button></div>'
@@ -473,6 +475,7 @@ export function renderPlanHtml(planPop) {
   var groups = p.groups || groupChannels(p.channels || [], null);
   var used = groups.used || [];
   var missed = groups.missed || [];
+  var deferred = groups.deferred || [];
   var cnt = p.counters || {};
   var target = Math.max(0, Number(p.target) || 0);
   var gap = Math.max(0, Number(cnt.gap) || 0);
@@ -491,7 +494,7 @@ export function renderPlanHtml(planPop) {
   var subText;
   if (exec.pending) subText = '执行中（可中断）';
   else if (!(target > 0)) subText = '未设保有量目标，先在坞槽配置里设置目标';
-  else if (exec.canExec) subText = '按渠道顺序执行 · 资源不足自动跳过';
+  else if (exec.canExec) subText = '按渠道顺序逐轮执行 · 自动接力';
   else subText = gap > 0 ? '当前无可执行补员渠道' : '已满足保有量目标';
   var execBtn = exec.pending
     ? '<button type="button" class="stop" data-stop="1">中断<kbd class="kbd">Y</kbd></button>'
@@ -518,11 +521,14 @@ export function renderPlanHtml(planPop) {
 
   var rows = used
     .map(function (ch) {
+      // 逐轮独占：本轮补完仍有缺口时，数量是本轮额度而不是总量（后续接力轮继续）
+      var perRound = Math.max(0, Number(sum.stillGap) || 0) > 0 ? '/轮' : '';
       return (
         '<div class="ch"><span class="nm">' +
         esc(ch.label) +
         '</span><span class="take">+' +
         ch.take +
+        perRound +
         '</span></div>'
       );
     })
@@ -534,6 +540,17 @@ export function renderPlanHtml(planPop) {
         esc(ch.label) +
         '</span><span class="r">' +
         esc(ch.reason || ch.status) +
+        SPAN_END
+      );
+    })
+    .join('');
+  var deferRows = deferred
+    .map(function (ch) {
+      return (
+        '<div class="m"><span>' +
+        esc(ch.label) +
+        '</span><span class="r">' +
+        esc(ch.reason || '顺序接力') +
         SPAN_END
       );
     })
@@ -560,12 +577,19 @@ export function renderPlanHtml(planPop) {
     '<div class="chs">' +
     rows +
     '</div>' +
+    (deferred.length
+      ? '<details class="fold"><summary>让位 ' +
+        deferred.length +
+        ' 项（顺序接力）</summary><div class="miss">' +
+        deferRows +
+        FOLD_END
+      : '') +
     (missed.length
       ? '<details class="fold"><summary>未采用 ' +
         missed.length +
         ' 项</summary><div class="miss">' +
         miss +
-        '</div></details>'
+        FOLD_END
       : '') +
     (notes.length
       ? '<details class="fold"><summary>说明 ' +
@@ -576,7 +600,7 @@ export function renderPlanHtml(planPop) {
             return '<div class="n">' + esc(t) + '</div>';
           })
           .join('') +
-        '</div></details>'
+        FOLD_END
       : '') +
     '<div class="sum">预计补齐 <b>+' +
     (sum.covered || 0) +

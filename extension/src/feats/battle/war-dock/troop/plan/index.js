@@ -10,6 +10,10 @@
  *   skip    —— 不适用/被关闭/无资源
  *   limited —— 可展示但证据/数据不足，不执行、不参与汇总
  *   blocked —— 缺关键证据，不参与汇总
+ *   defer   —— 本轮让位：前序渠道仍能推进，留到后续接力轮再试算
+ *
+ * 逐轮独占：一轮计划只让「渠道顺序里第一个能实质推进」的渠道独占（含其派生合兵链），
+ * 后续渠道本轮不试算、记 defer；执行完由接力重装快照，顺序自然推进。
  *
  * 未知不装懂：任何输入未就绪都给出原因码并把渠道放进「未采用」，绝不把未知当 0。
  */
@@ -153,7 +157,7 @@ export function buildPlan(slot, snap) {
   if (need <= 0) {
     base.summary.stillGap = 0;
     base.summary.confidence = 'exact';
-    base.groups = { used: [], missed: [] };
+    base.groups = { used: [], missed: [], deferred: [] };
     return base;
   }
 
@@ -238,6 +242,9 @@ export function buildPlan(slot, snap) {
     spent: { coin: 0, oil: 0, gold: 0, items: Object.create(null) },
   };
 
+  // 逐轮独占：第一个能实质推进的渠道截断本轮，后续渠道只记让位不试算
+  var stopAt = -1;
+  var stopLabel = '';
   for (var i = 0; i < order.length; i++) {
     var route = order[i];
     var key = ROUTE_CHANNEL[route];
@@ -251,11 +258,37 @@ export function buildPlan(slot, snap) {
     }
     var mod = MODULES[route];
     if (!mod) continue;
+    var markPos = base.channels.length;
     var rows = mod.evaluate(ctx);
     for (var r = 0; r < rows.length; r++) base.channels.push(rows[r]);
     if (route === 'merge') {
       var lower = lowerTrain.evaluate(ctx);
       for (var l = 0; l < lower.length; l++) base.channels.push(lower[l]);
+    }
+    for (var h = markPos; h < base.channels.length; h++) {
+      var hit = base.channels[h];
+      if (hit && hit.status === 'use' && Math.max(0, Number(hit.take) || 0) > 0) {
+        stopAt = i;
+        stopLabel = hit.label || key;
+        break;
+      }
+    }
+    if (stopAt >= 0) break;
+  }
+  // 未执行的后续渠道记让位（关闭的渠道仍按“未采用”展示）；缺口已被独占渠道吃满则无需让位
+  if (stopAt >= 0 && Math.max(0, need - ctx.covered) > 0) {
+    var deferWhy = '本轮让位：' + stopLabel + ' 仍在推进，按顺序后续接力';
+    for (var di = stopAt + 1; di < order.length; di++) {
+      var dRoute = order[di];
+      var dKey = ROUTE_CHANNEL[dRoute];
+      if (!dKey) continue;
+      if (sceneOff && sceneOff[dRoute]) continue;
+      if (noHomeSpot && (dRoute === 'trainItem' || dRoute === 'trainCoin')) continue;
+      if (off[dRoute]) {
+        base.channels.push(channel(dKey, 'skip', 'exact', '渠道已关闭'));
+        continue;
+      }
+      base.channels.push(channel(dKey, 'defer', 'exact', deferWhy));
     }
   }
 

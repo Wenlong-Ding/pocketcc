@@ -10,7 +10,7 @@ import { mecha, army, camp } from '../../../../core/game-api.js';
 import { getRepairCapability } from '../../../../core/repair-capability.js';
 import { buildPlan, planHasGap, repairLanded } from './plan/index.js';
 import { gatherPlanSnapshot } from './snapshot.js';
-import { executePlan, relayAllowed } from './exec/index.js';
+import { executePlan } from './exec/index.js';
 import { hydrateUnitTimes, unitTimesSnapshot } from './unit-time.js';
 import { fmtCost } from './view.js';
 
@@ -476,7 +476,6 @@ export function createTroop() {
     }
     // 执行内自动接力：本轮跑完仍有缺口且本轮有进展时，用新快照重装计划再跑，
     // 让合兵释放的驻兵仓格、训练清空的队列在同一次点击内被继续用上。
-    var relayStart = Date.now();
     var relayRound = 0;
     var relayStop = '';
     // 账本键=armyId#实例id（exec/runMerge 作用域记账）：低一级材料 218 升级出的实例
@@ -653,14 +652,10 @@ export function createTroop() {
         !!ex.short,
       );
       pushProgress('第 ' + relayRound + ' 轮完成', relayRound);
-      if (!relayAllowed({ round: relayRound, elapsedMs: Date.now() - relayStart, progressed })) {
+      if (!progressed) {
         // 修复渠道（cap.execute）不在接力范围：它已有动作时别把停止原因写成「无进展」，
         // 否则会和报告里的修复台数/对账结论自相矛盾。
-        relayStop = progressed
-          ? '已达轮数/时长上限'
-          : agg.repaired > 0
-            ? '修复已执行，无需接力'
-            : '本轮无进展';
+        relayStop = agg.repaired > 0 ? '修复已执行，无需接力' : '本轮无进展';
         break;
       }
       // 合成链材料拍：先等源实例改档（205 推送 / 218 回写）再重装快照，

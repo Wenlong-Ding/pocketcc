@@ -90,7 +90,7 @@ test('renderPlanHtml：非执行态无进度条/中断；可执行时才给执�
   assert.equal(ready.includes('data-stop'), false);
   assert.equal(ready.includes('Esc'), false);
   assert.equal(ready.includes('关闭<kbd class="kbd">'), false);
-  assert.match(ready, /资源不足自动跳过/);
+  assert.match(ready, /按渠道顺序逐轮执行 · 自动接力/);
   // 不再做渠道消耗预估：金额/时长只按执行回执报告，计划气泡里不出现
   assert.equal(ready.includes('金币'), false);
 });
@@ -199,6 +199,24 @@ test('renderPlanHtml：派生动作按渠道聚合成一行，不再展示训练
   // 汇总只留一行，不再追加「执行完成后…」长句（状态行已说明）
   assert.match(rows, /预计补齐/);
   assert.equal(rows.includes('执行完成后按实际回执出消耗报告'), false);
+});
+
+test('renderPlanHtml：本轮补完仍有缺口时数量标注 /轮，让位列表披露接力渠道', () => {
+  const html = renderPlanHtml({
+    plan: planOf({
+      target: 294,
+      counters: { combat: 273, producing: 0, gap: 21, need: 21 },
+      channels: [
+        { key: 'trainLowerItem', label: '训练 · 道具加速', status: 'use', take: 2 },
+        { key: 'armyCard', label: '背包/兵卡', status: 'defer', reason: '本轮让位' },
+      ],
+      summary: { covered: 2, stillGap: 19, cost: null, timeSec: 0 },
+    }),
+    exec: { canExec: true, pending: false },
+  });
+  assert.match(html, /训练 · 道具加速<\/span><span class="take">\+2\/轮<\/span>/);
+  assert.match(html, /让位 1 项（顺序接力）/);
+  assert.match(html, /背包\/兵卡/);
 });
 
 test('renderReportHtml：中断态结论先行（动作+消耗徽标），原因短句且明细默认展开', () => {

@@ -104,17 +104,10 @@ export function evaluate(ctx) {
     return [];
   }
   var slotsLeft = Math.max(0, MERGE_BATCH - ms.kMerge);
-  // 兵卡本轮 50 对上限之外仍有库存：剩余缺口交给后续接力轮继续开箱，不再下单训练
-  var cardLeft = Math.max(0, Number(ctx.cardPairsLeft) || 0);
   var gapLeft = Math.max(0, ctx.need - ctx.covered);
-  var want = Math.max(0, Math.min(gapLeft, slotsLeft) - cardLeft);
+  var want = Math.max(0, Math.min(gapLeft, slotsLeft));
   if (!(want > 0)) {
-    var why0 =
-      slotsLeft <= 0
-        ? '本轮合兵批次已满'
-        : cardLeft > 0
-          ? '剩余缺口由兵卡在后续轮次补足'
-          : '缺口已被前序渠道覆盖';
+    var why0 = slotsLeft <= 0 ? '本轮合兵批次已满' : '缺口已被前序渠道覆盖';
     return [channel(KEY, 'skip', 'exact', why0)];
   }
   var budget = ctx.freeLeft == null ? lowerCamps.freeBuild : ctx.freeLeft;
@@ -369,7 +362,7 @@ export function evaluate(ctx) {
     // 能排兵/能合兵但超出可整批加速的部分：只读展示覆盖数，不进入汇总、不可执行
     var why =
       tItem || tGold
-        ? '加速池只够整批覆盖部分队列，更多兵力需补道具/钻石'
+        ? '本轮队列与加速池只够整批覆盖部分，剩余兵力按接力轮继续'
         : cap && cap.take > 0
           ? '单兵时长未就绪，可排 ' +
             (cap.take + tFree + tItem + tGold) +

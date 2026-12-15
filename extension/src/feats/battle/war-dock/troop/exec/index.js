@@ -25,8 +25,8 @@
  *   - 重伤治疗：244 按军种全量降级，无 ids/数量；发送后等目标规格伤兵离队（推送），
  *     让同一点击的接力轮能把降级实例拿去 205/218 合兵。15s 内同军种不二次发包（推送滞后防呆）。
  *   - 一次点击内自动接力：本轮执行完仍有缺口且本轮有实际进展时，重新装配快照与计划
- *     再跑一轮（≤RELAY_MAX_ROUNDS 轮 / RELAY_BUDGET_MS），让合兵释放的仓库格、
- *     训练清空的队列在同一点击内被用上；无进展或业务拒绝即停。
+ *     再跑一轮，让合兵释放的仓库格、训练清空的队列在同一点击内被用上；无进展、
+ *     快照未更新、缺口已覆盖或业务拒绝即停，不设轮数/时长上限。
  *   - 任一业务拒绝即停本槽剩余渠道（docs/feat-war-dock-p5.md §7），不自动重试。
  */
 import {
@@ -67,10 +67,6 @@ const MERGE_IDLE_MAX_MS = 4000;
 const CARD_MERGE_GAP_MS = 150;
 /** @type {number} 兵卡行单次执行内「放置→合兵」最多批次（仓格腾挪需要多轮；缺口留给接力） */
 const CARD_BATCH_MAX = 6;
-/** @type {number} 一次点击内自动再接力的最多执行轮数（含首轮；合成链逐级上浮需要多拍） */
-export const RELAY_MAX_ROUNDS = 12;
-/** @type {number} 接力总时长预算（毫秒，含训练后合兵等待窗口与链落地等待） */
-export const RELAY_BUDGET_MS = 150000;
 /** @type {number} 244 治疗后等待伤兵离队（推送/本地态更新）的总窗口（毫秒） */
 const HEAL_WAIT_MS = 8000;
 /** @type {number} 244 治疗后伤兵计数轮询间隔（毫秒） */
@@ -91,19 +87,6 @@ function levelOfArmy(armyId, deps) {
   var api = deps && deps.armyApi;
   var sp = api && typeof api.spec === 'function' ? api.spec(Number(armyId) || 0) : null;
   return sp ? Number(sp.level) || 0 : 0;
-}
-
-/**
- * 接力闸：本轮有实际进展、且未到轮数/时长上限才允许再装配一轮计划。
- * 无进展（渠道全部收短/跳过）时停下来，避免在原地空转。
- * @param {{round:number, elapsedMs:number, progressed:boolean}} info
- * @returns {boolean}
- */
-export function relayAllowed(info) {
-  if (!info || !info.progressed) return false;
-  var round = Number(info.round) || 0;
-  if (!(round > 0) || round >= RELAY_MAX_ROUNDS) return false;
-  return (Number(info.elapsedMs) || 0) < RELAY_BUDGET_MS;
 }
 
 function fail(reason, code) {

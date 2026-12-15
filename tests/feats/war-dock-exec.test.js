@@ -3,10 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  RELAY_BUDGET_MS,
-  RELAY_MAX_ROUNDS,
   executePlan,
-  relayAllowed,
   runCard,
   runHeal,
   runMerge,
@@ -1318,15 +1315,6 @@ test('exec 编排：兵卡行结果并入 placed/merged', async () => {
   assert.equal(r.ok, true);
   assert.equal(r.placed, 2);
   assert.equal(r.merged, 0);
-});
-
-test('exec 接力闸：无进展/到轮数/超时都不再装配下一轮', () => {
-  assert.equal(relayAllowed({ round: 1, elapsedMs: 0, progressed: true }), true);
-  assert.equal(relayAllowed({ round: 1, elapsedMs: 0, progressed: false }), false);
-  assert.equal(relayAllowed({ round: RELAY_MAX_ROUNDS, elapsedMs: 0, progressed: true }), false);
-  assert.equal(relayAllowed({ round: RELAY_MAX_ROUNDS - 1, elapsedMs: 0, progressed: true }), true);
-  assert.equal(relayAllowed({ round: 1, elapsedMs: RELAY_BUDGET_MS, progressed: true }), false);
-  assert.equal(relayAllowed(null), false);
 });
 
 test('exec 编排：复用调用方 mergeUsed，接力轮不重复选已发实例', async () => {

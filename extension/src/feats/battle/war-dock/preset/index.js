@@ -21,7 +21,7 @@ import { getRepairCapability } from '../../../../core/repair-capability.js';
 import { computePresetStatus, assignMarches, heroWarnIds, marchPos, presetName } from './model.js';
 import { buildPlan, planHasGap, repairLanded } from '../troop/plan/index.js';
 import { gatherPlanSnapshot } from '../troop/snapshot.js';
-import { executePlan, relayAllowed } from '../troop/exec/index.js';
+import { executePlan } from '../troop/exec/index.js';
 import { fmtCost } from '../troop/view.js';
 
 const log = createLog('MECHA_DOCK');
@@ -856,7 +856,6 @@ export function createPreset(host) {
       cost: emptySpendTotal(),
       report: [],
     };
-    var relayStart = Date.now();
     var relayRound = 0;
     var curStage = '准备执行';
     var anyAction = false;
@@ -1073,13 +1072,8 @@ export function createPreset(host) {
           !!ex.short,
         );
         pushProgress(prefix + ' · 第 ' + (relayRound - execRoundBase) + ' 轮完成', relayRound);
-        if (
-          !relayAllowed({
-            round: relayRound - execRoundBase,
-            elapsedMs: Date.now() - relayStart,
-            progressed,
-          })
-        ) {
+        if (!progressed) {
+          relayStop = '本轮无进展';
           break;
         }
         if (Number(ex.chainSteps) > 0) {

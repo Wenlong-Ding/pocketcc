@@ -166,6 +166,29 @@ test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按
   assert.match(idle, /坦克/);
   assert.match(idle, /缺 40/);
   assert.match(idle, /训练<\/span><span class="take">\+40</);
+  // 该兵种本轮补完仍有缺口：数量标注 /轮（逐轮独占，后续接力继续）
+  const relay = renderPlanHtml({
+    plan: {
+      kind: 'presetQueue',
+      name: '编队1',
+      target: 294,
+      counters: { combat: 273, gap: 21, need: 21, producing: 0 },
+      items: [
+        {
+          armyId: 10,
+          name: '坦克',
+          gap: 21,
+          plan: {
+            channels: [{ key: 'train', label: '训练', status: 'use', take: 2 }],
+            summary: { covered: 2, stillGap: 19 },
+          },
+        },
+      ],
+      notes: [],
+    },
+    exec: { canExec: true, pending: false },
+  });
+  assert.match(relay, /训练<\/span><span class="take">\+2\/轮</);
   assert.match(idle, /未采用 1 项/);
   assert.match(idle, /无库存/);
   assert.match(idle, /data-exec="1">执行补员<kbd class="kbd">Y<\/kbd></);
@@ -192,6 +215,39 @@ test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按
   assert.match(noExec, /class="close">关闭<\/button>/);
   assert.equal(noExec.includes('<kbd'), false);
   assert.equal(noExec.includes('Esc'), false);
+});
+
+test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新）', () => {
+  const plan = {
+    kind: 'presetQueue',
+    name: '编队1',
+    target: 100,
+    counters: { combat: 60, gap: 40, need: 40, producing: 0 },
+    items: [
+      {
+        armyId: 10,
+        name: '坦克',
+        gap: 40,
+        plan: { channels: [{ key: 'train', label: '训练', status: 'use', take: 40 }] },
+      },
+    ],
+  };
+  const html = renderPlanHtml({
+    plan,
+    exec: {
+      canExec: false,
+      pending: true,
+      progress: { need: 40, done: 20, round: 1, stage: '训练中' },
+    },
+  });
+  assert.match(html, /class="prog" role="progressbar"[^>]*aria-valuenow="50"/);
+  assert.match(html, /<div class="progtxt">训练中 · 20\/40 · 50%<\/div>/);
+  assert.match(html, /data-stop="1">中断/);
+  assert.match(html, /执行中（可中断）/);
+
+  const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
+  assert.equal(idle.includes('role="progressbar"'), false);
+  assert.equal(idle.includes('progtxt'), false);
 });
 
 test('renderPlanHtml：英雄不齐提示行（有缺口随计划、无缺口改为待英雄归队）', () => {

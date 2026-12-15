@@ -2,6 +2,7 @@
  * 预设队列槽的环/行军队列角标/队列选择与补员计划渲染（dock/view 只做 DOM 与事件装配）。
  */
 import { esc } from '../dock/format.js';
+import { progView } from '../troop/view.js';
 
 const MARCH_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 11.2 21 3l-8.2 18-2.2-7.6L3 11.2z"/></svg>';
@@ -200,7 +201,7 @@ export function renderPlanHtml(planPop) {
   var heroN = Math.max(0, Number(p.heroMissing) || 0);
   var subText;
   if (exec.pending) subText = '执行中（可中断）';
-  else if (exec.canExec) subText = '按兵种逐项补员 · 资源不足自动跳过';
+  else if (exec.canExec) subText = '按渠道顺序逐轮执行 · 自动接力';
   else if (gap > 0) subText = '当前无可执行补员渠道';
   else subText = heroN > 0 ? '兵员已齐 · 待英雄归队' : '已满足编队需求';
   var execBtn = exec.pending
@@ -230,17 +231,36 @@ export function renderPlanHtml(planPop) {
     (heroN > 0
       ? '<div class="herowarn">英雄不齐 · ' + heroN + ' 名不在可派名单（出征前需全部归队）</div>'
       : '');
-  if (!items.length) return head + foot;
+  // 执行中进度条（与兵种计划同契约：dock/view 原位刷新 .prog/.progtxt，不重建面板）
+  var progHtml = '';
+  if (exec.pending) {
+    var pv = progView(exec.progress, true);
+    progHtml =
+      '<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+      pv.pct +
+      '"><i style="width:' +
+      pv.pct +
+      '%"></i></div>' +
+      '<div class="progtxt">' +
+      esc(pv.line) +
+      '</div>';
+  }
+  if (!items.length) return head + progHtml + foot;
 
   var blocks = items
     .map(function (it) {
       var pl = it.plan || {};
       var chs = Array.isArray(pl.channels) ? pl.channels : [];
+      // 逐轮独占：该兵种本轮补完仍有缺口时，数量是本轮额度而不是总量（后续接力轮继续）
+      var perRound = Math.max(0, Number(pl.summary && pl.summary.stillGap) || 0) > 0 ? '/轮' : '';
       var used = chs.filter(function (ch) {
         return ch && ch.status === 'use';
       });
+      var deferred = chs.filter(function (ch) {
+        return ch && ch.status === 'defer';
+      });
       var missed = chs.filter(function (ch) {
-        return ch && ch.status !== 'use';
+        return ch && ch.status !== 'use' && ch.status !== 'defer';
       });
       var rows = used
         .map(function (ch) {
@@ -249,6 +269,7 @@ export function renderPlanHtml(planPop) {
             esc(ch.label || ch.key || '') +
             '</span><span class="take">+' +
             (Number(ch.take) || 0) +
+            perRound +
             CLOSE_SPAN_DIV
           );
         })
@@ -264,6 +285,17 @@ export function renderPlanHtml(planPop) {
           );
         })
         .join('');
+      var deferRows = deferred
+        .map(function (ch) {
+          return (
+            '<div class="m"><span>' +
+            esc(ch.label || ch.key || '') +
+            '</span><span class="r">' +
+            esc(ch.reason || '顺序接力') +
+            CLOSE_SPAN_DIV
+          );
+        })
+        .join('');
       return (
         '<div class="pitem">' +
         '<div class="phead"><span class="pname">' +
@@ -275,6 +307,13 @@ export function renderPlanHtml(planPop) {
         (rows
           ? '<div class="chs">' + rows + '</div>'
           : '<div class="note">暂无可执行补员渠道</div>') +
+        (deferred.length
+          ? '<details class="fold"><summary>让位 ' +
+            deferred.length +
+            ' 项（顺序接力）</summary><div class="miss">' +
+            deferRows +
+            '</div></details>'
+          : '') +
         (missed.length
           ? '<details class="fold"><summary>未采用 ' +
             missed.length +
@@ -289,6 +328,7 @@ export function renderPlanHtml(planPop) {
   var notes = Array.isArray(p.notes) ? p.notes : [];
   return (
     head +
+    progHtml +
     '<div class="bd">' +
     blocks +
     (notes.length

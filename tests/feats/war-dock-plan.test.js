@@ -72,34 +72,38 @@ function snap(over) {
 
 const byKey = (plan, key) => plan.channels.find((c) => c.key === key);
 
-test('plan：免费链只吃免费额度；道具链负责在修队列，待修无时长预估不猜', () => {
-  const plan = buildPlan(
-    slot(130),
-    snap({
-      counters: { combat: 100, hurt: 20, hospital: 10, producing: 0, recast: 0, boxed: 5 },
-      quota: { commonFreeLeft: 10 },
-      itemPool: { itemId: 510002, amount: 10, usable: 10, secPerUse: 28800, useMax: 0 },
-      hospital: {
-        wait: 20,
-        repairing: 10,
-        leftList: [60, 120, 600, 1200, 3600, 7200, 10800, 14400, 18000, 21600],
-      },
-      ready: Object.assign(snap({}).ready, { items: true }),
-    }),
-  );
+test('plan：逐轮独占——免费链本轮收工，道具链/兵卡让位到后续接力轮', () => {
+  const base = {
+    counters: { combat: 100, hurt: 20, hospital: 10, producing: 0, recast: 0, boxed: 5 },
+    itemPool: { itemId: 510002, amount: 10, usable: 10, secPerUse: 28800, useMax: 0 },
+    hospital: {
+      wait: 20,
+      repairing: 10,
+      leftList: [60, 120, 600, 1200, 3600, 7200, 10800, 14400, 18000, 21600],
+    },
+    ready: Object.assign(snap({}).ready, { items: true }),
+  };
+  const plan = buildPlan(slot(130), snap(Object.assign({ quota: { commonFreeLeft: 10 } }, base)));
   assert.equal(plan.counters.need, 30);
   // 免费链只开 10 条免费额度；材料修理不再走免费链（避免留下无人加速的慢队列）
   assert.equal(byKey(plan, 'freeRepair').take, 10);
   assert.deepEqual(byKey(plan, 'freeRepair').exec.repair, { free: 10, material: 0 });
   assert.equal(byKey(plan, 'freeRepair').confidence, 'exact');
-  // 道具链加速全部 10 条在修队列；待修队列无四级预估时长，不猜、不进入加速链
-  assert.equal(byKey(plan, 'repairItem').status, 'use');
-  assert.equal(byKey(plan, 'repairItem').take, 10);
-  assert.equal(byKey(plan, 'repairItem').healTake, 0);
-  assert.equal(byKey(plan, 'armyBox').take, 5);
-  assert.equal(plan.summary.covered, 25);
-  assert.equal(plan.summary.stillGap, 5);
+  // 逐轮独占：道具链与兵卡本轮只记让位，不试算、不抢缺口
+  assert.equal(byKey(plan, 'repairItem').status, 'defer');
+  assert.equal(byKey(plan, 'armyBox').status, 'defer');
+  assert.equal(plan.summary.covered, 10);
+  assert.equal(plan.summary.stillGap, 20);
   assert.ok(!plan.notes.some((n) => n.indexOf('材料修理段') >= 0));
+
+  // 下一轮：免费额度耗尽后道具链独占，在修队列全部加速；兵卡继续让位
+  const next = buildPlan(slot(130), snap(Object.assign({ quota: { commonFreeLeft: 0 } }, base)));
+  assert.equal(byKey(next, 'repairItem').status, 'use');
+  assert.equal(byKey(next, 'repairItem').take, 10);
+  assert.equal(byKey(next, 'repairItem').healTake, 0);
+  assert.equal(byKey(next, 'armyBox').status, 'defer');
+  assert.equal(next.summary.covered, 10);
+  assert.equal(next.summary.stillGap, 20);
 });
 
 test('plan：道具池多类型时按累计秒数选型——5min 枚数不够自动切 8h，不再把长队列推给钻石', () => {
@@ -131,8 +135,8 @@ test('plan：道具池多类型时按累计秒数选型——5min 枚数不够�
   // 144×27,520s：5min 需 13,210 枚 > 2,767 → 选 8h×138
   assert.equal(item.cost.items['510002'], Math.ceil((144 * 27520) / 28800));
   assert.equal(item.cost.items['510000'], undefined);
-  // 道具已覆盖全部缺口 → 钻石渠道不再参与
-  assert.equal(byKey(plan, 'repairGold').status, 'skip');
+  // 道具已覆盖全部缺口 → 本轮至此独占收工，钻石渠道不再出现（连让位行都省掉）
+  assert.equal(byKey(plan, 'repairGold'), undefined);
   assert.equal(plan.summary.covered, 144);
   assert.equal(plan.summary.stillGap, 0);
 });
@@ -173,9 +177,8 @@ test('plan：在修队列已够排产缺口时，剩余待修不再落到钻石�
   assert.equal(item.status, 'use');
   assert.equal(item.take, 151);
   assert.equal(item.healTake, 0);
-  const gold = byKey(plan, 'repairGold');
-  assert.equal(gold.status, 'skip');
-  assert.equal(gold.reason, '伤兵不足');
+  // 缺口已被道具链吃满：钻石渠道不再试算，也没有让位行
+  assert.equal(byKey(plan, 'repairGold'), undefined);
   assert.equal(plan.summary.covered, 151);
   assert.equal(plan.summary.stillGap, 0);
   assert.equal(plan.summary.cost.gold, 0);
@@ -1346,34 +1349,35 @@ test('exec 对账：可战上升、伤兵+医院下降 → 已落地；仅内部
   assert.equal(repairLanded(base, null), false);
 });
 
-test('plan：道具渠道取满后，剩余缺口交给钻石渠道（分段完成）', () => {
+test('plan：道具渠道本轮独占，钻石渠道让位到下一轮补齐剩余缺口', () => {
+  const camps = {
+    ready: true,
+    list: [
+      {
+        id: 'b1',
+        prodArmyId: 101001,
+        queueIds: [],
+        produceCoin: 100,
+        produceOil: 0,
+        cur: 0,
+        max: 8,
+        totalTime: 60,
+        productTime: 0,
+      },
+    ],
+    coin: 10000,
+    oil: 0,
+    freeBuild: 0,
+    gold: 1000,
+    speedItem: { itemId: 5, amount: 4, secPerUse: 30, useMax: 500000 },
+    cooldownPriceRaw: '10|5|2',
+  };
   const plan = buildPlan(
     slot(104),
     snap({
       counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
       routes: ['trainItem', 'trainCoin'],
-      camps: {
-        ready: true,
-        list: [
-          {
-            id: 'b1',
-            prodArmyId: 101001,
-            queueIds: [],
-            produceCoin: 100,
-            produceOil: 0,
-            cur: 0,
-            max: 8,
-            totalTime: 60,
-            productTime: 0,
-          },
-        ],
-        coin: 10000,
-        oil: 0,
-        freeBuild: 0,
-        gold: 1000,
-        speedItem: { itemId: 5, amount: 4, secPerUse: 30, useMax: 500000 },
-        cooldownPriceRaw: '10|5|2',
-      },
+      camps: camps,
       ready: Object.assign(snap({}).ready, { camps: true }),
     }),
   );
@@ -1382,11 +1386,27 @@ test('plan：道具渠道取满后，剩余缺口交给钻石渠道（分段完�
   assert.equal(item.status, 'use');
   assert.equal(item.take, 2);
   assert.equal(item.cost.items['5'], 4);
-  assert.equal(gold.status, 'use');
-  assert.equal(gold.take, 2);
-  assert.equal(gold.cost.gold, 20);
-  assert.equal(plan.summary.covered, 4);
-  assert.equal(plan.summary.stillGap, 0);
+  assert.equal(gold.status, 'defer');
+  assert.equal(plan.summary.covered, 2);
+  assert.equal(plan.summary.stillGap, 2);
+
+  // 下一轮：道具耗尽、在产 2 兵计入排产，钻石渠道独占把剩余 2 兵补齐
+  const next = buildPlan(
+    slot(104),
+    snap({
+      counters: { combat: 100, hurt: 0, hospital: 0, producing: 2, recast: 0, boxed: 0 },
+      routes: ['trainItem', 'trainCoin'],
+      camps: Object.assign({}, camps, {
+        speedItem: { itemId: 5, amount: 0, secPerUse: 30, useMax: 500000 },
+      }),
+      ready: Object.assign(snap({}).ready, { camps: true }),
+    }),
+  );
+  const goldNext = byKey(next, 'trainGold');
+  assert.equal(goldNext.status, 'use');
+  assert.equal(goldNext.take, 2);
+  assert.equal(goldNext.cost.gold, 20);
+  assert.equal(next.summary.stillGap, 0);
 });
 
 test('plan：道具渠道按单类型最少浪费选型（同浪费取单枚秒数大）', () => {
@@ -1469,7 +1489,9 @@ test('plan：无双场景只保留维修渠道，训练/合兵/雷神/兵卡即�
     }),
   );
   const use = plan.channels.filter((c) => c.status === 'use').map((c) => c.key);
-  assert.deepEqual(use.sort(), ['freeRepair', 'repairItem']);
+  assert.deepEqual(use, ['freeRepair']);
+  // 维修链后续渠道仍未采用/让位，都不会和执行中的免费链抢同一轮缺口
+  assert.equal(byKey(plan, 'repairItem').status, 'defer');
   for (const k of [
     'armyBox',
     'trainItem',
@@ -1484,9 +1506,9 @@ test('plan：无双场景只保留维修渠道，训练/合兵/雷神/兵卡即�
   ]) {
     assert.equal(byKey(plan, k), undefined, k + ' 不应生成渠道行');
   }
-  // 免费 10 额度 + 在修 3 条；待修 10 条无时长预估不进入加速链
-  assert.equal(plan.summary.covered, 13);
-  assert.equal(plan.summary.stillGap, 17);
+  // 免费 10 额度本轮独占；待修 10 条（无时长预估）留给下一轮道具链
+  assert.equal(plan.summary.covered, 10);
+  assert.equal(plan.summary.stillGap, 20);
   assert.ok(plan.notes.indexOf(WUSHUANG_NOTE) >= 0);
 });
 
@@ -1548,8 +1570,8 @@ test('plan：下级兵卡开箱合兵，排在训练之前并按对数计覆盖'
     plan.groups.used.some((g) => /开箱|合兵升级/.test(g.label)),
     false,
   );
-  // 雷神渠道保留但标注仅雷神规格（普通槽位恒为未采用）
-  assert.ok(plan.groups.missed.some((g) => g.label === '雷神特训（仅雷神规格）'));
+  // 雷神渠道本轮让位（普通槽位恒为不适用），不再进入「未采用」
+  assert.ok(plan.groups.deferred.some((g) => g.label === '雷神特训（仅雷神规格）'));
 });
 
 test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合兵渠道重复计）', () => {
@@ -1580,8 +1602,8 @@ test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合�
     card: { armyId: 101000, num: 0, merge: { srcArmyId: 101000, pairs: 2, existing: 2 } },
   });
   const mg = byKey(plan, 'merge');
-  assert.equal(mg.status, 'skip');
-  assert.equal(mg.reason, '合兵源已被前序渠道使用');
+  assert.equal(mg.status, 'defer');
+  assert.match(mg.reason, /本轮让位/);
 });
 
 test('plan：合兵对数按同仓成对计，跨仓零散实例不虚估成对数', () => {
@@ -1803,7 +1825,7 @@ const healOf = (over) =>
     over || {},
   );
 
-test('plan：重伤治疗固定排在免费维修之后、合兵/开箱之前，按降级对数计覆盖', () => {
+test('plan：逐轮独占——治疗本轮先推进，兵卡/开箱/合兵让位到后续接力轮', () => {
   const plan = buildPlan(
     slot(130),
     snap({
@@ -1831,8 +1853,11 @@ test('plan：重伤治疗固定排在免费维修之后、合兵/开箱之前，
   assert.equal(h.status, 'use');
   assert.equal(h.take, 10);
   assert.deepEqual(h.exec, { heal: { armyType: 101, ref: 101001 } });
-  assert.equal(byKey(plan, 'armyBox').take, 4);
-  assert.equal(plan.summary.covered, 14);
+  // 兵卡/合兵本轮只记让位，不同治疗抢同一轮缺口
+  assert.equal(byKey(plan, 'armyBox').status, 'defer');
+  assert.equal(byKey(plan, 'merge').status, 'defer');
+  assert.equal(plan.summary.covered, 10);
+  assert.equal(plan.summary.stillGap, 20);
   assert.ok(
     plan.notes.some((n) => n.indexOf('含其它规格 5 个') >= 0),
     '军种全量作用面要在 notes 里说明',
@@ -1907,7 +1932,7 @@ test('plan：免费维修只吃医院待修队列，不把重伤数当可修数'
   assert.equal(plan.summary.covered, 5);
 });
 
-test('plan：兵卡本轮 50 对之外仍有库存时，下级训练让位给后续接力轮', () => {
+test('plan：兵卡本轮 50 对之外仍有库存时，合兵/下级训练让位到后续接力轮', () => {
   const plan = buildPlan(
     slot(200),
     snap({
@@ -1947,9 +1972,11 @@ test('plan：兵卡本轮 50 对之外仍有库存时，下级训练让位给后
     }),
   );
   assert.equal(byKey(plan, 'armyBoxMerge').take, 50);
-  const lower = byKey(plan, 'trainLower');
-  assert.equal(lower.status, 'skip');
-  assert.equal(lower.reason, '剩余缺口由兵卡在后续轮次补足');
+  const mg = byKey(plan, 'merge');
+  assert.equal(mg.status, 'defer');
+  assert.match(mg.reason, /本轮让位/);
+  // 让位路由不试算派生链：下级训练行不出现
+  assert.equal(byKey(plan, 'trainLower'), undefined);
   assert.equal(byKey(plan, 'trainLowerItem'), undefined);
   assert.equal(plan.summary.covered, 50);
 });
