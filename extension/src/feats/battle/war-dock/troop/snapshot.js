@@ -12,6 +12,7 @@ import { army, camp, gameData } from '../../../../core/game-api.js';
 import { worldState } from '../../../../core/world/state.js';
 import { unitTimeOf } from './unit-time.js';
 import { sceneGate } from './scene-gate.js';
+import { readThor } from './plan/thor-read.js';
 
 /**
  * 同规格低一级规格（同军种、level = target.level-1，多个取 id 最小）。
@@ -193,6 +194,10 @@ export function gatherPlanSnapshot(slot, slots, cap, routes, now) {
   var offList = routes && Array.isArray(routes.off) ? routes.off : [];
   for (var i = 0; i < offList.length; i++) off[offList[i]] = 1;
 
+  var protect = protectOf(slots || []);
+  var tier = spec && spec.tier === 'thor' ? 'thor' : 'normal';
+  var thor = tier === 'thor' ? readThor(armyId, protect) : null;
+
   // 244 一键治疗只按军种全量生效；mergeable=降级后能否沿既有合兵链合回目标规格
   var heal = null;
   if (spec && Number(spec.type) > 0) {
@@ -217,7 +222,7 @@ export function gatherPlanSnapshot(slot, slots, cap, routes, now) {
     sceneGate: sceneGate(worldState.current()),
     name: spec ? spec.name : '兵种 ' + armyId,
     arm: armOfType(spec ? spec.type : 0),
-    tier: spec && spec.tier === 'thor' ? 'thor' : 'normal',
+    tier: tier,
     counters: {
       combat: st.combat,
       hurt: st.hurt,
@@ -246,10 +251,10 @@ export function gatherPlanSnapshot(slot, slots, cap, routes, now) {
     capability: !!cap,
     camps: camps,
     lowerCamps: lowerCamps,
-    thor: null,
+    thor: thor,
     merge: merge,
     heal: heal,
-    protect: protectOf(slots || []),
+    protect: protect,
     routes: routes && Array.isArray(routes.order) ? routes.order : [],
     routesOff: off,
     serverTime: Number(now) || 0,
@@ -267,7 +272,7 @@ export function gatherPlanSnapshot(slot, slots, cap, routes, now) {
       camps: !!(camps && camps.ready),
       // 训练落点来源（活 HomeMap 或离基地快照）：缺失时 101 必失败（无双无法回城、刷新后从未进过基地）
       homeSpot: !!camp.homeReady(),
-      thor: false,
+      thor: !!thor,
       merge: !!(merge && merge.srcMaxLevel > 0),
       serverTime: (Number(now) || 0) > 0,
     },

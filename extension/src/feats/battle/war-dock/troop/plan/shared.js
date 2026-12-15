@@ -28,7 +28,9 @@ export const CHANNEL_LABEL = {
   trainItem: '训练 · 道具加速',
   trainGold: '训练 · 钻石加速',
   merge: '同阶合兵',
-  thor: '雷神特训（仅雷神规格）',
+  thor: '训练 · 雷神特训（仅雷神规格）',
+  thorFree: '训练 · 雷神特训',
+  thorGold: '训练 · 雷神特训',
 };
 
 /** @type {Object<string,string>} 内部渠道 key → 展示渠道 key（派生动作并回所属渠道） */
@@ -48,6 +50,8 @@ export const CHANNEL_GROUP = {
   trainLowerGold: 'trainCoin',
   merge: 'merge',
   thor: 'thor',
+  thorFree: 'thor',
+  thorGold: 'thor',
 };
 
 /** @type {Object<string,string>} 设置路由 key → 展示渠道 key（决定展示行顺序） */
@@ -61,6 +65,8 @@ const ROUTE_GROUP = {
   trainCoin: 'trainCoin',
   merge: 'merge',
   thor: 'thor',
+  thorFree: 'thor',
+  thorGold: 'thor',
 };
 
 /**

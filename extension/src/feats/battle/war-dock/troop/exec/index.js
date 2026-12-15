@@ -41,7 +41,10 @@ import {
   CMD_AUTO_DOWN_ALL_ARMY,
   CMD_BAG_ARMY_BATCH_PUT,
   CMD_BUILD_ORDER,
+  CMD_GET_GLORIOUS_WORLD_TRAINING,
   CMD_GET_WAREHOUSE_INFO,
+  CMD_IMMEDIATELY_GLORIOUS_WORLD_TRAINING,
+  CMD_START_GLORIOUS_WORLD_TRAINING,
   CMD_TRAIN_SPEED_BY_BUILDS,
 } from '../../constants.js';
 import {
@@ -52,6 +55,8 @@ import {
   buildOrder,
   buildSpeedByGold,
   buildSpeedByItem,
+  buildThorImmediate,
+  buildThorStart,
   buildWarehouseInfo,
   buildWarehouseMerge,
 } from './payloads.js';
@@ -73,6 +78,10 @@ const HEAL_WAIT_MS = 8000;
 const HEAL_POLL_MS = 400;
 /** @type {number} 同军种 244 本地抑制窗口（毫秒）：推送滞后时避免接力轮/重复点击二次发包 */
 const HEAL_SUPPRESS_MS = 15000;
+/** @type {number} 雷神即时完成落地等待窗口（毫秒；4184/4186 成功即推 State0 实例） */
+const THOR_WAIT_MS = 8000;
+/** @type {number} 雷神落地轮询间隔（毫秒） */
+const THOR_POLL_MS = 400;
 
 /** @type {Object<number,number>} 军种 → 最近一次 244 发包时间（毫秒） */
 const healSentAt = Object.create(null);
@@ -644,6 +653,170 @@ export async function runHeal(net, spec, deps) {
 }
 
 /**
+ * 4187 雷神特训队列全量 → 目标军种是否有排队实例。
+ * list[]={t,id,st,et,cSt,cEt,ids[]}：t=军种（101/201/301），ids=队列部队实例；
+ * 归属不明的非空队列保守按「有队列」处理（宁可不发，也不把余量送进慢队列）。
+ * @param {object} net ctx.net
+ * @param {number} armyType 目标雷神军种
+ * @param {object} deps 只读依赖
+ * @returns {Promise<{ok:boolean, queued?:boolean, reason?:string, code?:number}>}
+ */
+async function readThorQueued(net, armyType, deps) {
+  var ret = await sendOne(
+    net,
+    CMD_GET_GLORIOUS_WORLD_TRAINING,
+    { header: {}, getGloriousWorldTraining: {} },
+    deps,
+    { protocol: 'sendPB' },
+  );
+  if (!ret || !ret.ok)
+    return { ok: false, reason: '雷神特训队列读取被拒绝', code: ret && ret.code };
+  var d = retData(ret);
+  var sub = d && d.getGloriousWorldTraining;
+  var list = sub && Array.isArray(sub.list) ? sub.list : d && Array.isArray(d.list) ? d.list : [];
+  var unknown = false;
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
+    if (!e || !Array.isArray(e.ids) || !e.ids.length) continue;
+    var t = Number(e.t);
+    if (t === armyType) return { ok: true, queued: true };
+    if (!(t > 0)) unknown = true;
+  }
+  return { ok: true, queued: unknown };
+}
+
+/**
+ * 雷神特训执行：4187 预检队列 → 4184 免费即时 / 4186 钻石即时（按批量上限分批）。
+ *
+ * - 有队列（目标军种）时 4184 会转入 ~82 分钟慢队列、4186 会被拒：直接按收短跳过。
+ * - 成功后等目标规格可战计数上升（即时完成会推 State0 实例）；不足则再查 4187 判慢队列，
+ *   已发出的包不回滚，资源按已受理兵数记账。
+ * - 免费次数由服务端自动扣减；次数不足的余量会进慢队列，因此计划侧只在今日次数已观测时排 4184。
+ * @param {object} net ctx.net
+ * @param {{mode:string, rowId:number, outArmyId:number, num:number, timeSec:number,
+ *   batchMax:number, res:Array<{type:number,amount:number}>, ratio:number}} spec exec.thor
+ * @param {{armyApi:object, log:object, wait?:function, abort?:object}} deps 只读依赖
+ * @returns {Promise<{ok:boolean, reason?:string, code?:number, trained?:number, short?:boolean,
+ *   aborted?:boolean, queued?:boolean, cost?:object}>}
+ */
+export async function runThor(net, spec, deps) {
+  if (!net || typeof net.sendGuarded !== 'function') return fail('网络未就绪');
+  var mode = spec && spec.mode;
+  var rowId = Number(spec && spec.rowId) || 0;
+  var outArmyId = Number(spec && spec.outArmyId) || 0;
+  var num = Math.max(0, Math.floor(Number(spec && spec.num) || 0));
+  var batchMax = Math.max(1, Math.floor(Number(spec && spec.batchMax) || num || 1));
+  var timeSec = Math.max(0, Number(spec && spec.timeSec) || 0);
+  var ratio = Math.max(0.0001, Number(spec && spec.ratio) || 1);
+  var resList = Array.isArray(spec && spec.res) ? spec.res : [];
+  if (!(rowId > 0) || !(outArmyId > 0) || !(num > 0)) return fail('雷神特训参数缺失');
+  if (mode !== 'free' && mode !== 'gold') return fail('未知雷神特训方式');
+  var api = deps && deps.armyApi;
+  if (!api || typeof api.states !== 'function') return fail('兵种数据未就绪');
+  if (aborted(deps)) return okRes({ trained: 0, short: true, aborted: true });
+
+  var sp = typeof api.spec === 'function' ? api.spec(outArmyId) : null;
+  var armyType = Number(sp && sp.type) || 0;
+  var q0 = await readThorQueued(net, armyType, deps);
+  if (!q0.ok) return fail(q0.reason, q0.code);
+  if (q0.queued) {
+    if (deps && deps.log) {
+      deps.log.info('war-dock thor queue busy. army=%s;mode=%s', outArmyId, mode);
+    }
+    return okRes({ trained: 0, short: true, queued: true });
+  }
+
+  var before = Math.max(0, Number(api.states(outArmyId).combat) || 0);
+  var sent = 0;
+  var abortedMid = false;
+  for (var left = num; left > 0; left -= batchMax) {
+    if (aborted(deps)) {
+      abortedMid = true;
+      break;
+    }
+    var b = Math.min(batchMax, left);
+    var ret = await sendOne(
+      net,
+      mode === 'free' ? CMD_START_GLORIOUS_WORLD_TRAINING : CMD_IMMEDIATELY_GLORIOUS_WORLD_TRAINING,
+      mode === 'free' ? buildThorStart(rowId, b) : buildThorImmediate(rowId, b),
+      deps,
+      { protocol: 'sendPB' },
+    );
+    if (!ret || !ret.ok) {
+      if (sent > 0) {
+        if (deps && deps.log) {
+          deps.log.warn(
+            'war-dock thor send refused. army=%s;mode=%s;sent=%s;code=%s',
+            outArmyId,
+            mode,
+            sent,
+            ret && ret.code,
+          );
+        }
+        break;
+      }
+      return fail(mode === 'free' ? '雷神特训开训被拒绝' : '雷神钻石即时被拒绝', ret && ret.code);
+    }
+    sent += b;
+  }
+  if (!(sent > 0)) return okRes({ trained: 0, short: true, aborted: abortedMid });
+
+  // 落地等待：即时完成立即推 State0 实例（warehouse/地图都计入 combat）
+  var waitFn = typeof deps.wait === 'function' ? deps.wait : null;
+  var deadline = Date.now() + THOR_WAIT_MS;
+  var after;
+  var more = true;
+  while (more) {
+    after = Math.max(0, Number(api.states(outArmyId).combat) || 0);
+    if (after - before >= sent) break;
+    if (aborted(deps) || !waitFn || Date.now() >= deadline) break;
+    await waitFn(THOR_POLL_MS);
+  }
+  var landed = Math.min(sent, Math.max(0, after - before));
+  var queued = false;
+  if (landed < sent) {
+    var q1 = await readThorQueued(net, armyType, deps);
+    queued = !!(q1.ok && q1.queued);
+  }
+
+  // 资源按已受理兵数记账（下单即扣，余量进队列也不退）；钻石按已发批次逐批计价
+  var spend = emptySpend();
+  for (var r = 0; r < resList.length; r++) {
+    var type = Number(resList[r] && resList[r].type) || 0;
+    var amount = Math.max(0, Number(resList[r] && resList[r].amount) || 0);
+    if (type > 0 && amount > 0) spend.res[type] = (spend.res[type] || 0) + amount * sent;
+  }
+  if (mode === 'gold') {
+    var leftGold = sent;
+    var gCost = 0;
+    while (leftGold > 0) {
+      var gb = Math.min(batchMax, leftGold);
+      gCost += Math.ceil(Math.ceil((timeSec * gb) / 60) * ratio);
+      leftGold -= gb;
+    }
+    spend.gold = gCost;
+  }
+  if (deps && deps.log) {
+    deps.log.info(
+      'war-dock thor done. army=%s;mode=%s;sent=%s;landed=%s;queued=%s;gold=%s',
+      outArmyId,
+      mode,
+      sent,
+      landed,
+      queued,
+      spend.gold,
+    );
+  }
+  return okRes({
+    trained: landed,
+    cost: spend,
+    short: landed < sent || abortedMid || queued,
+    aborted: abortedMid,
+    queued: queued,
+  });
+}
+
+/**
  * 驻兵仓空位（BagBatchPutArmy 同款）：逐仓 137 取 latticeNum，减去 WarehouseId 占用。
  * @param {object} net ctx.net
  * @param {Array<{id:string}>} buildings 同军种驻兵仓建筑实例
@@ -1200,6 +1373,31 @@ export async function executePlan(net, plan, deps) {
             'war-dock train channel skipped. reason=%s;code=%s',
             rt.reason || 'unknown',
             rt.code,
+          );
+        }
+      }
+      emitLive(null);
+    }
+    if (aborted(execDeps)) break;
+    if (ch.exec.thor) {
+      // 雷神特训（4184 免费即时 / 4186 钻石即时）：有队列按收短跳过，落地以可战计数核账
+      var rth = await runThor(net, ch.exec.thor, execDeps);
+      if (rth.ok) {
+        trained += Number(rth.trained) || 0;
+        addSpend(cost, rth.cost);
+        if (Number(rth.trained) > 0 || rth.cost) {
+          note(ch, { trained: Number(rth.trained) || 0, cost: rth.cost || null });
+        }
+        if (rth.short) short = true;
+      } else {
+        short = true;
+        failed++;
+        if (!firstFail) firstFail = rth;
+        if (deps && deps.log) {
+          deps.log.warn(
+            'war-dock thor channel skipped. reason=%s;code=%s',
+            rth.reason || 'unknown',
+            rth.code,
           );
         }
       }

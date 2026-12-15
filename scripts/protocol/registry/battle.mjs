@@ -205,6 +205,48 @@ export default [
     ],
   },
   {
+    cmd: 4184,
+    dir: 'C2S',
+    note: '雷神特训开训（免费即时次数由服务端自动扣减；次数不足余量转慢队列）',
+    src: 'subpack2/ThorArmyProductionController.productionArmy',
+    fields: 'startGloriousWorldTraining{id,num}',
+    usages: [
+      {
+        name: 'CMD_START_GLORIOUS_WORLD_TRAINING',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 4186,
+    dir: 'C2S',
+    note: '雷神特训钻石即时完成一批（有队列时服务端拒）',
+    src: 'subpack2/ThorArmyProductionController.immediatelyProductionArmy',
+    fields: 'immediatelyGloriousWorldTraining{id,num}',
+    usages: [
+      {
+        name: 'CMD_IMMEDIATELY_GLORIOUS_WORLD_TRAINING',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 4187,
+    dir: 'C2S',
+    note: '雷神特训队列全量（含 changeInfo）',
+    src: 'subpack2/ThorArmyProductionController.askThorArmyProductInfo',
+    fields: 'getGloriousWorldTraining{list[],changeInfo[]}',
+    usages: [
+      {
+        name: 'CMD_GET_GLORIOUS_WORLD_TRAINING',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 5501,
     dir: 'C2S',
     note: '拉取全部机甲（{} → mechas[] 全量；机甲坞首拉与 30s 对账）',
@@ -297,6 +339,20 @@ export default [
     usages: [
       {
         name: 'PUSH_PRESET_MARCH_DATA',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 11041,
+    dir: 'S2C',
+    note: '英雄技能次数（灵巧手臂 heroId=123 的免费即时次数观测源）',
+    src: '推送',
+    fields: 'all,use,heroId,type',
+    usages: [
+      {
+        name: 'PUSH_HERO_SKILL_TIPS',
         feat: 'war-dock',
         file: 'feats/battle/war-dock/constants.js',
       },

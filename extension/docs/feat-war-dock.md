@@ -39,14 +39,14 @@
 
 ### 1.3 设计原则
 
-| 原则 | 含义 |
-| --- | --- |
-| 容器与内容解耦 | `dock/` 只认识投影字段与回调，不认识任何业务；内容差异全部在 `<kind>/` 子模块 |
-| 配置是显示唯一真相 | 配几个显示几个；0 槽整坞隐藏；不渲染空位或「＋」 |
-| 读盘不截断 | 归一化只修不删；存量槽原样保留，上限只拦配置页「添加」 |
-| 只算不发 | 点击只生成计划/确认气泡；执行必须显式主操作 |
-| 单槽单飞 | 同一槽同一时刻只允许一个在途执行；异步回调以在途令牌核对身份 |
-| 道具手动 | 技能/药剂/护盾永不自动释放，只有确认气泡里的使用按钮 |
+| 原则               | 含义                                                                          |
+| ------------------ | ----------------------------------------------------------------------------- |
+| 容器与内容解耦     | `dock/` 只认识投影字段与回调，不认识任何业务；内容差异全部在 `<kind>/` 子模块 |
+| 配置是显示唯一真相 | 配几个显示几个；0 槽整坞隐藏；不渲染空位或「＋」                              |
+| 读盘不截断         | 归一化只修不删；存量槽原样保留，上限只拦配置页「添加」                        |
+| 只算不发           | 点击只生成计划/确认气泡；执行必须显式主操作                                   |
+| 单槽单飞           | 同一槽同一时刻只允许一个在途执行；异步回调以在途令牌核对身份                  |
+| 道具手动           | 技能/药剂/护盾永不自动释放，只有确认气泡里的使用按钮                          |
 
 ---
 
@@ -54,14 +54,14 @@
 
 ### 2.1 槽类型总表
 
-| kind | 槽内容 | 数据来源（ACL） | 环语义 | 角标 | 点击 | 自动能力 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `mecha` | 单台机甲 | `core/acl/mecha`（原生 `MechaController` 优先，`UserData.MechaList` 兜底） | 损坏=维修剩余比例；出征=当前血量比例（无账本满环、title 标注未知）；可战=满绿；不可战=空灰 | 出征=蓝箭头；损坏可修=金扳手；损坏无手段=灰扳手 | 损坏→维修确认气泡；出征→镜头定位；其他→toast | 确认后按 `autoOrder` 自动择优，**明确被拒**才自动降一级（仅一次）；手动选定即契约不换 |
-| `troop` | 单规格兵种（兵种 × 等级） | `core/acl/army`（`ARMY` 表 + `_armysMap` 逐 state 计数 + `ArmyBoxs` 兵箱） | 可战 / 目标充盈度（≥100% 满绿，未设目标空灰） | 未设目标=灰点；缺口≥10%=红字「缺 N」 | 打开补员计划气泡（只读试算） | 计划执行：修复渠道委托 quickRepair；训练/合兵/雷神由 `troop/exec` 按计划句柄发包 |
-| `presetQueue` | 战斗预设编队（`PresetMarchType.DEFEAULT=0`） | `core/acl/preset-march` + 机甲行军账本 + `army.availableMap` | 战损口径：行军有效单位 / 预设出征数（机甲基数回加） | 缺口 / 英雄闸 / 多队列 | 无匹配行军→补员计划；有队列→多队列选择（点击定位） | 复用 troop 的计划/执行引擎（修复委托、训练/合兵句柄） |
-| `citySkill` | 城皮主动技能 | `SKIN`+`City_Skill` 表、`UserData.MyCastleFace`、`BuffPool`、1752 缓存（TTL 30s） | 三阶段：生效=效果倒计时（蓝）；冷却=冷却倒计时（橙）；可用=满绿 | 每日剩余次数 / 无 | 确认气泡→1753 `{skinId}` | 无（只手动） |
-| `potion` | 阿米药剂（涂纹三件套 5101101/5101102/5101103） | `ITEM` 表、`gameData.itemAmount`、`BuffPool` 生效态 | 生效=剩余时长比例；可用=满绿；未持有=灰 | 持有数量 | 确认气泡→815 `{itemid,amount:1}` | 无（只手动） |
-| `shield` | 和平护盾道具（`ITEM.type==11`，910）或秘密武器能量罩（`cd_skill.type==3`，4169/4170） | `Army`/`ITEM` 表、`gameData.shieldTime()`、`cdSkillInfo` 缓存（TTL 30s） | 三阶段：未开盾看次数；开盾=护盾倒计时；到点后（能量罩）看冷却 | 道具=持有量；技能=0/1 | 确认气泡→开盾/替换/释放 | 无（只手动） |
+| kind          | 槽内容                                                                                | 数据来源（ACL）                                                                   | 环语义                                                                                     | 角标                                            | 点击                                               | 自动能力                                                                              |
+| ------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `mecha`       | 单台机甲                                                                              | `core/acl/mecha`（原生 `MechaController` 优先，`UserData.MechaList` 兜底）        | 损坏=维修剩余比例；出征=当前血量比例（无账本满环、title 标注未知）；可战=满绿；不可战=空灰 | 出征=蓝箭头；损坏可修=金扳手；损坏无手段=灰扳手 | 损坏→维修确认气泡；出征→镜头定位；其他→toast       | 确认后按 `autoOrder` 自动择优，**明确被拒**才自动降一级（仅一次）；手动选定即契约不换 |
+| `troop`       | 单规格兵种（兵种 × 等级）                                                             | `core/acl/army`（`ARMY` 表 + `_armysMap` 逐 state 计数 + `ArmyBoxs` 兵箱）        | 可战 / 目标充盈度（≥100% 满绿，未设目标空灰）                                              | 未设目标=灰点；缺口≥10%=红字「缺 N」            | 打开补员计划气泡（只读试算）                       | 计划执行：修复渠道委托 quickRepair；训练/合兵/雷神由 `troop/exec` 按计划句柄发包      |
+| `presetQueue` | 战斗预设编队（`PresetMarchType.DEFEAULT=0`）                                          | `core/acl/preset-march` + 机甲行军账本 + `army.availableMap`                      | 战损口径：行军有效单位 / 预设出征数（机甲基数回加）                                        | 缺口 / 英雄闸 / 多队列                          | 无匹配行军→补员计划；有队列→多队列选择（点击定位） | 复用 troop 的计划/执行引擎（修复委托、训练/合兵句柄）                                 |
+| `citySkill`   | 城皮主动技能                                                                          | `SKIN`+`City_Skill` 表、`UserData.MyCastleFace`、`BuffPool`、1752 缓存（TTL 30s） | 三阶段：生效=效果倒计时（蓝）；冷却=冷却倒计时（橙）；可用=满绿                            | 每日剩余次数 / 无                               | 确认气泡→1753 `{skinId}`                           | 无（只手动）                                                                          |
+| `potion`      | 阿米药剂（涂纹三件套 5101101/5101102/5101103）                                        | `ITEM` 表、`gameData.itemAmount`、`BuffPool` 生效态                               | 生效=剩余时长比例；可用=满绿；未持有=灰                                                    | 持有数量                                        | 确认气泡→815 `{itemid,amount:1}`                   | 无（只手动）                                                                          |
+| `shield`      | 和平护盾道具（`ITEM.type==11`，910）或秘密武器能量罩（`cd_skill.type==3`，4169/4170） | `Army`/`ITEM` 表、`gameData.shieldTime()`、`cdSkillInfo` 缓存（TTL 30s）          | 三阶段：未开盾看次数；开盾=护盾倒计时；到点后（能量罩）看冷却                              | 道具=持有量；技能=0/1                           | 确认气泡→开盾/替换/释放                            | 无（只手动）                                                                          |
 
 ### 2.2 全局能力
 
@@ -140,20 +140,20 @@ dock/view.js：差异节点（key=kind:src:ref）→ 环/SVG dashoffset/角标/�
 
 ### 3.3 协议与推送
 
-| 方向 | cmd | 用途 |
-| --- | --- | --- |
-| 拉 | 5501 | 机甲全量（应答 refresh） |
-| 推 | 20032 / 20033 / 20059 | 单机甲变更 / 部件变更 / 特殊技能次数（收到即 refresh） |
-| 发 | 5531 | 修理技能（走原生 `useMechaRepairSkill`，应答兜底刷新；4s 无应答按已发送收口） |
-| 发 | 1753 / 7585 / 815 | 城防维修 / 圣杯修复 / 维修道具（三手段） |
-| 拉/推 | 856 / 10019 | 全量行军 / 行军推送（喂 marchHp 血量账本） |
-| 推 | 11016 | 预设编队变化 |
-| 拉 | 1752 | 城皮技能冷却/次数（TTL 30s） |
-| 发 | 1753（自身形态 `{skinId}`） | 城皮技能释放 |
-| 发/推 | 815 / 10401 / 10460 | 药剂使用 / 背包数量 / buff 状态 |
-| 拉 | 916 | 本人城盾结束时刻（10172 推送后对账） |
-| 发/推 | 910 / 10172 | 道具盾开盾 / 护盾时间变化 |
-| 拉/发 | 4169 / 4170 | 能量罩次数冷却 / 释放 |
+| 方向  | cmd                         | 用途                                                                          |
+| ----- | --------------------------- | ----------------------------------------------------------------------------- |
+| 拉    | 5501                        | 机甲全量（应答 refresh）                                                      |
+| 推    | 20032 / 20033 / 20059       | 单机甲变更 / 部件变更 / 特殊技能次数（收到即 refresh）                        |
+| 发    | 5531                        | 修理技能（走原生 `useMechaRepairSkill`，应答兜底刷新；4s 无应答按已发送收口） |
+| 发    | 1753 / 7585 / 815           | 城防维修 / 圣杯修复 / 维修道具（三手段）                                      |
+| 拉/推 | 856 / 10019                 | 全量行军 / 行军推送（喂 marchHp 血量账本）                                    |
+| 推    | 11016                       | 预设编队变化                                                                  |
+| 拉    | 1752                        | 城皮技能冷却/次数（TTL 30s）                                                  |
+| 发    | 1753（自身形态 `{skinId}`） | 城皮技能释放                                                                  |
+| 发/推 | 815 / 10401 / 10460         | 药剂使用 / 背包数量 / buff 状态                                               |
+| 拉    | 916                         | 本人城盾结束时刻（10172 推送后对账）                                          |
+| 发/推 | 910 / 10172                 | 道具盾开盾 / 护盾时间变化                                                     |
+| 拉/发 | 4169 / 4170                 | 能量罩次数冷却 / 释放                                                         |
 
 新协议纪律：先落 `constants.js`，再按 cmd 升序追加到协议注册表，`tests/protocol-registry.test.js` 是闸门。
 
@@ -189,7 +189,7 @@ dock/view.js：差异节点（key=kind:src:ref）→ 环/SVG dashoffset/角标/�
 slotGroups: [
   { id: 'g1', name: '分组1' },
   { id: 'g2', name: '出征' },
-]
+];
 ```
 
 - 空 id / 重复 id 丢弃；空名按序补「分组 N」。
@@ -209,11 +209,11 @@ slotGroups: [
 
 ### 4.4 存储与迁移
 
-| 键 | 内容 | 说明 |
-| --- | --- | --- |
+| 键                        | 内容                                                                                    | 说明                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `pocketcc.feat.mechaDock` | 面板配置（enabled/slots/slotGroups/autoOrder/autoOff/unitRoutes/unitRoutesOff/showIds） | reactor 功能存储，UID 命名空间内；历史键名（feat id 已更名 warDock，键不搬） |
-| `pocketcc.mechaDock.geom` | `{anchor,leftGap,rightGap,bottomRatio,edgeW}` | 坞几何（UID 命名空间内）；历史键名，同上 |
-| `warDock.unitTime` | 单兵训练时长学习值 | data blob；计划预估算加速枚数用 |
+| `pocketcc.mechaDock.geom` | `{anchor,leftGap,rightGap,bottomRatio,edgeW}`                                           | 坞几何（UID 命名空间内）；历史键名，同上                                     |
+| `warDock.unitTime`        | 单兵训练时长学习值                                                                      | data blob；计划预估算加速枚数用                                              |
 
 迁移链（`migrate` v0→v1 + 运行期兜底）：
 
@@ -255,14 +255,14 @@ slotGroups: [
 
 ### 5.4 点击分流
 
-| 槽 | 点击行为 |
-| --- | --- |
-| 机甲 · 损坏 | 打开维修确认气泡（默认「将使用：X」，可展开手动四手段） |
-| 机甲 · 出征 | 镜头定位（先 flyTo 到插值队列当前格，再 flyMarch 原生聚焦，失败退回目标点） |
-| 机甲 · 其他 | toast 状态，不发包 |
-| 兵种 | 有目标→补员计划气泡；未设目标/数据未就绪→仅 toast |
-| 预设队列 | 有匹配行军→多队列选择气泡（点击定位）；否则→补员计划气泡 |
-| 城皮技能 / 药剂 / 护盾 | 打开使用确认气泡 |
+| 槽                     | 点击行为                                                                    |
+| ---------------------- | --------------------------------------------------------------------------- |
+| 机甲 · 损坏            | 打开维修确认气泡（默认「将使用：X」，可展开手动四手段）                     |
+| 机甲 · 出征            | 镜头定位（先 flyTo 到插值队列当前格，再 flyMarch 原生聚焦，失败退回目标点） |
+| 机甲 · 其他            | toast 状态，不发包                                                          |
+| 兵种                   | 有目标→补员计划气泡；未设目标/数据未就绪→仅 toast                           |
+| 预设队列               | 有匹配行军→多队列选择气泡（点击定位）；否则→补员计划气泡                    |
+| 城皮技能 / 药剂 / 护盾 | 打开使用确认气泡                                                            |
 
 点击槽位是**开气泡**，不是执行；执行入口只有气泡主按钮或 `Y`。
 
@@ -332,25 +332,25 @@ slotGroups: [
 
 `projectSlot` 返回值至少包含：
 
-| 字段 | 含义 |
-| --- | --- |
-| `kind` | 槽类型（决定视图分派） |
-| `key` | 稳定投影键，必须等于 `itemKeyOf(slot)`（快捷键/节点缓存/气泡定位都靠它） |
-| `name` | 展示名 |
-| `iconPath` | 图标路径（为空时回退名字首字/自带 fallbackText） |
+| 字段       | 含义                                                                     |
+| ---------- | ------------------------------------------------------------------------ |
+| `kind`     | 槽类型（决定视图分派）                                                   |
+| `key`      | 稳定投影键，必须等于 `itemKeyOf(slot)`（快捷键/节点缓存/气泡定位都靠它） |
+| `name`     | 展示名                                                                   |
+| `iconPath` | 图标路径（为空时回退名字首字/自带 fallbackText）                         |
 
 其余字段按 kind 自定义：机甲（state/marching/cureCd/ringTotal/hpRatio/repairOptions）、兵种（combat/hurt/hospital/producing/recast/boxed/target/ready）、预设（presetIndex/target/covered/gap/deficient/replacements/heroMissing/marches/marching/iconPaths/ready）、道具三兄弟见 6.5。
 
 ### 6.3 key 与 itemKey
 
-| kind | key / itemKey |
-| --- | --- |
-| mecha | `m<mechaId>` |
-| troop | `t<armyId>` |
-| presetQueue | `q<编队序号>` |
-| citySkill | `c<skinId>` |
-| potion | `p<itemId>` |
-| shield 道具 | `sh<itemId>` |
+| kind        | key / itemKey   |
+| ----------- | --------------- |
+| mecha       | `m<mechaId>`    |
+| troop       | `t<armyId>`     |
+| presetQueue | `q<编队序号>`   |
+| citySkill   | `c<skinId>`     |
+| potion      | `p<itemId>`     |
+| shield 道具 | `sh<itemId>`    |
 | shield 技能 | `sk<cdSkillId>` |
 
 同一槽的 `projectSlot().key`、`itemKeyOf(slot)`、快捷键 `fireSlot(itemKey)` 必须严格一致；新 kind 必须分配**未占用前缀**并同步 `dock/view.js` 的节点缓存键。
@@ -366,17 +366,17 @@ slotGroups: [
 
 `cityskill/potion/shield` 三个控制器统一产出：
 
-| 字段 | 含义 |
-| --- | --- |
-| `kind` / `src` / `name` / `iconPath` | 基础 |
-| `usable` | 当前能否执行；false 时按钮置灰 |
-| `note` | 不可用/补充说明（短句） |
-| `effect` | 效果一句话（气泡主体） |
-| `actionLabel` | 可用时按钮文案（使用/续时/替换护盾/开启护盾） |
-| `status` | 状态短语（气泡副标题；tick 复用做倒计时） |
+| 字段                                           | 含义                                           |
+| ---------------------------------------------- | ---------------------------------------------- |
+| `kind` / `src` / `name` / `iconPath`           | 基础                                           |
+| `usable`                                       | 当前能否执行；false 时按钮置灰                 |
+| `note`                                         | 不可用/补充说明（短句）                        |
+| `effect`                                       | 效果一句话（气泡主体）                         |
+| `actionLabel`                                  | 可用时按钮文案（使用/续时/替换护盾/开启护盾）  |
+| `status`                                       | 状态短语（气泡副标题；tick 复用做倒计时）      |
 | `active / activeEnd / remainSec / durationSec` | 生效期环与倒计时（`activeEnd` 为绝对结束时刻） |
-| `count` | 可用次数（护盾未启用时角标显示） |
-| `cdEnd / cdSec` | 结束后冷却（仅能量罩；绝对时刻 + 冷却总长） |
+| `count`                                        | 可用次数（护盾未启用时角标显示）               |
+| `cdEnd / cdSec`                                | 结束后冷却（仅能量罩；绝对时刻 + 冷却总长）    |
 
 新增「道具类」槽优先复用 `gear/view.js`，不要复制环/角标/气泡模板。
 
@@ -384,14 +384,14 @@ slotGroups: [
 
 配置页数据全部由 `index.js` 的字段描述符注入（字段模块不 import ACL）：
 
-| 描述符项 | 用途 |
-| --- | --- |
-| `groups()` | 添加器类别清单：`{key,label,items,subs?}`；item 至少 `{kind?, ref, name, iconPath}`，shield 需 `src`；item 的 `kind` 缺省按类别 key 推断 |
-| `groupsKey` | 分组清单在配置对象里的键（`slotGroups`） |
-| `groupList(c)` | 归一化分组清单（缺省单组） |
-| `hotkeyConflicts(code)` | 与内置快捷键撞键体检（`conflictsOf(code,['NWorldMap'])`） |
-| `metaOf(slot)` / `ringOf(slot)` | 槽详情摘要 / 进度环 |
-| `mechaList/troopList` | 旧描述符兼容；新类别走 `groups()` |
+| 描述符项                        | 用途                                                                                                                                     |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `groups()`                      | 添加器类别清单：`{key,label,items,subs?}`；item 至少 `{kind?, ref, name, iconPath}`，shield 需 `src`；item 的 `kind` 缺省按类别 key 推断 |
+| `groupsKey`                     | 分组清单在配置对象里的键（`slotGroups`）                                                                                                 |
+| `groupList(c)`                  | 归一化分组清单（缺省单组）                                                                                                               |
+| `hotkeyConflicts(code)`         | 与内置快捷键撞键体检（`conflictsOf(code,['NWorldMap'])`）                                                                                |
+| `metaOf(slot)` / `ringOf(slot)` | 槽详情摘要 / 进度环                                                                                                                      |
+| `mechaList/troopList`           | 旧描述符兼容；新类别走 `groups()`                                                                                                        |
 
 新增 kind 时还需同步 `core/ui/field-types/dockslots.js` 的 `KIND_LABEL`（配置页类型中文）与 `index.js` 的 `SLOT_KIND_LABEL`（快捷键标签）。字段模块只用 `kind:ref[:src]` 做去重，不感知业务。
 
@@ -431,12 +431,12 @@ slotGroups: [
 
 ### 7.4 对账
 
-| 来源 | 时机 | 作用 |
-| --- | --- | --- |
-| 推送 | 到达即 | 机甲/行军/编队/背包/buff/护盾变化即时重投影 |
-| 1s 签名 | 每拍 | 兵种计数、预设可派数/行军/英雄闸变化 → 立即 refresh（缺口角标 1s 内收口） |
+| 来源     | 时机       | 作用                                                                                    |
+| -------- | ---------- | --------------------------------------------------------------------------------------- |
+| 推送     | 到达即     | 机甲/行军/编队/背包/buff/护盾变化即时重投影                                             |
+| 1s 签名  | 每拍       | 兵种计数、预设可派数/行军/英雄闸变化 → 立即 refresh（缺口角标 1s 内收口）               |
 | 基线对账 | 执行后每拍 | `repairLanded(baseline, states)`：可战上升或伤兵+医院下降即落地；15s 无变化按未落地收口 |
-| 30s 全量 | 兜底 | 拉行军 + 全量 refresh，防止漏推导致环停住 |
+| 30s 全量 | 兜底       | 拉行军 + 全量 refresh，防止漏推导致环停住                                               |
 
 - 回执前不使用本地预扣作为最终值；在途数量只用于防重复提交，不进环。
 - 部分成功保留「仍缺 N」，N 用服务端最新值；不自动无限重试。
@@ -457,14 +457,14 @@ slotGroups: [
 
 ### 7.7 错误与文案
 
-| 情形 | 口径 |
-| --- | --- |
-| 执行中 | 按钮变「中断」，进度条 + 阶段文案；环不动 |
-| 业务拒绝 | 按槽静默，保留原状态与缺口；记录 code/reason 到日志 |
-| 超时无变化 | 15s 基线对账按未落地收口，报告标注，按钮恢复 |
-| 部分成功 | 保留「缺 N」，不乐观填满 |
-| 数据未加载 | 中性环 + 空角标；点击只提示「同步中」 |
-| 成本偏差 | 计划文案标注「预估，以回执为准」，结算以服务端为准 |
+| 情形       | 口径                                                |
+| ---------- | --------------------------------------------------- |
+| 执行中     | 按钮变「中断」，进度条 + 阶段文案；环不动           |
+| 业务拒绝   | 按槽静默，保留原状态与缺口；记录 code/reason 到日志 |
+| 超时无变化 | 15s 基线对账按未落地收口，报告标注，按钮恢复        |
+| 部分成功   | 保留「缺 N」，不乐观填满                            |
+| 数据未加载 | 中性环 + 空角标；点击只提示「同步中」               |
+| 成本偏差   | 计划文案标注「预估，以回执为准」，结算以服务端为准  |
 
 ---
 
@@ -482,20 +482,20 @@ slotGroups: [
 
 ### 8.2 十二步落地清单
 
-| # | 步骤 | 位置 | 判据 |
-| --- | --- | --- | --- |
-| 1 | 词汇表登记 | `war-dock/slots.js` `normSlots` 的 kind 白名单 | 未知 kind 会被读盘丢弃；不登记等于永不显示 |
-| 2 | 显示标签 | `index.js` `SLOT_KIND_LABEL`；`dockslots.js` `KIND_LABEL` | 快捷键标签与配置页中文一致 |
-| 3 | 数据源 | `core/acl/**` 新增只读投影（如需新符号，先加 ACL） | feat 内零 `game.get`、零符号链字面量 |
-| 4 | 控制器 | `war-dock/<kind>/index.js` → `create<Kind>({refresh,...})` | A 类五项（projectSlot/candidates/metaOf/ringOf/use）；B 类再加计划/执行/对账 |
-| 5 | 投影分派 | `index.js` `refresh()` 的 kind 分支 | 返回对象含 `kind/key/name/iconPath`，key 与 `itemKeyOf` 一致 |
-| 6 | key 前缀 | `index.js` `itemKeyOf` | 使用未占用前缀；全坞唯一 |
-| 7 | 坞内视图 | `<kind>/view.js`（环/角标/气泡 HTML）；`dock/view.js` 分派 | `itemAria`、`applyRing`、`activateItem` 三处都能到达；不写容器状态 |
-| 8 | 配置候选 | `index.js` `dockGroups()` 增加类别；描述符 `metaOf/ringOf` 分派 | 添加器可选、已占用置灰、`kind:src:ref` 去重正确 |
-| 9 | 拉取/推送 | B 类：`tick()` 挂 `pullIfDue` / 订阅推送；A 类：确认后 resp 刷新 | 漏推时 30s 兜底可收口；不在每槽重复拉 |
-| 10 | 生命周期 | `run()` `setCtx`、`pause()` `reset`；执行类挂 `checkExec` | 暂停后无定时器/回调残留 |
-| 11 | 协议 | `constants.js` + 协议注册表按 cmd 升序追加 | `tests/protocol-registry.test.js` 通过 |
-| 12 | 测试与文档 | `tests/feats/war-dock-<kind>*.test.js`；本文 §2 表格与证据 | 归一化/投影/环/气泡/失败路径覆盖；闸门全绿 |
+| #   | 步骤       | 位置                                                             | 判据                                                                         |
+| --- | ---------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 1   | 词汇表登记 | `war-dock/slots.js` `normSlots` 的 kind 白名单                   | 未知 kind 会被读盘丢弃；不登记等于永不显示                                   |
+| 2   | 显示标签   | `index.js` `SLOT_KIND_LABEL`；`dockslots.js` `KIND_LABEL`        | 快捷键标签与配置页中文一致                                                   |
+| 3   | 数据源     | `core/acl/**` 新增只读投影（如需新符号，先加 ACL）               | feat 内零 `game.get`、零符号链字面量                                         |
+| 4   | 控制器     | `war-dock/<kind>/index.js` → `create<Kind>({refresh,...})`       | A 类五项（projectSlot/candidates/metaOf/ringOf/use）；B 类再加计划/执行/对账 |
+| 5   | 投影分派   | `index.js` `refresh()` 的 kind 分支                              | 返回对象含 `kind/key/name/iconPath`，key 与 `itemKeyOf` 一致                 |
+| 6   | key 前缀   | `index.js` `itemKeyOf`                                           | 使用未占用前缀；全坞唯一                                                     |
+| 7   | 坞内视图   | `<kind>/view.js`（环/角标/气泡 HTML）；`dock/view.js` 分派       | `itemAria`、`applyRing`、`activateItem` 三处都能到达；不写容器状态           |
+| 8   | 配置候选   | `index.js` `dockGroups()` 增加类别；描述符 `metaOf/ringOf` 分派  | 添加器可选、已占用置灰、`kind:src:ref` 去重正确                              |
+| 9   | 拉取/推送  | B 类：`tick()` 挂 `pullIfDue` / 订阅推送；A 类：确认后 resp 刷新 | 漏推时 30s 兜底可收口；不在每槽重复拉                                        |
+| 10  | 生命周期   | `run()` `setCtx`、`pause()` `reset`；执行类挂 `checkExec`        | 暂停后无定时器/回调残留                                                      |
+| 11  | 协议       | `constants.js` + 协议注册表按 cmd 升序追加                       | `tests/protocol-registry.test.js` 通过                                       |
+| 12  | 测试与文档 | `tests/feats/war-dock-<kind>*.test.js`；本文 §2 表格与证据       | 归一化/投影/环/气泡/失败路径覆盖；闸门全绿                                   |
 
 补充：
 
@@ -529,15 +529,15 @@ slotGroups: [
 
 ## 9. 测试与质量闸门
 
-| 闸门 | 命令 | 覆盖 |
-| --- | --- | --- |
-| Lint | `npm run lint` | ESLint 全仓 |
-| 分层 | `npm run arch` | dependency-cruiser 禁边 + 体积/切片守卫 |
-| 单测 | `npm test` | `tests/feats/war-dock-*.test.js`：slots、plan、exec、preset model/ctl/view、cityskill、potion、shield、mecha view、pop place/hidden、scene gate、unit-time |
-| 构建 | `npm run build` | esbuild 六入口 |
-| UI 快照 | `npm run ui-snapshot` | 配置页字段渲染基线（改动 `dockslots` 渲染/CSS 必跑） |
-| UI 审计 | `npm run ui-audit` | 320/360 两档 0 FAIL（新字段类型必补 `scripts/ui-snapshot.mjs` CASES） |
-| 协议注册 | 含在 `npm test` | `tests/protocol-registry.test.js` |
+| 闸门     | 命令                  | 覆盖                                                                                                                                                       |
+| -------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lint     | `npm run lint`        | ESLint 全仓                                                                                                                                                |
+| 分层     | `npm run arch`        | dependency-cruiser 禁边 + 体积/切片守卫                                                                                                                    |
+| 单测     | `npm test`            | `tests/feats/war-dock-*.test.js`：slots、plan、exec、preset model/ctl/view、cityskill、potion、shield、mecha view、pop place/hidden、scene gate、unit-time |
+| 构建     | `npm run build`       | esbuild 六入口                                                                                                                                             |
+| UI 快照  | `npm run ui-snapshot` | 配置页字段渲染基线（改动 `dockslots` 渲染/CSS 必跑）                                                                                                       |
+| UI 审计  | `npm run ui-audit`    | 320/360 两档 0 FAIL（新字段类型必补 `scripts/ui-snapshot.mjs` CASES）                                                                                      |
+| 协议注册 | 含在 `npm test`       | `tests/protocol-registry.test.js`                                                                                                                          |
 
 纪律：`extension/dist/` 是构建产物，禁止手改；改动后先 lint/arch，再测试，最后构建。
 
@@ -550,7 +550,7 @@ slotGroups: [
 - 机甲：城防/圣杯/道具三手段无录制样本，按源码组装（用户已知）；5531 应答缺失时按「已发送」收口。
 - 兵种：`4177` 队列中加速、`10723`、`230` 多兵种上图、`118 SPEED_ARMY` 请求体、`143` 的 amount↔剩余时长折算仍未录；缺失渠道只展示不计入计划。
 - 兵种列表/推送/快照的权威对账来源、服务端部分成功返回仍需录制。
-- 合兵消耗/日限待源码核验；雷神 `4187` 队列加速未录。
+- 合兵消耗/日限待源码核验；雷神 `4177` 队列加速未录（`4187` 队列查询已录，P5d 用于执行前查队列）。
 - 护盾：道具盾与能量罩共用城盾时间的来源归属按 5s 对齐判定，极端取整误差可能误判。
 
 ### 10.2 主要风险
@@ -578,5 +578,3 @@ slotGroups: [
 - **2026-12-13 预设队列槽**：`core/acl/preset-march` 只读面、`preset/model` 匹配、复用 troop 计划/执行引擎、多队列选择与定位。
 - **2026-12-15 道具三槽**：城皮技能（1752/1753）、阿米药剂（815）、护盾（910 + 4169/4170）、`gear/` 共用气泡；分组/拖动/快捷键/小屏抽屉定稿；槽位数量上限移除（读盘不截断）。
 - **2026-12-16 文档重写**：以代码为准合并为单一权威文档；新增交互标准（§5）、槽内容契约（§6）、动作标准（§7）、加槽规范（§8）与 Skill `war-dock-slot-authoring`。
-
-

@@ -240,6 +240,8 @@ export function buildPlan(slot, snap) {
     homeSpot: !noHomeSpot,
     // 训练渠道共享资源账本：金币/油/钻石/道具被前序渠道占用后，后续渠道只看剩余
     spent: { coin: 0, oil: 0, gold: 0, items: Object.create(null) },
+    // 渠道可追加展示备注（如雷神免费次数未知/钻石计价口径）
+    notes: base.notes,
   };
 
   // 逐轮独占：第一个能实质推进的渠道截断本轮，后续渠道只记让位不试算

@@ -1571,7 +1571,7 @@ test('plan：下级兵卡开箱合兵，排在训练之前并按对数计覆盖'
     false,
   );
   // 雷神渠道本轮让位（普通槽位恒为不适用），不再进入「未采用」
-  assert.ok(plan.groups.deferred.some((g) => g.label === '雷神特训（仅雷神规格）'));
+  assert.ok(plan.groups.deferred.some((g) => g.label === '训练 · 雷神特训（仅雷神规格）'));
 });
 
 test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合兵渠道重复计）', () => {
@@ -1988,4 +1988,142 @@ test('plan：接力续跑以实际缺口 need 为准，不被「计划投影已�
   assert.equal(planHasGap({ counters: { need: 0 }, summary: { stillGap: 0 } }), false);
   assert.equal(planHasGap({ counters: { need: 0 }, summary: { stillGap: 5 } }), false);
   assert.equal(planHasGap(null), false);
+});
+
+// ---- 雷神特训渠道（P5d）----
+
+const thorRow = (over) =>
+  Object.assign(
+    {
+      rowId: 9001,
+      rowLevel: 1,
+      outArmyId: 504401,
+      materialId: 30100,
+      avail: 10,
+      timeSec: 4920,
+      res: [
+        { type: 20, amount: 800 },
+        { type: 5, amount: 500000 },
+      ],
+      resBal: { 20: 10000, 5: 5000000 },
+    },
+    over || {},
+  );
+
+const thorOf = (over) =>
+  Object.assign(
+    {
+      targetArmyId: 504401,
+      targetLevel: 1,
+      batchMax: 10,
+      diamondRatio: 1,
+      freeLeft: 0,
+      gold: 100000,
+      options: [thorRow()],
+    },
+    over || {},
+  );
+
+const thorSnap = (over) =>
+  snap(
+    Object.assign(
+      {
+        tier: 'thor',
+        routes: ['thor'],
+        counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+        hospital: { wait: 0, repairing: 0, leftList: [], leftSec: 0 },
+        thor: thorOf(),
+        ready: Object.assign(snap({}).ready, { thor: true }),
+      },
+      over || {},
+    ),
+  );
+
+test('plan：雷神特训 —— 免费次数与钻石即时同时排，资源/钻石分别记账', () => {
+  const plan = buildPlan(slot(105), thorSnap({ thor: thorOf({ freeLeft: 2 }), gold: 100000 }));
+  const free = byKey(plan, 'thorFree');
+  const gold = byKey(plan, 'thorGold');
+  assert.equal(free.status, 'use');
+  assert.equal(free.take, 2);
+  assert.equal(free.cost.res['20'], 1600);
+  assert.equal(free.cost.gold, 0);
+  assert.equal(free.exec.thor.mode, 'free');
+  assert.equal(free.exec.thor.rowId, 9001);
+  assert.equal(free.exec.thor.materialId, 30100);
+  assert.equal(gold.status, 'use');
+  assert.equal(gold.take, 3);
+  // ceil(ceil(4920*3/60)) = 246 钻
+  assert.equal(gold.cost.gold, 246);
+  assert.equal(gold.cost.res['5'], 1500000);
+  assert.equal(gold.exec.thor.mode, 'gold');
+  assert.equal(plan.summary.covered, 5);
+  assert.equal(plan.summary.stillGap, 0);
+  assert.equal(plan.summary.cost.gold, 246);
+  assert.equal(plan.groups.used[0].label, '训练 · 雷神特训');
+  assert.equal(plan.groups.used[0].take, 5);
+});
+
+test('plan：雷神特训 —— 今日免费次数未观测时只走钻石即时并给出备注', () => {
+  const plan = buildPlan(slot(105), thorSnap({ thor: thorOf({ freeLeft: null }) }));
+  const free = byKey(plan, 'thorFree');
+  const gold = byKey(plan, 'thorGold');
+  assert.equal(free.status, 'skip');
+  assert.match(free.reason, /未观测/);
+  assert.equal(gold.status, 'use');
+  assert.equal(gold.take, 5);
+  assert.ok(plan.notes.some((n) => /英雄即时次数未观测/.test(n)));
+});
+
+test('plan：雷神特训 —— 资源余额未知不排（未知不当 0 也不当足额）', () => {
+  const plan = buildPlan(
+    slot(105),
+    thorSnap({ thor: thorOf({ freeLeft: 5, options: [thorRow({ resBal: { 20: null, 5: 1 } })] }) }),
+  );
+  assert.equal(plan.summary.covered, 0);
+  assert.equal(byKey(plan, 'thorFree').status, 'skip');
+  assert.equal(byKey(plan, 'thorGold').status, 'skip');
+  assert.match(
+    plan.groups.missed.find((g) => g.label === '训练 · 雷神特训').reason,
+    /资源余额未就绪/,
+  );
+});
+
+test('plan：雷神特训 —— 队列进行中不试算（4186 会被拒、4184 会转慢队列）', () => {
+  const plan = buildPlan(
+    slot(105),
+    thorSnap({
+      counters: { combat: 100, hurt: 0, hospital: 0, producing: 3, recast: 0, boxed: 0 },
+    }),
+  );
+  const ch = byKey(plan, 'thor');
+  assert.equal(ch.status, 'skip');
+  assert.equal(ch.confidence, 'blocked');
+  assert.match(ch.reason, /队列进行中/);
+});
+
+test('plan：雷神特训 —— 钻石按批量上限逐批计价，余额只够部分时按可负担数收短', () => {
+  const opt = thorRow({
+    avail: 20,
+    timeSec: 60,
+    res: [],
+    resBal: {},
+  });
+  const plan = buildPlan(
+    slot(112),
+    thorSnap({
+      thor: thorOf({ freeLeft: 0, gold: 12, options: [opt] }),
+    }),
+  );
+  const gold = byKey(plan, 'thorGold');
+  // 10+2 两批：ceil(60*10/60)=10 + ceil(60*2/60)=2 = 12
+  assert.equal(gold.take, 12);
+  assert.equal(gold.cost.gold, 12);
+  assert.equal(plan.summary.covered, 12);
+  // 余额只够 10：第二批放不下
+  const poor = buildPlan(
+    slot(112),
+    thorSnap({ thor: thorOf({ freeLeft: 0, gold: 10, options: [opt] }) }),
+  );
+  assert.equal(byKey(poor, 'thorGold').take, 10);
+  assert.equal(byKey(poor, 'thorGold').cost.gold, 10);
 });

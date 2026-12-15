@@ -109,3 +109,35 @@ export function buildMerge(armyIds) {
 export function buildWarehouseMerge(buildId, delId, targetId) {
   return { buildId: String(buildId), delId: String(delId), targetId: String(targetId) };
 }
+
+/**
+ * 雷神特训开训（4184）：free 即时次数由服务端自动扣减，num 超出时余量转入慢队列。
+ * @param {number} rowId glorious_world_training 行 id
+ * @param {number} num 数量
+ * @returns {{header:object, startGloriousWorldTraining:{id:number, num:number}}}
+ */
+export function buildThorStart(rowId, num) {
+  return {
+    header: {},
+    startGloriousWorldTraining: {
+      id: Math.floor(Number(rowId) || 0),
+      num: Math.max(0, Math.floor(Number(num) || 0)),
+    },
+  };
+}
+
+/**
+ * 雷神特训钻石即时（4186）：有队列时服务端会拒，发前须 4187 确认无队列。
+ * @param {number} rowId glorious_world_training 行 id
+ * @param {number} num 数量
+ * @returns {{header:object, immediatelyGloriousWorldTraining:{id:number, num:number}}}
+ */
+export function buildThorImmediate(rowId, num) {
+  return {
+    header: {},
+    immediatelyGloriousWorldTraining: {
+      id: Math.floor(Number(rowId) || 0),
+      num: Math.max(0, Math.floor(Number(num) || 0)),
+    },
+  };
+}

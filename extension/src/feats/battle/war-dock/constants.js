@@ -172,3 +172,30 @@ export const PUSH_STATE = 10460;
 
 /** @type {number} PUSH_PRESET_MARCH_DATA（推送 11016）：城防预设编队数据变化，收到即刷新预设队列槽 */
 export const PUSH_PRESET_MARCH_DATA = 11016;
+
+/**
+ * @type {number} GET_GLORIOUS_WORLD_TRAINING（NRequestId，PBV1）：雷神特训队列全量。
+ * req {header:{}, getGloriousWorldTraining:{}}；
+ * resp pbAck.getGloriousWorldTraining.list[]={t,id,st,et,cSt,cEt,ids[]}（一行一个军种 101/201/301；
+ * ids=队列中部队实例 id，空数组=无队列）、changeInfo[]={armyType,lastChangeTime}。
+ */
+export const CMD_GET_GLORIOUS_WORLD_TRAINING = 4187;
+
+/**
+ * @type {number} START_GLORIOUS_WORLD_TRAINING（NRequestId，PBV1）：开雷神特训。
+ * req {header:{}, startGloriousWorldTraining:{id:训练行 id, num}}；resp 空子字段。
+ * 灵巧手臂等英雄的立即完成次数由服务端自动扣减（客户端无感；11041 推送 use 计数）。
+ * 证据：dashcam 20261212（4184 num=1/4 → 11041 use=1/5 + PUSH_ARMY state=0）。
+ */
+export const CMD_START_GLORIOUS_WORLD_TRAINING = 4184;
+
+/**
+ * @type {number} IMMEDIATELY_GLORIOUS_WORLD_TRAINING（NRequestId，PBV1）：钻石即时完成一批。
+ * req {header:{}, immediatelyGloriousWorldTraining:{id, num}}；resp 空子字段。
+ * 钻石价 = ceil(ceil(单兵秒×num/60)×DataConfig 1102)（20261212 实证 82 钻/兵）。
+ * 与 4184 互斥：已有队列时客户端只走 4177 加速，不再发 4186。
+ */
+export const CMD_IMMEDIATELY_GLORIOUS_WORLD_TRAINING = 4186;
+
+/** @type {number} PUSH_HERO_SKILL_TIPS（推送 11041）：英雄技能次数 {all,use,heroId,type}；雷神免费即时=heroId 123 */
+export const PUSH_HERO_SKILL_TIPS = 11041;

@@ -92,6 +92,7 @@ import {
   PUSH_USER_SHIELD,
   PUSH_TOOL,
   PUSH_STATE,
+  PUSH_HERO_SKILL_TIPS,
 } from './constants.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=MECHA_DOCK） */
@@ -693,6 +694,10 @@ function run(ctx) {
   ctx.on.push(PUSH_TOOL, refresh);
   ctx.on.push(PUSH_STATE, refresh);
   ctx.on.push(PUSH_USER_SHIELD, refresh);
+  // 灵巧手臂免费即时次数（雷神特训 4184 由服务端自动扣减，只有这条推送可观测量）
+  ctx.on.push(PUSH_HERO_SKILL_TIPS, function (ev) {
+    troopCtl.ingestHeroSkillTips(ev && ev.data);
+  });
   ctx.on.resp(CMD_USE_CITY_SKILL_SELF, refresh);
   ctx.on.resp(CMD_OPEN_SHIELD_ITEM, refresh);
   mechaCtl.pullAll();

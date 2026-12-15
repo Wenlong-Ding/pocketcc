@@ -7,6 +7,7 @@ import {
   runCard,
   runHeal,
   runMerge,
+  runThor,
   runTrain,
 } from '../../extension/src/feats/battle/war-dock/troop/exec/index.js';
 import {
@@ -16,6 +17,8 @@ import {
   buildOrder,
   buildSpeedByGold,
   buildSpeedByItem,
+  buildThorImmediate,
+  buildThorStart,
   buildWarehouseInfo,
   buildWarehouseMerge,
 } from '../../extension/src/feats/battle/war-dock/troop/exec/payloads.js';
@@ -106,6 +109,14 @@ test('exec payload：101/163/205/137/232/218/244 协议体', () => {
     buildId: 'w1',
     delId: '7',
     targetId: '8',
+  });
+  assert.deepEqual(buildThorStart(9001, 3.9), {
+    header: {},
+    startGloriousWorldTraining: { id: 9001, num: 3 },
+  });
+  assert.deepEqual(buildThorImmediate(9001, 2), {
+    header: {},
+    immediatelyGloriousWorldTraining: { id: 9001, num: 2 },
   });
   const many = Array.from({ length: 60 }, (_, i) => String(i + 1));
   assert.equal(buildMerge(many).armyIds.length, 50);
@@ -1625,4 +1636,136 @@ test('exec 编排：重伤治疗行先于合兵执行，healed 计入汇总并�
   );
   assert.equal(only.ok, true);
   assert.equal(only.healed, 1);
+});
+
+// ---- 雷神特训（4187/4184/4186）----
+
+const thorDeps = (state) =>
+  depsWith(
+    {},
+    {
+      armyApi: {
+        spec: () => ({ type: 301 }),
+        states: () => ({ combat: state.combat }),
+      },
+      wait: async () => {},
+    },
+  );
+
+const thorSpec = (over) =>
+  Object.assign(
+    {
+      mode: 'free',
+      rowId: 9001,
+      outArmyId: 504401,
+      num: 3,
+      timeSec: 4920,
+      batchMax: 10,
+      res: [{ type: 20, amount: 800 }],
+      ratio: 1,
+    },
+    over || {},
+  );
+
+test('exec 雷神 · 免费即时：4187 空队列 → 4184 一次发出，按可战上升核账', async () => {
+  const state = { combat: 5 };
+  const net = netOf((cmd, body) => {
+    if (cmd === 4187) {
+      return {
+        ok: true,
+        code: 0,
+        data: { getGloriousWorldTraining: { list: [{ t: 301, ids: [] }] } },
+      };
+    }
+    if (cmd === 4184) {
+      state.combat += body.startGloriousWorldTraining.num;
+      return { ok: true, code: 0, data: {} };
+    }
+    return null;
+  });
+  const r = await runThor(net, thorSpec(), thorDeps(state));
+  assert.equal(r.ok, true);
+  assert.equal(r.trained, 3);
+  assert.equal(r.cost.res['20'], 2400);
+  assert.equal(r.cost.gold, 0);
+  assert.deepEqual(
+    net.sent.map((s) => s.cmd),
+    [4187, 4184],
+  );
+  assert.deepEqual(net.sent[1].body, {
+    header: {},
+    startGloriousWorldTraining: { id: 9001, num: 3 },
+  });
+  assert.equal(net.calls[1].opts.protocol, 'sendPB');
+});
+
+test('exec 雷神 · 钻石即时：按批量上限分批 4186，钻石按批计价', async () => {
+  const state = { combat: 0 };
+  const net = netOf((cmd, body) => {
+    if (cmd === 4187)
+      return { ok: true, code: 0, data: { getGloriousWorldTraining: { list: [] } } };
+    if (cmd === 4186) {
+      state.combat += body.immediatelyGloriousWorldTraining.num;
+      return { ok: true, code: 0, data: {} };
+    }
+    return null;
+  });
+  const r = await runThor(
+    net,
+    thorSpec({ mode: 'gold', num: 12, timeSec: 60, res: [] }),
+    thorDeps(state),
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.trained, 12);
+  // 10 + 2 两批：10 + 2 = 12 钻
+  assert.equal(r.cost.gold, 12);
+  const sends = net.sent.filter((s) => s.cmd === 4186);
+  assert.deepEqual(
+    sends.map((s) => s.body.immediatelyGloriousWorldTraining.num),
+    [10, 2],
+  );
+});
+
+test('exec 雷神 · 目标军种已有队列 → 不发包按收短跳过', async () => {
+  const net = netOf((cmd) => {
+    if (cmd === 4187) {
+      return {
+        ok: true,
+        code: 0,
+        data: { getGloriousWorldTraining: { list: [{ t: 301, ids: ['123'] }] } },
+      };
+    }
+    return null;
+  });
+  const r = await runThor(net, thorSpec(), thorDeps({ combat: 5 }));
+  assert.equal(r.ok, true);
+  assert.equal(r.trained, 0);
+  assert.equal(r.queued, true);
+  assert.equal(r.short, true);
+  assert.deepEqual(
+    net.sent.map((s) => s.cmd),
+    [4187],
+  );
+});
+
+test('exec 雷神 · 其它军种队列不拦截本军种', async () => {
+  const state = { combat: 0 };
+  const net = netOf((cmd, body) => {
+    if (cmd === 4187) {
+      return {
+        ok: true,
+        code: 0,
+        data: { getGloriousWorldTraining: { list: [{ t: 101, ids: ['9'] }] } },
+      };
+    }
+    if (cmd === 4184) {
+      state.combat += body.startGloriousWorldTraining.num;
+      return { ok: true, code: 0, data: {} };
+    }
+    return null;
+  });
+  const r = await runThor(net, thorSpec(), thorDeps(state));
+  assert.equal(r.ok, true);
+  assert.equal(r.trained, 3);
+  assert.ok(net.sent.some((s) => s.cmd === 4184));
 });

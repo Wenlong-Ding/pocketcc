@@ -12,6 +12,7 @@ import { buildPlan, planHasGap, repairLanded } from './plan/index.js';
 import { gatherPlanSnapshot } from './snapshot.js';
 import { executePlan } from './exec/index.js';
 import { hydrateUnitTimes, unitTimesSnapshot } from './unit-time.js';
+import { ingest as ingestHeroSkillTips } from './plan/thor-quota.js';
 import { fmtCost } from './view.js';
 
 const log = createLog('MECHA_DOCK');
@@ -42,7 +43,7 @@ export const UNIT_ROUTE_LABELS = {
   trainItem: '训练 · 道具加速',
   trainCoin: '训练 · 钻石加速',
   merge: '同阶合兵',
-  thor: '雷神特训（仅雷神规格）',
+  thor: '训练 · 雷神特训（仅雷神规格）',
 };
 
 export function normUnitRoutes(v) {
@@ -545,6 +546,8 @@ export function createTroop() {
       trainItem: '训练中',
       trainGold: '训练中',
       thor: '雷神特训中',
+      thorFree: '雷神特训中',
+      thorGold: '雷神特训中',
     };
     var curStage = '准备执行';
     /**
@@ -911,6 +914,7 @@ export function createTroop() {
     runExec: runPlanExec,
     stopExec: stopExec,
     checkExec: checkPlanExec,
+    ingestHeroSkillTips: ingestHeroSkillTips,
     reset: reset,
   };
 }

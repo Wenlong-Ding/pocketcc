@@ -762,6 +762,37 @@ export const gameData = {
     }
   },
   /**
+   * 雷神特训增益读数（只读）：等级偏移/批量加值按 Buff.getBuffAddValue，
+   * 加速与资源减免按 Buff.getBuffPercentValue（小数比例）。
+   * 池/枚举缺失按 0——方向保守：批量与加速读小只会少排/多估时长，减免读小只会高估成本，
+   * 都只会少花不会多花（最终仍以服务器回执为准）。
+   * @returns {{levelAdd:number, batchAdd:number, speedPct:number, resPct:number, elemPct:number}}
+   */
+  thorTrainingBuffs() {
+    var out = { levelAdd: 0, batchAdd: 0, speedPct: 0, resPct: 0, elemPct: 0 };
+    var u = userData();
+    var B = u && u[SYM.dataProps.buffPool];
+    var gd = probe(SYM.modules.gameDefine, () => ns(game.get(SYM.modules.gameDefine)));
+    var T = gd && gd.BuffType;
+    if (!B || !T) return out;
+    function read(fn, name) {
+      var id = Number(T[name]);
+      if (!Number.isFinite(id) || typeof B[fn] !== 'function') return 0;
+      try {
+        var v = Number(B[fn](id));
+        return Number.isFinite(v) ? v : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    out.levelAdd = read('getBuffAddValue', 'ThorArmyLevel');
+    out.batchAdd = read('getBuffAddValue', 'AddProductionThorArmyCount');
+    out.speedPct = read('getBuffPercentValue', 'PromoteProductionThorArmySpeed');
+    out.resPct = read('getBuffPercentValue', 'ReduceProductionThorArmyRes');
+    out.elemPct = read('getBuffPercentValue', 'ReduceProductionThorArmyElem');
+    return out;
+  },
+  /**
    * 是否处于战争狂热（禁止开盾窗口）：复刻游戏 getWarFeverState，三个狂热阶段 stateId 任一命中即真。
    * 探测不可用（Buff 符号漂移）时返回 false——放行开盾尝试，交由 910 status=3+war_fever_003 权威裁决。
    * @returns {boolean}
