@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>war-dock preview check</title>
+<style>body{margin:0;background:#0a0f14;padding:14px;display:grid;gap:14px}</style></head>
+<body>
+<div id="wd-unified-map"></div>
+<div id="wd-unified-config"></div>
+<script>
+fetch('war-dock-unified-map-preview.html').then(function(r){return r.text();}).then(function(t){document.getElementById('wd-unified-map').outerHTML=t;return fetch('war-dock-unified-config-preview.html');}).then(function(r){return r.text();}).then(function(t){document.getElementById('wd-unified-config').outerHTML=t;});
+</script>
+</body></html>

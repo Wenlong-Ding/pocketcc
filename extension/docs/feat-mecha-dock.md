@@ -1,6 +1,6 @@
-# feat · 机甲坞（`mechaDock`）
+# feat · 战备坞（`mechaDock`，原机甲坞；本稿记机甲部分）
 
-> 代码：[`src/feats/player/mecha-dock/`](../src/feats/player/mecha-dock/)（`index.js` 编排/发包；`view.js` ShadowDOM 内联 HUD；`constants.js` 协议号）· ACL 只读面：[`src/core/acl/mecha.js`](../src/core/acl/mecha.js) · 面板：战斗设置 → **机甲坞** · 形态：世界地图底部中央（原生快捷入口行上方）**内联图标排**（可拖拽、可勾选显示哪几台；开关即启用）。
+> 代码：[`src/feats/player/mecha-dock/`](../src/feats/player/mecha-dock/)（`index.js` 编排/发包；`view.js` ShadowDOM 内联 HUD；`constants.js` 协议号）· ACL 只读面：[`src/core/acl/mecha.js`](../src/core/acl/mecha.js)、兵种面 [`src/core/acl/army.js`](../src/core/acl/army.js) · 面板：战斗设置 → **战备坞** · 形态：世界地图底部中央（原生快捷入口行上方）**内联坞槽排**（槽位配置驱动；开关即启用）。显示名已改「战备坞」，feat id/存储键仍为 `mechaDock`；兵种内容与通用坞槽见 [feat-war-dock.md](feat-war-dock.md)。
 > 报文实证：dashcam 录制（账号 14179309129759，母舰机体维修链路：5501 全量 / 20032 单机甲变更 / 20059 技能次数 / 5531 修理 req↔resp；出征链路：856 全量 / 10019 行军推送——armyInfoList 含机甲部队 504401×33）+ 游戏源码 `subpack2/RealMechaController` 逐行对拍。
 
 ---
@@ -16,10 +16,10 @@
 - **点击**：损坏机甲弹确认气泡——默认「自动择优」（只显示「将使用：X」，按面板配置的顺序（默认 城防 → 道具 → 圣杯 → 修理技能）取第一个可用项；用户拍板全自动，一次确认即发，被服务器明确拒绝时**自动降一级**换下一种，仅一次）；「手动选择」可展开四手段列表自行挑选（选定即契约，被拒不换）；**出征中**（state=4，含驻防/采集）→ 镜头定位双保险：①先 `nav.flyTo` 飞到按行军时刻**线性插值**出的队列当前格（任何图都生效，返程中也能跟随；驻防/采集/到达等状态取目标点 = 驻防点）；②新图再 `nav.flyMarch({marchId,marchType,forcus:true})` 原生聚焦（游戏自身聊天火车卡同款姿势）。旧图 `WorldMapTodoControllerReal` 的 todo switch **无 JUMP_TO_MARCH_CLICK 分支**（源码实证，调用被静默丢弃不抛错），故 `flyMarch` 严格判定新图系统、旧图直接回 `unavailable` 走插值兜底；其他状态只 toast 状态。
 - **拖拽与三带吸附**：按住坞内任意位置拖动（位移 >4px 才算拖拽，不与图标点击冲突）；松手按坞中心落点归三带——左 1/3 吸附**贴左**（可贴死屏幕边）、右 1/3 吸附**贴右**、中间带贴**屏幕中线并向右微偏 16px**（避开小地图右上角，小屏两侧留白更均衡）；**贴边柔性折行**：折行宽度上限 edgeW = 坞中心到最近屏幕边距离×2 − 半个图标直径（提前量：坞离边还有半图标就开始收窄，不再拖到底才折；视口基准用 `documentElement.clientWidth` 不含滚动条，左右触发边距一致），每行图标连续递减（4 图标 3+1 → 2+2 → 1×N，拖拽中实时生效，**宽度走限速滑动**：max 540px/s 恒速 + 指数缓出，按 dt 积分；目标低于内容自然宽时直贴自然宽跳过不可见段——相邻折行间隔 ~117ms、整段 ~450ms 滑动收敛，位置仍即时跟指针；折行后坞缘恒定离边 14px），居中清空限制（46vw 横排）；位置以 `{anchor,leftGap,rightGap,bottomRatio,edgeW}` 保存（`leftGap`/`rightGap` = 坞边缘距屏幕边的像素，`bottomRatio` = 中心距底部比例），窗口缩放时**贴边的保持贴边、居中的保持居中**（按坞实际尺寸重算，整坞可见不裁剪），落盘键 `pocketcc.mechaDock.geom`，旧 `{dx}`/`{xRatio}` 存档自动归类迁移、缺 `edgeW` 默认单列。
 - **原生浮层让位（遮挡自动隐藏）**：地图上打开任何游戏原生面板（邮件列表/活动/系统确认框等）时，堆整坞隐藏让位（气泡一并收起），面板关完自动恢复——机甲坞是 ShadowDOM 固定层（z-index 2147483000），canvas 内面板天然压不住它。判据只看「有没有浮层在场」（`UIManager.DataPool` 非空 ∪ 加载中面板 ∪ fws 系统模态），与具体面板名无关；隐藏/恢复由游戏 UI 开闭事件即时驱动，1s tick 兜底重扫。
-- **可配置**：面板「显示的机甲」多选（选项 = 当前列表，与坞内数据同源）；不勾选 = 全部显示，勾选后只显示所选、按勾选顺序排列（改完即时生效，无需重载）。
+- **可配置**：面板「坞槽」清单（`slots`，同日可放机甲或兵种；类型优先添加、带图标选择器、行拖拽调序、每槽可启停/更换/移出）；旧「显示的机甲」白名单 `showIds` 已一次性迁移为机甲槽，空列表=用户显式配 0 槽（整坞隐藏）；最多 6 槽仅拦新增，读盘不截断存量。改完即时生效，无需重载。兵种槽语义见 [feat-war-dock.md](feat-war-dock.md)。
 - **无双额外机甲**：游戏口径 `checkLegendTeamMechaExpired`（mechaId>=1e4 的主题机甲仅无双服展示）——无双小队给的额外机甲在无双服自动出现在坞与面板选项中，普通服不列。
 
-**怎么开**：扩展面板 → 左 TAB「战斗设置」→ 「机甲坞」开关。开关后**留在世界地图即生效**，无需重载。
+**怎么开**：扩展面板 → 左 TAB「战斗设置」→ 「战备坞」开关。开关后**留在世界地图即生效**，无需重载。
 
 **灰度建议**：先在基地世界图确认图标排出现、状态环正确（对照游戏机库）；再手动损坏一台低阶机甲试 5531 修理技能线；城防/圣杯/道具三线各自小额验证一次（三线按源码组装、录制无样本，见 §7）。
 
@@ -95,12 +95,12 @@
 2. **发送前 `reread(mechaId)` 权威复核**：重读投影，已不损坏/已消失则不发（防气泡停留期间状态已变、误烧珍贵资源）；
 3. 按 kind 分派发送（各 send 函数返回 `Promise<{ok,code,reason?}>`，不再各自 toast）；成功 → toast「X已使用」+ `refresh()` + 2s/6s 补刷（推送可能晚于应答）；被拒 → 日志带 code/reason。
 
-| 手段 | kind     | 发送路径                                                                      | 收口                                                                                |
-| ---- | -------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 手段 | kind     | 发送路径                                                                      | 收口                                                                                                  |
+| ---- | -------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | 技能 | `skill`  | 原生 `useMechaRepairSkill(skillId, mechaId, cb)`（内部 5531 PBV2）            | 原生回调**仅成功时触发**；4s 超时按「已发送」收口（不确定态不降级）；`ctx.on.resp(5531)` 清单飞并刷新 |
-| 城防 | `castle` | `sendGuarded(1753, {skinId, mechaId})`                                        | resp code===0 → ok；拒 → 返 `{ok:false,code}` 由上层决定是否降级 |
-| 圣杯 | `grail`  | `sendGuarded(7585, {header,crossTreasureGrailCureMecha}) + protocol:'sendPB'` | 成功即本地扣减 1 次（控制器读数未到前先降）；读数变化清零覆盖 |
-| 道具 | `item`   | `sendGuarded(815, {itemid, amount:1, param:String(mechaId)})`                 | `amount` 固定 1（同 ItemUtils.useItem 单件使用语义）；返 `{ok,code}` |
+| 城防 | `castle` | `sendGuarded(1753, {skinId, mechaId})`                                        | resp code===0 → ok；拒 → 返 `{ok:false,code}` 由上层决定是否降级                                      |
+| 圣杯 | `grail`  | `sendGuarded(7585, {header,crossTreasureGrailCureMecha}) + protocol:'sendPB'` | 成功即本地扣减 1 次（控制器读数未到前先降）；读数变化清零覆盖                                         |
+| 道具 | `item`   | `sendGuarded(815, {itemid, amount:1, param:String(mechaId)})`                 | `amount` 固定 1（同 ItemUtils.useItem 单件使用语义）；返 `{ok,code}`                                  |
 
 **圣杯本地扣减**：`grailSpent`/`grailBase` 一对——控制器读数未变则按本地已用次数降显示；读数一变（服务端数据到）即清覆盖。防「刚用完还显示旧次数、重复点」。
 

@@ -98,13 +98,13 @@ export default [
       },
       {
         name: 'CMD_ITEM_USE',
-        feat: 'mecha-dock',
-        file: 'feats/player/mecha-dock/constants.js',
+        feat: 'repair/constants',
+        file: 'core/repair/constants.js',
       },
       {
         name: 'CMD_ITEM_USE',
-        feat: 'repair/constants',
-        file: 'core/repair/constants.js',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
       },
     ],
   },
@@ -136,8 +136,8 @@ export default [
       },
       {
         name: 'CMD_GET_ALL_MY_MARCH_INFO',
-        feat: 'mecha-dock',
-        file: 'feats/player/mecha-dock/constants.js',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
       },
     ],
   },
@@ -350,6 +350,49 @@ export default [
     ],
   },
   {
+    cmd: 1752,
+    dir: 'C2S',
+    note: '拉城市皮肤技能冷却数据（{} → d.skinSkills[]）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_GET_CITY_SKILL_DATA',
+        feat: 'city-skill',
+        file: 'feats/player/city-skill/constants.js',
+      },
+      {
+        name: 'CMD_GET_CITY_SKILL_DATA',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 1753,
+    dir: 'C2S',
+    note: '使用/赠送城市皮肤技能（{skinId,targetUid}）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_USE_CITY_SKILL',
+        feat: 'city-skill',
+        file: 'feats/player/city-skill/constants.js',
+      },
+      {
+        name: 'CMD_USE_CITY_SKILL_SELF',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+      {
+        name: 'CMD_USE_CITY_SKILL',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 1785,
     dir: 'C2S',
     note: '快速修理额度权威读（GET_QUICK_REPARE_INFO，V1 send）',
@@ -374,6 +417,44 @@ export default [
         name: 'CMD_GET_ACTIVITY_SINGLE_INFO',
         feat: 'activity-hub',
         file: 'core/activity-hub.js',
+      },
+    ],
+  },
+  {
+    cmd: 4169,
+    dir: 'C2S',
+    note: '查秘密武器特技次数/冷却（CD_SKILL_INFO，PB V1；发 4170 前的权威闸门）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_SKILL_INFO',
+        feat: 'secret-weapon-drop',
+        file: 'feats/player/secret-weapon-drop/constants.js',
+      },
+      {
+        name: 'CMD_CD_SKILL_INFO',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 4170,
+    dir: 'C2S',
+    note: '使用秘密武器特技（CD_SKILL_USE，PB V1，{header,cdSkillUse:{id,param:[x,y]}}）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_USE_SKILL',
+        feat: 'secret-weapon-drop',
+        file: 'feats/player/secret-weapon-drop/constants.js',
+      },
+      {
+        name: 'CMD_CD_SKILL_USE',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
       },
     ],
   },
@@ -613,14 +694,14 @@ export default [
         file: 'core/march.js',
       },
       {
-        name: 'PUSH_USER_MARCH_INFO',
-        feat: 'mecha-dock',
-        file: 'feats/player/mecha-dock/constants.js',
-      },
-      {
         name: 'CMD_USER_MARCH_INFO',
         feat: 'mecha-treasure',
         file: 'feats/activity/mecha-treasure/constants.js',
+      },
+      {
+        name: 'PUSH_USER_MARCH_INFO',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
       },
     ],
   },
@@ -747,6 +828,11 @@ export default [
         name: 'CMD_PUSH_TOOL',
         feat: 'bargain-shop',
         file: 'feats/activity/bargain-shop/constants.js',
+      },
+      {
+        name: 'PUSH_TOOL',
+        feat: 'war-dock',
+        file: 'feats/battle/war-dock/constants.js',
       },
     ],
   },
