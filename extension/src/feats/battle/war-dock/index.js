@@ -1,5 +1,5 @@
 /**
- * 战备坞（feats/battle/war-dock，reactor 说明书形态；feat id/存储键保持 mechaDock 不变）——
+ * 战备坞（feats/battle/war-dock，reactor 说明书形态；feat id = warDock，配置/几何存储键保留历史 mechaDock 值）——
  * 世界地图底部中央（原生快捷入口行上方）的内联坞。
  *
  * 目录：dock/ 只做容器（拖拽/吸附/折行/遮挡/图标加载），mecha/ 是机甲内容（维修与行军账本），
@@ -44,7 +44,7 @@
  *   坞按实际尺寸贴边，resize 时贴边保持贴边、居中保持居中），竖直存中心距底部比例；
  *   贴边形态另存折行宽度 edgeW（=拖拽落点中心到最近屏幕边距离×2，越靠边越窄：
  *   4 图标 3+1 → 2+2 → 1×N 连续折行）；拖拽中 width 随指针实时渐变；
- *   落盘键 pocketcc.mechaDock.geom（UID 命名空间内）。
+ *   落盘键 pocketcc.mechaDock.geom（历史键名，沿用旧值避免用户坞几何迁移；UID 命名空间内）。
  * 生命周期：run 建视图 + 订阅 + 首拉 + 1s tick；pause 销毁视图（rev/推送订阅由 reactor 自动摘除）。
  */
 import { createLog } from '../../../core/log.js';
@@ -101,7 +101,7 @@ const log = createLog('MECHA_DOCK');
 const REFRESH_EVERY_MS = 30000;
 
 /** @type {string} 坞几何持久化键（UID 命名空间内；{anchor,leftGap,rightGap,bottomRatio,edgeW} 三带吸附 + 贴边折行宽） */
-const GEOM_KEY = 'pocketcc.mechaDock.geom';
+const GEOM_KEY = 'pocketcc.mechaDock.geom'; // 历史键名：改名会让老用户坞位置/形态丢失
 
 /** @type {object|null} 视图实例（pause 置空） */
 var view = null;
@@ -450,7 +450,7 @@ function configure(cfg) {
 function persistSlots() {
   var f = null;
   for (var i = 0; i < reactor.list().length; i++) {
-    if (reactor.list()[i].id === 'mechaDock') f = reactor.list()[i];
+    if (reactor.list()[i].id === 'warDock') f = reactor.list()[i];
   }
   if (!f) return;
   try {
@@ -483,13 +483,13 @@ var SLOT_KIND_LABEL = {
 };
 
 /** 槽位快捷键绑定前缀（与内置 id 隔离；配置页按此前缀排除自身） */
-var SLOT_HOTKEY_PREFIX = 'mechaDock.slot.';
+var SLOT_HOTKEY_PREFIX = 'warDock.slot.';
 
 // Esc 关闭坞气泡：坞气泡在 Shadow DOM 内且点图标不转移焦点，气泡内的局部 Esc 监听基本收不到，
 // 走全局注册表才能生效。用 match（不走 keys）避开与内置 closePopup 的同键冲突告警——
 // 两者是协作关系：气泡在场时本绑定先关气泡；不在场返回 false，Esc 继续透传给 closePopup 关游戏弹窗。
 bind({
-  id: 'mechaDock.popClose',
+  id: 'warDock.popClose',
   display: 'Esc',
   label: '关闭战备坞气泡',
   where: '大世界·坞内',
@@ -509,7 +509,7 @@ bind({
 // Enter/NumpadEnter 仍作为默认按钮的通用确认键一并接受，只是键帽提示统一显示 Y。
 // 用 match 避开与游戏侧按键的冲突登记；气泡在场即消费（含主操作置灰时无动作），不在场透传。
 bind({
-  id: 'mechaDock.popPrimary',
+  id: 'warDock.popPrimary',
   display: 'Y',
   label: '战备坞气泡主操作',
   where: '大世界·坞内',
@@ -816,8 +816,9 @@ function dockGroups() {
 }
 
 reactor.register({
-  id: 'mechaDock',
+  id: 'warDock',
   label: '战备坞',
+  // 历史键名：保留 pocketcc.feat.mechaDock，改名会让老用户槽位/开关配置全部丢失
   storageKey: 'pocketcc.feat.mechaDock',
   symbols: ['dataCenter', 'tableManager', 'localManager', 'mechaController'],
   kinds: ['homeland', 'cross'],

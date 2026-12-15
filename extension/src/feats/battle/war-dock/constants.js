@@ -1,5 +1,5 @@
 /**
- * feats/battle/war-dock/constants.js —— 战备坞协议号常量（服务器 ↔ 客户端契约；feat id 保持 mechaDock）。
+ * feats/battle/war-dock/constants.js —— 战备坞协议号常量（服务器 ↔ 客户端契约；feat id = warDock，配置存储键沿用历史 mechaDock）。
  *
  * 证据来源：
  *   - 游戏源码 subpack2/RealMechaController（5501/5531 发送与 20032/20033/20059 落地）、

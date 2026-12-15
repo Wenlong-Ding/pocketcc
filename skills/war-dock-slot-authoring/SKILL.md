@@ -1,6 +1,6 @@
 ---
 name: war-dock-slot-authoring
-description: 战备坞（world 地图通用坞槽，feat id mechaDock / src/feats/battle/war-dock）新增槽类型与改槽交互/动作的规范指引。覆盖槽位词表与归一化、内容控制器契约（projectSlot/ringOf/metaOf/candidates/use 或计划执行）、坞内环/角标/气泡、快捷键与 itemKey、dockslots 配置注入、只算不发/单槽单飞/硬闸/对账动作标准、迁移与测试闸门。当用户提到给战备坞加槽、新增槽类型、接入坞槽、改坞槽交互或动作、war-dock、mechaDock 时使用。
+description: 战备坞（world 地图通用坞槽，feat id warDock / src/feats/battle/war-dock）新增槽类型与改槽交互/动作的规范指引。覆盖槽位词表与归一化、内容控制器契约（projectSlot/ringOf/metaOf/candidates/use 或计划执行）、坞内环/角标/气泡、快捷键与 itemKey、dockslots 配置注入、只算不发/单槽单飞/硬闸/对账动作标准、迁移与测试闸门。当用户提到给战备坞加槽、新增槽类型、接入坞槽、改坞槽交互或动作、war-dock、warDock 时使用。
 ---
 
 # 战备坞加槽规范
@@ -54,7 +54,7 @@ npm run ui-snapshot && npm run ui-audit
 
 ## 硬性红线
 
-1. **feat id / 存储键 / 几何键保持 `mechaDock`**。改键 = 全量用户配置丢失。
+1. **feat id / 菜单 ID 用 `warDock`；存储键与几何键保留历史值**（`pocketcc.feat.mechaDock` / `pocketcc.mechaDock.geom`）。改存储键 = 全量用户配置丢失。
 2. **读盘不截断**。`normSlots` 只修不删；上限只拦配置页「添加」；旧 kind 行为不得改变。
 3. **容器不写业务分支**。`dock/` 不认识具体 kind；内容差异留在 `<kind>/`，通过投影字段与回调接入。
 4. **key 三处一致**：`projectSlot().key` = `itemKeyOf(slot)` = `fireSlot` 使用的 itemKey；新 kind 用未占用前缀。

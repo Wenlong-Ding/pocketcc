@@ -2,11 +2,11 @@
 
 > 状态：**已实现**（容器 + 六类槽：机甲 / 兵种 / 预设队列 / 城皮技能 / 阿米的药剂 / 护盾）。本稿为战备坞**唯一权威文档**，2026-12-16 以代码为准重写；旧「P0–P6 分期」叙述折入 §11 变更记录。
 >
-> 显示名「战备坞」；**feat id 与存储键保持 `mechaDock`**（`pocketcc.feat.mechaDock`），不搬家、不新增顶层 key。
+> 显示名「战备坞」；**feat id（菜单 ID）= `warDock`**。存储键仍为历史键 `pocketcc.feat.mechaDock`、几何键 `pocketcc.mechaDock.geom`（feat 原名 mechaDock；键名保留只为老用户数据零迁移）。
 >
 > 配套材料：
 >
-> - 机甲维修的协议台账与历史实现：[feat-mecha-dock.md](feat-mecha-dock.md)
+> - 机甲维修的协议台账与历史实现：[feat-war-dock-mecha.md](feat-war-dock-mecha.md)
 > - 兵种补员渠道的协议、前置、成本与证据分级：[feat-war-dock-replenish.md](feat-war-dock-replenish.md)
 > - 补员计划（只算不发）口径：[feat-war-dock-p4.md](feat-war-dock-p4.md)
 > - 发包、单槽单飞与对账：[feat-war-dock-p5.md](feat-war-dock-p5.md)
@@ -35,7 +35,7 @@
 - 不在大地图上提供添加/编辑入口；槽位只在配置页增删改。
 - 不按军种聚合兵种槽，不做「主战 + N」三层结构；一个 `armyId`（兵种 × 等级）就是一个独立槽内容。
 - 不新增游戏原生 UI；只读 ACL 投影 + 发协议 + 展示结果。
-- 不改写 `mechaDock` 存储键与几何键，避免所有老用户配置迁移。
+- 不改写历史存储键 `pocketcc.feat.mechaDock` 与几何键 `pocketcc.mechaDock.geom`（键名沿用原 feat 名 mechaDock），避免所有老用户配置迁移；feat id / 菜单 ID 统一为 `warDock`。
 
 ### 1.3 设计原则
 
@@ -115,7 +115,7 @@ extension/src/feats/battle/war-dock/
 ### 3.2 数据流
 
 ```
-面板配置 ──saveFeature──▶ pocketcc.feat.mechaDock
+面板配置 ──saveFeature──▶ pocketcc.feat.mechaDock（历史键）
         │
         ▼
 reactor.migrate/configure ──normSlotGroups/normSlots──▶ slots / slotGroups / autoOrder / unitRoutes
@@ -211,8 +211,8 @@ slotGroups: [
 
 | 键 | 内容 | 说明 |
 | --- | --- | --- |
-| `pocketcc.feat.mechaDock` | 面板配置（enabled/slots/slotGroups/autoOrder/autoOff/unitRoutes/unitRoutesOff/showIds） | reactor 功能存储，UID 命名空间内 |
-| `pocketcc.mechaDock.geom` | `{anchor,leftGap,rightGap,bottomRatio,edgeW}` | 坞几何（UID 命名空间内） |
+| `pocketcc.feat.mechaDock` | 面板配置（enabled/slots/slotGroups/autoOrder/autoOff/unitRoutes/unitRoutesOff/showIds） | reactor 功能存储，UID 命名空间内；历史键名（feat id 已更名 warDock，键不搬） |
+| `pocketcc.mechaDock.geom` | `{anchor,leftGap,rightGap,bottomRatio,edgeW}` | 坞几何（UID 命名空间内）；历史键名，同上 |
 | `warDock.unitTime` | 单兵训练时长学习值 | data blob；计划预估算加速枚数用 |
 
 迁移链（`migrate` v0→v1 + 运行期兜底）：
@@ -222,7 +222,7 @@ slotGroups: [
 3. `showIds` 为空 → 运行期用 `mecha.list()` 兜底；**列表非空才落盘**，数据未就绪则每秒重试，避免把空列表写成 0 槽砖死。
 4. 旧几何按 `clampGeom` 归一（旧 `{dx}/{xRatio}` 自动归类），不因槽位化重置位置。
 
-**硬纪律**：feat id、存储键、几何键都保持 `mechaDock`；改键 = 所有用户配置丢失。
+**硬纪律**：feat id / 菜单 ID 用 `warDock`；存储键与几何键保留历史值 `pocketcc.feat.mechaDock` / `pocketcc.mechaDock.geom`（改存储键 = 所有用户配置丢失）。
 
 ---
 
@@ -278,7 +278,7 @@ slotGroups: [
 ### 5.6 快捷键
 
 - 槽快捷键 = 裸键或 Ctrl/Alt/Shift 组合（`core/keycodes` 归一）；同键全坞唯一，先到先得；与内置键冲突由配置页提示且内置优先。
-- 绑定 id `mechaDock.slot.<slotId>`，`dynamic:true`，场景/档位与坞闸门一致（`NWorldMap` + `homeland/cross` + `world`）。
+- 绑定 id `warDock.slot.<slotId>`，`dynamic:true`，场景/档位与坞闸门一致（`NWorldMap` + `homeland/cross` + `world`）。
 - 触发等价点击图标：`view.fireSlot(itemKey)`；整坞隐藏/遮挡/空态、控制面板展开、目标槽不在场时返回 `false` 透传。
 - 配置变更后差量同步：改键先摘后绑，删槽/清键自动摘除。
 - 全局键：`Esc` 关坞气泡（不在场透传给游戏 `closePopup`）；`Y/Enter` 气泡主操作。

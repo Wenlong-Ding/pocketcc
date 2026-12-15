@@ -187,7 +187,7 @@ idle -> planning -> confirming -> submitting -> pending -> reconciling
 | 侧 | 位置 | 内容 |
 |---|---|---|
 | 能力提供方 | `core/repair` 引擎注册的 `execute()`（经 `core/repair-capability.js`，与 quickRepair feat 启用态无关） | 在飞拍之后串行补跑一拍；`{ok}` 只表示「本拍跑完」，**不保证发包**；20s 未跑完按 `timeout` 返回 |
-| 消费方 | `mecha-dock` 的 `runPlanExec/checkPlanExec` | 单槽 `planExec` 状态机 + 基线计数对账；不发维修包、不复制选队 |
+| 消费方 | `feats/battle/war-dock/troop/index.js`（补员）与 `preset/index.js`（预设队列）的 `runPlanExec/checkPlanExec` | 单槽 `planExec` 状态机 + 基线计数对账；不发维修包、不复制选队 |
 
 实际口径（与上文设计稿的差异一并注明）：
 

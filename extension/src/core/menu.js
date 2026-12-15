@@ -205,7 +205,7 @@ export const MENU = [
       { id: 'autoDefense', kind: 'feature', label: '自动防御', showFields: true },
       { id: 'quickRepair', kind: 'feature', label: '快速修理', showFields: true },
       // 战备坞（原机甲坞）：世界地图内联坞图标排（槽位配置驱动显示），属战斗类展示
-      { id: 'mechaDock', kind: 'feature', label: '战备坞', showFields: true },
+      { id: 'warDock', kind: 'feature', label: '战备坞', showFields: true },
     ],
   },
   {

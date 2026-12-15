@@ -1,7 +1,7 @@
 # 战备坞 · 兵种补员手段清单与设置规范（分析稿）
 
 > 状态：分析稿，未实现。本文是 [feat-war-dock.md](./feat-war-dock.md) 第 4 章的展开件，专门核对「一个兵种从缺口到补满，可以走哪些渠道、每个渠道的协议/前置/成本/加速池、以及全局设置该怎么定」。
-> 关联：[feat-快速修理.md](./feat-快速修理.md)（修复协议台账）、[feat-mecha-dock.md](./feat-mecha-dock.md)（机甲坞既有实现）。
+> 关联：[feat-快速修理.md](./feat-快速修理.md)（修复协议台账）、[feat-war-dock-mecha.md](./feat-war-dock-mecha.md)（机甲部分既有实现）。
 > 证据源：`references/游戏部分源代码/`（RequestId/UserData/ArmyData/PushResponse 等）与 `topwar-re/竞对分析/topwar5140_embedded.js`。标 ✅ 为源码或竞品直接实证，🟡 为源码只证到协议名/数据字段、载荷未证，⚠️ 为仅登记协议号，❌ 为无证据。
 
 ## 0. 结论摘要
@@ -314,9 +314,9 @@ gap(spec)      = max(0, target - combat)
 
 未定之前，战备坞的维修渠道只做 plan 展示，不发包。
 
-### 5.2 `mechaDock`
+### 5.2 `warDock`
 
-机甲槽直接复用 `mechaDock`：状态环、四手段、拖拽/三带吸附/换行、`flyMarch` 定位、`autoOrder/autoOff`、30s 对账。战备坞只负责「槽位容器 + 全局排序下传」，不复制机甲逻辑。
+机甲槽直接复用 `warDock` 的机甲部分（`src/feats/battle/war-dock/mecha/`）：状态环、四手段、拖拽/三带吸附/换行、`flyMarch` 定位、`autoOrder/autoOff`、30s 对账。战备坞只负责「槽位容器 + 全局排序下传」，不复制机甲逻辑。
 
 ### 5.3 `alliance-help`
 

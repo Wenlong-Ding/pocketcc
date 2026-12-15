@@ -1782,7 +1782,7 @@ export function createView(opts) {
   /** 惰性建 DOM：host + shadow + dock/pop/toast，一次绑好 resize */
   function build() {
     host = document.createElement('div');
-    host.id = 'pocketcc-mecha-dock-host';
+    host.id = 'pocketcc-war-dock-host';
     host.style.cssText =
       'all:initial;position:fixed;left:0;top:0;width:0;height:0;z-index:2147483000;';
     root = host.attachShadow({ mode: 'open' });

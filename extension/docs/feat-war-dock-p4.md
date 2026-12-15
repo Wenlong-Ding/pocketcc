@@ -4,7 +4,7 @@
 > **P4 只试算，不发包、不入队、不落盘**；发包与对账属 P5。
 > 证据口径见 [feat-war-dock-replenish.md](./feat-war-dock-replenish.md)；两者冲突时以分析稿证据结论为准。
 >
-> 实现落点：`core/repair-capability.js`（quickRepair 只读能力注册位）、`feats/player/mecha-dock/plan.js`（纯函数试算）、`plan-snapshot.js`（只读快照装配）、`core/acl/camp.js`（训练营地只读面）。
+> 实现落点：`core/repair-capability.js`（维修引擎注册的中性只读/执行句柄）、`feats/battle/war-dock/troop/plan/index.js`（纯函数试算）、`feats/battle/war-dock/troop/snapshot.js`（只读快照装配）、`core/acl/camp.js`（训练营地只读面）。
 > 当前实况：修复/免费/兵卡为实时渠道；训练拆为「免费立即完成（可执行，计入汇总）」与「付费队列（`limited`，不进汇总）」；合兵按源规格 `ARMY.max_level` 判资格（缺字段按 `blocked`）、雷神特训快照缺失按 `blocked` 降级进「未采用」，不猜载荷。
 
 ## 0. 范围与原则

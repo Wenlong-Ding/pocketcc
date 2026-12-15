@@ -394,7 +394,7 @@ function iconPath(mechaId, skinId) {
 /**
  * 部队是否机甲编队：ARMY 表 mecha_id 非空即机甲专属行（RealMarchStorageController 同源判定
  * `s.mecha_id → getMyMechaList(s.mecha_id)`）。机甲随军出征时在 armyInfoList 里就是一个 armyId 条目，
- * armyNum 即机甲数量=血量（用户实证口径，见 docs/feat-mecha-dock.md §2）。
+ * armyNum 即机甲数量=血量（用户实证口径，见 docs/feat-war-dock-mecha.md §2）。
  * @param {number} armyId 部队 id（armyInfoList[].armyId）
  * @returns {number} 机甲 id；非机甲部队回 0
  */
