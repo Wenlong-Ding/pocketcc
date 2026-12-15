@@ -25,6 +25,7 @@ export const SYM = {
     tableName: 'TableName', // 配置表名枚举（成员名→游戏表名字符串，如 BOSS="boss"）
     dataCenter: 'DataCenter',
     tableUtils: 'TableUtils',
+    localUtils: 'LocalUtils', // 资源/本地化工具：getResourceIcon(ResourceType) 给出资源图标 bundle 路径（含钻石 Gold=10）
     long64Bit: 'Long64Bit',
     chatCommon: 'chatCommon',
     platformCore: 'PlatformCore',
@@ -50,6 +51,7 @@ export const SYM = {
     homeMap: 'HomeMap', // 大本营地图组件类（default=cc 组件类；core/home-snap.js 钩 default.prototype.onSceneEnded 克隆离场景快照，world 空投选点回退用）
     homeMapUtils: 'HomeMapUtils', // 大本营地图工具（default.getMapPosByPosId：posId→主城小格坐标 {x,y}），空投落点换算用
     homeMapCommon: 'HomeMapCommon', // 大本营地图常量（WidthCount/HeightCount 主城网格尺寸），空投落点扫描边界用
+    nHomeMapTmx: 'NHomeMapTmx', // 大本营静态地形表（default.getTileValue(x,y,page)，-1=地图数据未加载；训练落点地形合法性）
     commonTools: 'CommonTools', // 通用工具（subpack2）：checkShieldEnable(false) 权威「能否开盾」闸（狂热/危险区/跨服一次覆盖，抑制 UI）
     worldMapCtrl: 'WorldMapController', // 旧图主控：静态 model.checkIsPlainTile(x,y,true) 为迁城落点合法性只读判定（cc 组件类无 getInstance，故取 .model）
     nWorldMapUtils: 'NWorldMapUtils', // 新图迁城工具（subpack2、模块级）：checkCanMove(x,y) 落点合法性权威判定（当前游戏默认走新图；符号缺失软失败）
