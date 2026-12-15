@@ -408,6 +408,9 @@ export function createView(opts) {
   var popArrowEl = null;
   /** @type {HTMLElement|null} 最近一次打开气泡的入口图标（定位/箭头锚点） */
   var popAnchor = null;
+  /** @type {{anchor:HTMLElement|null, side:string, top:number|null, sheet:boolean}|null}
+   * 气泡已展示的落点：计划→进度→报告高度变化时保持不动，避免看似换了页面/位置 */
+  var popKeep = null;
   /** @type {HTMLElement|null} 气泡剩余时间行（tick 复用，免每拍 querySelector） */
   var popSubEl = null;
   /** @type {HTMLElement|null} */
@@ -906,7 +909,14 @@ export function createView(opts) {
     var ar = popAnchor && popAnchor.isConnected ? popAnchor.getBoundingClientRect() : dr;
     var pw = popEl.offsetWidth || POP_WIDTH;
     var ph = popEl.offsetHeight;
-    var res = placePop(vp.w, vp.h, ar, dr, pw, ph);
+    var keep = popKeep && popKeep.anchor === popAnchor ? popKeep : null;
+    var res = placePop(vp.w, vp.h, ar, dr, pw, ph, keep);
+    popKeep = {
+      anchor: popAnchor,
+      side: res.side,
+      top: res.sheet ? null : res.top,
+      sheet: res.sheet,
+    };
     if (res.sheet) {
       popEl.classList.add('sheet');
       popEl.style.left = '8px';
@@ -1703,6 +1713,7 @@ export function createView(opts) {
     gearPop = null;
     marchPop = null;
     popSubEl = null;
+    popKeep = null;
     hidePopArrow();
     if (popEl) {
       popEl.hidden = true;
@@ -2118,6 +2129,7 @@ export function createView(opts) {
     popEl = null;
     popArrowEl = null;
     popAnchor = null;
+    popKeep = null;
     toastEl = null;
     nodes = Object.create(null);
     iconRetryAt = Object.create(null);

@@ -72,15 +72,32 @@ function candidates(anchor, dock, pw, ph) {
 
 /**
  * 计算气泡落点。
+ * keep：同一气泡已展示时的旧落点——计划→进度→报告内容高度变化时优先原地不动
+ * （保持原侧与原顶边；抽屉保持抽屉），仅当新高度在原位放不下才重新选位。
  * @param {number} vw 视口宽
  * @param {number} vh 视口高
  * @param {Rect} anchor 被点图标（箭头指向它）
  * @param {Rect} dock 整坞矩形
  * @param {number} pw 气泡宽
  * @param {number} ph 气泡高
+ * @param {{side:string, top:number|null, sheet:boolean}|null} [keep] 旧落点
  * @returns {Placement}
  */
-export function placePop(vw, vh, anchor, dock, pw, ph) {
+export function placePop(vw, vh, anchor, dock, pw, ph, keep) {
+  if (keep && keep.sheet) return { side: 'bottom', left: 0, top: 0, sheet: true };
+  if (keep && keep.side) {
+    var list0 = candidates(anchor, dock, pw, ph);
+    for (var k = 0; k < list0.length; k++) {
+      var c0 = list0[k];
+      if (c0.side !== keep.side) continue;
+      var top0 = keep.top != null ? keep.top : c0.top;
+      top0 = clamp(top0, POP_MARGIN, Math.max(POP_MARGIN, vh - POP_MARGIN - ph));
+      var r0 = { left: c0.left, top: top0, right: c0.right, bottom: top0 + ph };
+      if (inside(r0, vw, vh) && overlapArea(r0, dock) === 0) {
+        return { side: c0.side, left: c0.left, top: top0, sheet: false };
+      }
+    }
+  }
   var list = candidates(anchor, dock, pw, ph);
   for (var i = 0; i < list.length; i++) {
     if (inside(list[i], vw, vh)) {

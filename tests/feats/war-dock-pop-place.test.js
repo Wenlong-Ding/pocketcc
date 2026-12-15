@@ -62,6 +62,54 @@ test('窄屏四向全放不下：降级底部抽屉', () => {
   assert.equal(res.side, 'bottom');
 });
 
+test('keep：原侧放得下时保持原顶边，内容高度变化不重新居中', () => {
+  const dock = rect(0, 400, 120, 56);
+  const anchor = rect(20, 400, 56, 56);
+  const res = placePop(720, 800, anchor, dock, POP_W, 200, {
+    side: 'right',
+    top: 120,
+    sheet: false,
+  });
+  assert.equal(res.side, 'right');
+  assert.equal(res.top, 120);
+  assert.equal(res.sheet, false);
+});
+
+test('keep：原顶边越界时夹回视口内仍保持原侧', () => {
+  const dock = rect(0, 400, 120, 56);
+  const anchor = rect(20, 400, 56, 56);
+  const res = placePop(720, 800, anchor, dock, POP_W, 300, {
+    side: 'right',
+    top: 700,
+    sheet: false,
+  });
+  assert.equal(res.side, 'right');
+  assert.equal(res.top, 800 - POP_MARGIN - 300);
+});
+
+test('keep：抽屉保持抽屉，内容变矮也不弹回坞侧', () => {
+  const dock = rect(0, 500, 360, 56);
+  const anchor = rect(152, 500, 56, 56);
+  const res = placePop(360, 640, anchor, dock, POP_W, 100, {
+    side: 'bottom',
+    top: null,
+    sheet: true,
+  });
+  assert.equal(res.sheet, true);
+});
+
+test('keep：原落点放不下（压坞）时回到常规选位', () => {
+  const dock = rect(140, 600, 120, 56);
+  const anchor = rect(162, 600, 56, 56);
+  const res = placePop(720, 800, anchor, dock, POP_W, 110, {
+    side: 'top',
+    top: 520,
+    sheet: false,
+  });
+  assert.equal(res.side, 'right');
+  assert.equal(res.sheet, false);
+});
+
 test('所有非抽屉落点都在视口留白内且不与坞相交', () => {
   const cases = [
     [720, 800, rect(0, 400, 120, 56), rect(20, 400, 56, 56)],
