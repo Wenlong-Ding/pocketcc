@@ -41,8 +41,8 @@
 > [`feat-霜之密所抢购.md`](feat-霜之密所抢购.md)（`src/feats/cq26/shop/index.js`，含「为何 burst 必须 `gate:false` 裸发 + 本地镜像收敛」「push 与 status 1→2 同秒 ⇒ 无可提前量」的取舍）、
 > [`feat-机械制药.md`](feat-机械制药.md)（`src/feats/player/potion-craft/index.js`，制药 lane 单飞排产）、
 > [`feat-快速修理.md`](feat-快速修理.md)（引擎 `src/core/repair/` + feat `src/feats/player/quick-repair/index.js`，英雄免费快速修理 + 医院加速，含「只开免费线」灰度用法）、
-> [`feat-mecha-dock.md`](feat-mecha-dock.md)（`src/feats/player/mecha-dock/`，世界地图内联**战备坞**的机甲部分：圆环表达维修剩余/出征血量，四手段维修确认气泡，三带吸附拖拽（贴边/居中跟随视口）+ 出征机甲点击定位（flyMarch 失败退回 flyTo 目标点）+ 无双额外机甲口径，含未实证项清单）、
-> [`feat-war-dock.md`](feat-war-dock.md)（同一 `src/feats/player/mecha-dock/` 的**通用坞槽设计稿，P0–P4 + P5a 已实现、P5b–P6 未实现**：坞槽容器 + 机甲/兵种内容契约、兵种目标环与补员渠道、加速硬闸、配置交互与实现拆分；机甲行为仍以 feat-mecha-dock 为准）、
+> [`feat-mecha-dock.md`](feat-mecha-dock.md)（`src/feats/battle/war-dock/mecha/`，世界地图内联**战备坞**的机甲部分：圆环表达维修剩余/出征血量，四手段维修确认气泡，三带吸附拖拽（贴边/居中跟随视口）+ 出征机甲点击定位（flyMarch 失败退回 flyTo 目标点）+ 无双额外机甲口径，含未实证项清单）、
+> [`feat-war-dock.md`](feat-war-dock.md)（**战备坞唯一权威文档，以 2026-12-16 代码为准**：产品定位与边界、六类槽功能地图、目录与数据流架构、槽位/分组数据模型与迁移、容器交互标准、槽内容契约、只算不发/单槽单飞/硬闸/对账的动作标准，以及新增槽类型的十二步加槽规范；配套 Skill `war-dock-slot-authoring`）、
 > [`feat-war-dock-replenish.md`](feat-war-dock-replenish.md)（战备坞兵种补员手段清单与设置规范分析稿：修复/兵卡/训练/合兵/雷神逐项协议、前置、成本与证据分级，含证据缺口与待确认项）、
 > [`feat-war-dock-p4.md`](feat-war-dock-p4.md)（战备坞 P4 补员计划与确认框口径与实现说明：输入就绪度、渠道试算、全链路即时硬闸、跨槽保护、计划对象、坞内确认气泡与降级，明确只算不发）、
 > [`feat-war-dock-p5.md`](feat-war-dock-p5.md)（战备坞 P5 发包与对账：渠道权限与证据门槛、计划 v2 可执行句柄、单槽单飞状态机、在途令牌、对账来源、分阶段验收与待确认项；**P5a 已落地**——修复执行委托 quickRepair + 计数对账）、
