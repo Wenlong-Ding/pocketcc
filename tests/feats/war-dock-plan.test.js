@@ -1571,7 +1571,7 @@ test('plan：下级兵卡开箱合兵，排在训练之前并按对数计覆盖'
     false,
   );
   // 雷神渠道本轮让位（普通槽位恒为不适用），不再进入「未采用」
-  assert.ok(plan.groups.deferred.some((g) => g.label === '训练 · 雷神特训（仅雷神规格）'));
+  assert.ok(plan.groups.deferred.some((g) => g.label === '训练 · 雷神特训'));
 });
 
 test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合兵渠道重复计）', () => {

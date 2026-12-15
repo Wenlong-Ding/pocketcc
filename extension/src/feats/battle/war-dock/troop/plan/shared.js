@@ -28,7 +28,7 @@ export const CHANNEL_LABEL = {
   trainItem: '训练 · 道具加速',
   trainGold: '训练 · 钻石加速',
   merge: '同阶合兵',
-  thor: '训练 · 雷神特训（仅雷神规格）',
+  thor: '训练 · 雷神特训',
   thorFree: '训练 · 雷神特训',
   thorGold: '训练 · 雷神特训',
 };

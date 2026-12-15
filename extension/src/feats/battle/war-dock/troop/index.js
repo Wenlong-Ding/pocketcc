@@ -21,14 +21,14 @@ const log = createLog('MECHA_DOCK');
 const UNIT_TIME_KEY = 'warDock.unitTime';
 
 export const UNIT_ROUTE_DEFAULT_ORDER = [
-  'freeRepair',
   'healWounded',
-  'hospitalItem',
-  'hospitalCoin',
-  'armyCard',
-  'trainItem',
-  'trainCoin',
   'merge',
+  'freeRepair',
+  'hospitalItem',
+  'trainItem',
+  'armyCard',
+  'hospitalCoin',
+  'trainCoin',
   'thor',
 ];
 
@@ -43,7 +43,7 @@ export const UNIT_ROUTE_LABELS = {
   trainItem: '训练 · 道具加速',
   trainCoin: '训练 · 钻石加速',
   merge: '同阶合兵',
-  thor: '训练 · 雷神特训（仅雷神规格）',
+  thor: '训练 · 雷神特训',
 };
 
 export function normUnitRoutes(v) {
