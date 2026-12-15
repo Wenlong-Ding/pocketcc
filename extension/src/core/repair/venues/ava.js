@@ -8,8 +8,8 @@
  * 去重与本地/跨服同构：修理用 state0 plain id（aw 族）、加速用 state1 plain id（ar 族）；
  * 道具动作 atomic=true：道具枚数按该批 Σleft 池级折算、不可拆子集，任一在途即整批跳过。
  */
-import { estimateAvaGold } from '../model/cost.js';
-import { isThorBand, sumLeft } from '../model/entries.js';
+import { estimateAvaGold } from '../../repair-math.js';
+import { isThorBand, sumLeft, waitEstKey } from '../model/entries.js';
 import { KIND } from '../model/kinds.js';
 import { repairIncludes, cellSpeedMode } from '../model/schema.js';
 import { goldShortReason, takeItem } from './shared.js';
@@ -22,29 +22,44 @@ import { goldShortReason, takeItem } from './shared.js';
  * @param {object} budget 共享预算
  * @param {Array} actions 累加容器
  * @param {Array} reasons 累加容器
+ * @param {{armyId:number, speed:string|null}} [intent] 战备坞按军种执行意图（绕过维修矩阵，只碰该 armyId 的队列）
  */
-export function planAva(snap, cfg, cmds, budget, actions, reasons) {
+export function planAva(snap, cfg, cmds, budget, actions, reasons, intent) {
   if (!cmds) return;
   if (!snap.avaReadOk) {
     reasons.push('ava: hospital read failed (' + snap.avaMode + ')');
     return;
   }
-  planAvaHeal(snap, cfg, cmds, actions, reasons);
-  planAvaSpeed(snap, cfg, cmds, budget, actions, reasons);
+  planAvaHeal(snap, cfg, cmds, actions, reasons, intent);
+  planAvaSpeed(snap, cfg, cmds, budget, actions, reasons, intent);
 }
 
 /**
  * 修理：选中类型的 state0 队列——全选一笔；部分选择按类型档（普通/雷神）分批。
  */
-function planAvaHeal(snap, cfg, cmds, actions, reasons) {
+function planAvaHeal(snap, cfg, cmds, actions, reasons, intent) {
   const wait = snap.avaWait || [];
   if (!wait.length) {
     reasons.push('ava: no wait');
     return;
   }
-  const picked = wait.filter((e) => repairIncludes(cfg, 'ava', e.arm, e.tier));
+  let picked = intent
+    ? wait.filter((e) => Number(e.armyId) === intent.armyId)
+    : wait.filter((e) => repairIncludes(cfg, 'ava', e.arm, e.tier));
+  if (intent && picked.length) {
+    // 与计划同一取法：短预估优先开修，落单的慢队列不开（开修后跟不上加速=慢队列）
+    picked = picked.slice().sort((a, b) => waitEstKey(a) - waitEstKey(b));
+    picked = picked.slice(0, intent.healLeft);
+    intent.healLeft = Math.max(0, intent.healLeft - picked.length);
+    if (!picked.length) {
+      reasons.push('ava: heal budget exhausted for army ' + intent.armyId);
+      return;
+    }
+  }
   if (!picked.length) {
-    reasons.push('ava: wait exists but no selected class');
+    reasons.push(
+      intent ? 'ava: no wait for army ' + intent.armyId : 'ava: wait exists but no selected class',
+    );
     return;
   }
   if (picked.length === wait.length) {
@@ -83,10 +98,29 @@ function pushHeal(snap, cmds, kind, group, tag, actions) {
 /**
  * 加速：state1 队列按类型档取方式，按「方式」分批（同方式不同档可合并一笔）。
  */
-function planAvaSpeed(snap, cfg, cmds, budget, actions, reasons) {
+function planAvaSpeed(snap, cfg, cmds, budget, actions, reasons, intent) {
   const all = snap.avaRepair || [];
   if (!all.length) {
     reasons.push('ava: nothing under repair');
+    return;
+  }
+  if (intent) {
+    let scoped = all.filter((e) => Number(e.armyId) === intent.armyId && e.left > 0);
+    if (!scoped.length) {
+      reasons.push('ava: no repairing queue for army ' + intent.armyId);
+      return;
+    }
+    if (intent.speed !== 'gold' && intent.speed !== 'item') {
+      reasons.push('ava: speed not requested for army ' + intent.armyId);
+      return;
+    }
+    // 与战备坞计划同一取法：剩余秒短→长取前 speedMax 条
+    scoped.sort((a, b) => a.left - b.left);
+    const max = Number(intent.speedMax) || 0;
+    if (max > 0 && scoped.length > max) scoped = scoped.slice(0, max);
+    const ids = scoped.map((e) => e.id);
+    const tag = scoped.every((e) => isThorBand(e.tier)) ? 'thor' : '';
+    planAvaSpeedOne(snap, cmds, intent.speed, ids, sumLeft(scoped), tag, budget, actions, reasons);
     return;
   }
   const active = all

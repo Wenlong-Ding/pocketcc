@@ -15,7 +15,8 @@ import {
   CMD_ORDER_QUEUE_ING_DONE,
   CMD_ORDER_QUEUE_SPEED_UP,
 } from '../constants.js';
-import { hospitalGoldCost } from '../model/cost.js';
+import { hospitalGoldCost } from '../../repair-math.js';
+import { waitEstKey } from '../model/entries.js';
 import { KIND } from '../model/kinds.js';
 import { repairIncludes, cellSpeedMode } from '../model/schema.js';
 import { goldShortReason, itemSpeedParam, takeItem } from './shared.js';
@@ -27,24 +28,41 @@ import { goldShortReason, itemSpeedParam, takeItem } from './shared.js';
  * @param {object} budget 共享预算
  * @param {Array} actions 累加容器
  * @param {Array} reasons 累加容器
+ * @param {{armyId:number, speed:string|null}} [intent] 战备坞按军种执行意图（绕过维修矩阵，只碰该 armyId 的队列）
  */
-export function planBase(snap, cfg, budget, actions, reasons) {
-  planBaseHeal(snap, cfg, actions, reasons);
-  planBaseSpeed(snap, cfg, budget, actions, reasons);
+export function planBase(snap, cfg, budget, actions, reasons, intent) {
+  planBaseHeal(snap, cfg, actions, reasons, intent);
+  planBaseSpeed(snap, cfg, budget, actions, reasons, intent);
 }
 
 /**
  * 修理：选中类型的 state0 队列合并一笔 220（去重令牌 id#orderId#endTime 逐项登记）。
  */
-function planBaseHeal(snap, cfg, actions, reasons) {
+function planBaseHeal(snap, cfg, actions, reasons, intent) {
   const wait = snap.baseWait || [];
   if (!wait.length) {
     reasons.push('base: no wait');
     return;
   }
-  const picked = wait.filter((e) => repairIncludes(cfg, 'base', e.arm, e.tier));
+  let picked = intent
+    ? wait.filter((e) => Number(e.armyId) === intent.armyId)
+    : wait.filter((e) => repairIncludes(cfg, 'base', e.arm, e.tier));
+  if (intent && picked.length) {
+    // 与计划同一取法：短预估优先开修，落单的慢队列不开（开修后跟不上加速=慢队列）
+    picked = picked.slice().sort((a, b) => waitEstKey(a) - waitEstKey(b));
+    picked = picked.slice(0, intent.healLeft);
+    intent.healLeft = Math.max(0, intent.healLeft - picked.length);
+    if (!picked.length) {
+      reasons.push('base: heal budget exhausted for army ' + intent.armyId);
+      return;
+    }
+  }
   if (!picked.length) {
-    reasons.push('base: wait exists but no selected class');
+    reasons.push(
+      intent
+        ? 'base: no wait for army ' + intent.armyId
+        : 'base: wait exists but no selected class',
+    );
     return;
   }
   const ids = picked.map((e) => e.id);
@@ -62,7 +80,7 @@ function planBaseHeal(snap, cfg, actions, reasons) {
 /**
  * 加速：state1 队列按类型档取加速方式；同方式合并全量、异方式逐队列点名。
  */
-function planBaseSpeed(snap, cfg, budget, actions, reasons) {
+function planBaseSpeed(snap, cfg, budget, actions, reasons, intent) {
   const all = snap.baseRepair || [];
   if (!all.length) {
     reasons.push('base: nothing under repair');
@@ -72,6 +90,10 @@ function planBaseSpeed(snap, cfg, budget, actions, reasons) {
   for (const e of all) if (e.left > 0) leftTotal += e.left;
   if (!(leftTotal > 0)) {
     reasons.push('base: nothing under repair');
+    return;
+  }
+  if (intent) {
+    planBaseSpeedScoped(all, snap, budget, actions, reasons, intent);
     return;
   }
   const active = all
@@ -101,8 +123,57 @@ function uniq(list) {
 }
 
 /**
+ * 战备坞按军种加速：只加速该 armyId 的在修队列。
+ * 场地里其它军种没有活队列、且按 speedMax 取到的集合就是整场 → 整场批量一笔（151 / 815 param=null）；
+ * 否则逐队列点名（151/815 全量会连带其它军种，也不允许超出 speedMax 裁剪）。
+ * @param {Array} all 全部在修条目（含 armyId）
+ * @param {object} snap 快照
+ * @param {object} budget 共享预算
+ * @param {Array} actions 累加容器
+ * @param {Array} reasons 累加容器
+ * @param {{armyId:number, speed:string|null, speedMax?:number}} intent 战备坞执行意图
+ */
+function planBaseSpeedScoped(all, snap, budget, actions, reasons, intent) {
+  if (intent.speed !== 'gold' && intent.speed !== 'item') {
+    reasons.push('base: speed not requested for army ' + intent.armyId);
+    return;
+  }
+  const target = all.filter((e) => Number(e.armyId) === intent.armyId && e.left > 0);
+  if (!target.length) {
+    reasons.push('base: no repairing queue for army ' + intent.armyId);
+    return;
+  }
+  // 与战备坞计划同一取法：剩余秒短→长取前 speedMax 条，消耗不超出试算展示
+  target.sort((a, b) => a.left - b.left);
+  const max = Number(intent.speedMax) || 0;
+  const scoped = max > 0 && target.length > max ? target.slice(0, max) : target;
+  // 可整场 = 场地里没有其它军种的活队列，且本次要加速的就是整场
+  const other = all.some((e) => e.left > 0 && Number(e.armyId) !== intent.armyId);
+  if (!other && scoped.length === target.length) {
+    planBaseWhole(all, target, intent.speed, sumLeftOf(all), snap, budget, actions, reasons);
+    return;
+  }
+  planBasePerQueue(
+    scoped.map((e) => ({ id: e.id, left: e.left })),
+    intent.speed,
+    snap,
+    budget,
+    actions,
+    reasons,
+  );
+}
+
+/** @param {Array<{left:number}>} entries @returns {number} 正剩余秒和 */
+function sumLeftOf(entries) {
+  let total = 0;
+  for (const e of entries) if (e.left > 0) total += e.left;
+  return total;
+}
+
+/**
  * 全量加速一笔（该场地全部 state1 队列方式一致时）：151 钻石 / 815 道具 param=null。
- * pendingTokens 取全部 state1 id（含剩余 0 的过期槽，与权威读同集，避免漏登记导致第二枪）。
+ * pendingTokens 取全部 state1 id（含剩余 0 的过期槽，与权威读同集，避免漏登记导致第二枪）；
+ * coverIds 只取活跃（left>0）id，供战备坞计「本轮修复台数」。
  */
 function planBaseWhole(all, active, mode, leftTotal, snap, budget, actions, reasons) {
   if (mode === 'none') {
@@ -110,6 +181,7 @@ function planBaseWhole(all, active, mode, leftTotal, snap, budget, actions, reas
     return;
   }
   const ids = all.map((e) => e.id);
+  const coverIds = active.map((e) => e.id);
   if (mode === 'gold') {
     const lc = hospitalGoldCost(leftTotal, snap.hospitalPrice, false);
     if (!lc) {
@@ -125,6 +197,7 @@ function planBaseWhole(all, active, mode, leftTotal, snap, budget, actions, reas
         fp: KIND.SPEED_GOLD_BASE,
         all: true,
         pendingTokens: ids,
+        coverIds: coverIds,
         goldCost: lc,
         label: 'gold speed base (leftSec ' + leftTotal + ')',
       });
@@ -143,6 +216,7 @@ function planBaseWhole(all, active, mode, leftTotal, snap, budget, actions, reas
     fp: KIND.SPEED_ITEM_BASE,
     all: true,
     pendingTokens: ids,
+    coverIds: coverIds,
     label:
       'item speed base #' +
       t.si.itemId +
