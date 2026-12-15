@@ -1848,12 +1848,26 @@ function rgCtx(rows, c, defaults) {
   };
 }
 
-test('rallygrid events 声明：rgin change / rgchk click+change / rgdel click', () => {
-  assert.equal(rallygridType.events.length, 4);
+test('rallygrid events 声明：rgin change / rgsel change / rgchk click+change / rgdel click', () => {
+  assert.equal(rallygridType.events.length, 5);
   assert.equal(rgEv('change', '.pc-rgin').sel, '.pc-rgin');
+  assert.equal(rgEv('change', '.pc-rgsel').sel, '.pc-rgsel');
   assert.equal(rgEv('click', '.pc-rgchk').sel, '.pc-rgchk');
   assert.equal(rgEv('change', '.pc-rgchk').sel, '.pc-rgchk');
   assert.equal(rgEv('click', '.pc-rgdel').sel, '.pc-rgdel');
+});
+
+test('rallygrid rgsel change：编队值 0~8 写回 + 越界回落单兵 + commit', () => {
+  const calls = { commit: 0 };
+  const ctx = { c: { p: 0 }, fd: { key: 'grid' }, commit: () => calls.commit++ };
+  const ev = rgEv('change', '.pc-rgsel');
+  ev.run({ target: { value: '3', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 3);
+  ev.run({ target: { value: '9', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 0);
+  ev.run({ target: { value: '', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 0);
+  assert.equal(calls.commit, 3);
 });
 
 test('rallygrid rgin change：delay 整数解析 + min 钳制负值 + commit', () => {

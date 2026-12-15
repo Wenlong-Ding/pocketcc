@@ -600,16 +600,17 @@ export const PANEL_CSS = `
     .pc-ighead-cell{color:#9ecbff;font-size:var(--pc-fs-s2);opacity:.85;}
     .pc-ignone{grid-column:1/-1;color:#8b97a8;}
     .pc-row input[type=checkbox]{width:16px;height:16px;cursor:pointer;flex:0 0 auto;}
-    /* 联盟集结目标紧凑表（type:'rallygrid'）：一行一目标的多行表 [目标名][延迟入队(秒)输入][每日上限输入][今日已打文本][启用checkbox]，
-       列头与数据行共用同一 5 列 CSS Grid（行包 div 靠 display:contents 将子格直接挂到父栅格），窄面板下输入框弹性收缩、标签只占必要宽度；
-       目标名列取 minmax(40px,auto)：行集由运行时目录给出，学习行的标签（如「雷达集结怪#94」）比旧手写三行长，定宽 40px 会跨列溢出 */
-    .pc-rg{display:grid;grid-template-columns:minmax(40px,auto) 1fr 1fr 62px 40px;gap:6px;align-items:center;
-      width:100%;margin:6px 0 10px;font-size:var(--pc-fs-s1);}
+    /* 联盟集结目标紧凑表（type:'rallygrid'）：一行一目标的多行表 [目标名][编队下拉][延迟入队(秒)输入][每日上限输入][今日已打文本][启用checkbox]，
+       列头与数据行共用同一 6 列 CSS Grid（行包 div 靠 display:contents 将子格直接挂到父栅格），窄面板下输入框弹性收缩、标签只占必要宽度；
+       目标名列取 minmax(38px,1.6fr)：行集由运行时目录给出，学习行的标签（如「雷达集结怪#94」）比旧手写三行长，定宽会跨列溢出；
+       320/360 必须整行单行不折行（实测 320 卡内容 250px：输入 ~36px、编队下拉 52px；360：输入 ~44px、下拉 57px） */
+    .pc-rg{display:grid;grid-template-columns:minmax(38px,1.6fr) clamp(52px,16vw,58px) minmax(0,1fr) minmax(0,1fr) clamp(22px,6.5vw,32px) 30px;
+      gap:clamp(3px,1vw,6px);align-items:center;width:100%;margin:6px 0 10px;font-size:var(--pc-fs-s1);}
     .pc-rghead{display:contents;}
     .pc-rghead > .pc-rgcell{color:#9ecbff;font-size:var(--pc-fs-s2);opacity:.85;text-align:center;white-space:nowrap;
       overflow:hidden;text-overflow:ellipsis;}
     .pc-rghead > .pc-rgc-0{text-align:left;}
-    /* 窄屏（≤430px）表头允许两行：5 列固定模板下「延迟入队(秒)」「每日上限」保持 nowrap 会被省略号
+    /* 窄屏（≤430px）表头允许两行：6 列固定模板下长表头保持 nowrap 会被省略号
        硬切（320/360 实测），表头比数据行多占一行高度可接受；桌面档保持单行，title 悬停看全文 */
     @media (max-width:430px){
       .pc-rghead > .pc-rgcell{white-space:normal;line-height:1.25;overflow:visible;text-overflow:clip;}
@@ -617,22 +618,31 @@ export const PANEL_CSS = `
     .pc-rgrow{display:contents;}
     .pc-rgrow > .pc-rgcell{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0;}
     .pc-rgrow > .pc-rgc-0{justify-content:flex-start;color:#e8eef7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    /* 行内编队下拉（单兵 / 编队1~8）：固定窄列，文字居中；选项弹层由原生 select 撑到内容宽，不受列宽限制 */
+    .pc-rgrow > .pc-rgcell select.pc-rgsel{width:100%;min-width:0;box-sizing:border-box;padding:2px 0;border-radius:5px;
+      border:1px solid rgba(255,255,255,.4);background:rgba(20,26,38,.9);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s2);
+      text-align:center;cursor:pointer;}
+    .pc-rgrow > .pc-rgcell select.pc-rgsel:focus{outline:none;border-color:rgba(150,205,255,.95);box-shadow:0 0 0 2px rgba(90,160,255,.5);}
     .pc-rgrow > .pc-rgcell input[type=number].pc-rgin{width:100%;min-width:0;padding:2px 4px;border-radius:5px;
       box-sizing:border-box;border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.06);
       color:#e8eef7;font:inherit;font-variant-numeric:tabular-nums;}
+    /* 窄列（320 下约 36px）隐藏数字框 spinner：否则原生箭头吃掉近半宽度、三位数被裁 */
+    .pc-rgrow > .pc-rgcell input[type=number].pc-rgin::-webkit-inner-spin-button,
+    .pc-rgrow > .pc-rgcell input[type=number].pc-rgin::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
     .pc-rgrow > .pc-rgcell input[type=number].pc-rgin:focus{outline:none;border-color:rgba(150,205,255,.95);box-shadow:0 0 0 2px rgba(90,160,255,.5);
       background:rgba(120,180,255,.10);}
     .pc-rgrow > .pc-rgcell input[type=number].pc-rgin::placeholder{color:#cfe3ff;opacity:1;}
     .pc-rgrow > .pc-rgcell input[type=number].pc-rgin:focus::placeholder{color:transparent;}
     .pc-rgrow > .pc-rgcount{width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
     .pc-rgchk{width:15px;height:15px;cursor:pointer;flex:0 0 auto;}
-    /* 自学习行的×删除按钮（仅学习行出现，在勾选格的 checkbox 右侧）：与勾选同格共存，靠上边 grid 末列 40px 撑开 */
-    .pc-rgdel{flex:0 0 auto;width:16px;height:18px;padding:0;border:none;background:transparent;
+    /* 自学习行的×删除按钮（仅学习行出现，在勾选格的 checkbox 右侧）：与勾选同格共存，靠上边 grid 末列 30px 撑开；
+       宽度收在 12px 使末格内容（15 checkbox + 2 gap + 12）不超 30px 列宽（24px 命中区由下方伪元素扩，不占布局） */
+    .pc-rgdel{flex:0 0 auto;width:12px;height:18px;padding:0;border:none;background:transparent;
       color:#ff9c9c;font:inherit;font-size:var(--pc-fs-l2);line-height:18px;cursor:pointer;text-align:center;}
     @media (hover:hover){.pc-rgdel:hover{color:#ff6b6b;}}
     /* 非学习行的隐形删除槽：与 .pc-rgdel 同宽同高占位，使每行末格内容宽恒为 checkbox+gap+槽，
        checkbox 的 x 不随×有无逐行偏移（条件性内容错列教训，同异能秘境角标占位方案） */
-    .pc-rgdelna{flex:0 0 auto;width:16px;height:18px;visibility:hidden;}
+    .pc-rgdelna{flex:0 0 auto;width:12px;height:18px;visibility:hidden;}
     /* 单下拉与数字输入同宽对齐（二轮收口 UI 反馈）：number 固定 96px border-box，select intrinsic 宽随选项文本
        伸缩会出现「select 比 input 窄、左缘参差」→ min-width 抬到同档 96px + border-box 同口径；
        长选项面板仍允许长到 150px（不截断），tripick/ctrlrow 的等分收缩规则在下方覆盖本 min-width */

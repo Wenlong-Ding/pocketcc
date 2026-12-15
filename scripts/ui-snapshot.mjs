@@ -412,11 +412,20 @@ const CASES = [
         {
           key: 'rg',
           type: 'rallygrid',
-          cols: ['目标', '延迟入队(秒)', '每日上限', '今日已打', ''],
+          cols: ['目标', '编队', '延迟(秒)', '上限', '今日', ''],
           rows: [
             {
               name: '战锤',
               enableKey: 'rgOn',
+              preset: {
+                key: 'rgPreset',
+                title: '出兵方式',
+                options: [
+                  { value: 0, label: '单兵' },
+                  { value: 1, label: '编队1' },
+                  { value: 3, label: '编队3' },
+                ],
+              },
               delay: { key: 'rgDelay', min: 0, step: 1 },
               limit: { key: 'rgLimit', zeroUnlimited: true },
               count: { key: 'rgCount', get: () => '2' },
@@ -425,6 +434,15 @@ const CASES = [
               // 学习行：触发×删除按钮路径，与上行隐形占位槽对拍末列对齐
               name: '雷达集结怪#94',
               enableKey: 'rgOn2',
+              preset: {
+                key: 'rgPreset2',
+                title: '出兵方式',
+                options: [
+                  { value: 0, label: '单兵' },
+                  { value: 1, label: '编队1' },
+                  { value: 3, label: '编队3' },
+                ],
+              },
               delay: { key: 'rgDelay2', min: 0, step: 1 },
               limit: { key: 'rgLimit2', zeroUnlimited: true },
               count: { key: 'rgCount2', get: () => '0' },
@@ -435,7 +453,16 @@ const CASES = [
         },
       ],
     },
-    cfg: { rgDelay: 5, rgLimit: 0, rgOn: true, rgDelay2: 0, rgLimit2: 10, rgOn2: true },
+    cfg: {
+      rgPreset: 3,
+      rgDelay: 5,
+      rgLimit: 0,
+      rgOn: true,
+      rgPreset2: 0,
+      rgDelay2: 0,
+      rgLimit2: 10,
+      rgOn2: true,
+    },
   },
   {
     // 矩阵下拉（快速修理）：3 列 × 2 行，窄屏表宽是紧约束，纳入布局审计
