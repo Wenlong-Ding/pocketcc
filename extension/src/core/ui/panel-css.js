@@ -476,7 +476,7 @@ export const PANEL_CSS = `
     .pc-dsep{flex:0 0 auto;color:#5f6b7a;}
     /* 坞槽图标网格（新交互）：圆形大图标 + 拖拽排序 + 角标删除 + 选中详情 */
     .pc-dghint{color:#8b97a8;font-size:var(--pc-fs-s3);}
-    .pc-dgrid{display:flex;flex-wrap:wrap;align-items:flex-start;--dslot:clamp(36px,10vw,44px);gap:14px 8px;padding:8px 0 4px;min-height:56px;}
+    .pc-dgrid{display:flex;flex-wrap:wrap;align-items:flex-start;--dslot:clamp(36px,10vw,44px);gap:14px 8px;padding:18px 0 4px;}
     .pc-dslotwrap{position:relative;flex:0 0 auto;width:var(--dslot);height:var(--dslot);}
     .pc-dslot{display:block;width:100%;height:100%;padding:0;border:0;border-radius:50%;background:none;cursor:grab;
       touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .12s ease;}
@@ -506,8 +506,8 @@ export const PANEL_CSS = `
     .pc-dplus{font-size:24px;line-height:1;pointer-events:none;}
     @media (hover:hover){.pc-daddslot:hover{border-color:#f0c352;color:#f0c352;background:rgba(240,195,82,.08);}}
     /* 分组卡片（一组一行）：标题栏（名称/槽数/上移/下移/删除）+ 组内图标网格；拖入空组时整格高亮 */
-    .pc-dgroupstack{display:flex;flex-direction:column;gap:8px;}
-    .pc-dgroup{padding:6px 6px 4px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(255,255,255,.03);}
+    .pc-dgroupstack{display:flex;flex-direction:column;gap:10px;}
+    .pc-dgroup{padding:7px 7px 4px;border:1px solid rgba(94,179,232,.38);border-radius:8px;background:rgba(255,255,255,.045);box-shadow:0 1px 2px rgba(0,0,0,.2);}
     .pc-dghead{display:flex;align-items:center;gap:6px;}
     .pc-dgtitle{flex:1 1 auto;min-width:0;height:24px;padding:0 7px;border-radius:6px;box-sizing:border-box;
       border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.22);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s1);}
