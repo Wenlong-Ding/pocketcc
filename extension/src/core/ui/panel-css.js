@@ -358,6 +358,236 @@ export const PANEL_CSS = `
     /* itemlist 的只读已抢列（fd.boughtText，如密所「该商品本期已抢购次数」）：与总数量列同居中成列；
        24px 容得下三位数（Σ库存上限 280），再宽就挤名称列 */
     .pc-fval.pc-ibought{flex:0 0 24px;text-align:center;font-size:var(--pc-fs-s1);white-space:nowrap;}
+    /* 战备坞槽位清单（type:'dockslots'）：A 布局 —— 顺序预览环 + 紧凑单行 + 点行展开编辑 + 全宽添加 + 页签选择器。
+       窄屏（360 视口）靠「行内只留 更换/×、编辑项收进展开区」避免折行；任何宽度都不产生横向滚动。 */
+    .pc-dslots .pc-irows{gap:3px;}
+    .pc-drows{display:flex;flex-direction:column;gap:3px;width:100%;}
+    /* 顺序预览环：横向一排（= 大地图坞槽顺序），超宽时自身横向滚动而不换行 */
+    .pc-dpreview{display:flex;align-items:flex-start;gap:6px;width:100%;overflow-x:auto;padding:2px 0 4px;}
+    .pc-dpv{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:1px;padding:0;border:none;
+      background:transparent;cursor:pointer;color:#cfe8ff;font:inherit;}
+    @media (hover:hover){.pc-dpv:hover .pc-dring{filter:brightness(1.18);}}
+    .pc-dpvoff{opacity:.4;}
+    .pc-dring{position:relative;display:block;width:30px;height:30px;border-radius:50%;padding:2px;box-sizing:border-box;
+      background:conic-gradient(var(--dcol,#5eb3e8) var(--dp,100%),rgba(255,255,255,.12) 0);}
+    .pc-dring > .pc-dthumb{width:100%;height:100%;border-radius:50%;border:none;background:#162230;}
+    .pc-dt-ok{--dcol:#4fd18b;}
+    .pc-dt-warn{--dcol:#e8b755;}
+    .pc-dt-bad{--dcol:#e2665f;}
+    .pc-dt-off{--dcol:#5b6a7d;}
+    .pc-dpvnum{font-size:var(--pc-fs-s4);line-height:1;opacity:.65;font-style:normal;}
+    /* 紧凑行：主体一行排开（手柄/序号/图标/名称+状态/更换/×），点主体展开编辑区 */
+    .pc-drow{display:flex;flex-direction:column;gap:2px;padding:3px 4px;border-radius:6px;background:rgba(255,255,255,.03);}
+    .pc-drow.pc-irowoff{opacity:.55;}
+    .pc-drow.pc-sdragging{opacity:.35;}
+    .pc-drows.pc-sgrabbing,.pc-drows.pc-sgrabbing .pc-shandle{cursor:grabbing;}
+    .pc-drow.open{background:rgba(94,179,232,.12);}
+    .pc-dmain{display:flex;align-items:center;gap:4px;min-width:0;cursor:pointer;border-radius:5px;}
+    .pc-dmain:focus-visible{outline:1px solid #5eb3e8;outline-offset:1px;}
+    .pc-drank{flex:0 0 auto;width:14px;text-align:right;opacity:.6;font-style:normal;font-size:var(--pc-fs-s3);font-variant-numeric:tabular-nums;}
+    .pc-dtext{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;line-height:1.25;}
+    .pc-dtitle{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--pc-fs-s1);color:#e8eef7;}
+    .pc-dmeta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8b97a8;font-style:normal;font-size:var(--pc-fs-s3);}
+    .pc-dthumb{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;
+      border-radius:5px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);
+      overflow:hidden;font-size:var(--pc-fs-s3);color:#9ecbff;line-height:1;}
+    .pc-dthumb > img{width:100%;height:100%;object-fit:contain;display:block;}
+    .pc-dring,.pc-dmini,.pc-dpicon{position:relative;}
+    /* 预设队列编队编号：橙色圆底徽章 + 深棕数字（与坞内同口径） */
+    .pc-dpnum{position:absolute;left:50%;top:auto;bottom:12%;transform:translateX(-50%);z-index:1;pointer-events:none;
+      display:grid;place-items:center;border-radius:50%;font-style:normal;font-weight:800;line-height:1;
+      color:#3a1a00;font-variant-numeric:tabular-nums;
+      background:radial-gradient(circle at 36% 28%,#ffe08a 0%,#ffb23f 45%,#e88212 100%);
+      border:1px solid rgba(28,13,0,.92);
+      box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 2px rgba(120,45,0,.35),
+        0 1px 3px rgba(0,0,0,.65),0 0 0 1px rgba(255,180,60,.28);}
+    .pc-dring > .pc-dpnum{width:11px;height:11px;font-size:7px;}
+    .pc-dmini > .pc-dpnum{width:12px;height:12px;font-size:8px;}
+    .pc-dpicon > .pc-dpnum{width:10px;height:10px;font-size:6px;}
+    .pc-dring > .pc-dpnum.long,.pc-dmini > .pc-dpnum.long,.pc-dpicon > .pc-dpnum.long{
+      width:auto;padding:0 2px;border-radius:999px;font-size:6px;}
+    .pc-dnohero > .pc-dthumb{align-items:flex-start;padding-top:2px;}
+    /* 圆形上下文内缩，与大世界 HUD 口径对齐（HUD：图/进度环直径 ≈ 63%，暗底留边 ≈ 19%）：
+       坞槽进度环/详情小环 66%，选择器圆标 80%；立绘比例各异，满铺会顶到圆环被裁 */
+    .pc-dring > .pc-dthumb > img,
+    .pc-dmini > .pc-dthumb > img{width:66%;height:66%;}
+    .pc-dpicon .pc-dthumb > img{width:80%;height:80%;}
+    /* 行内类型小标签（机甲/兵种）：淡蓝底色，紧贴名称前 */
+    .pc-dkind{flex:0 0 auto;margin-right:3px;padding:0 3px;border-radius:3px;background:rgba(94,179,232,.22);
+      color:#9ecbff;font-style:normal;font-size:var(--pc-fs-s3);line-height:14px;vertical-align:1px;}
+    /* 行内等级（类型标签之后、名称之前） */
+    .pc-dlv{flex:0 0 auto;margin-right:3px;color:#c9d4e2;font-style:normal;font-size:var(--pc-fs-s3);
+      line-height:14px;vertical-align:1px;font-variant-numeric:tabular-nums;}
+    .pc-drep{flex:0 0 auto;height:20px;padding:0 6px;border-radius:5px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.4);background:transparent;color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s3);line-height:18px;}
+    @media (hover:hover){.pc-drep:hover{background:rgba(255,255,255,.1);}}
+    .pc-ddel{flex:0 0 auto;width:18px;height:18px;padding:0;border:none;background:transparent;
+      color:#ff9c9c;font:inherit;font-size:var(--pc-fs-l1);line-height:18px;cursor:pointer;text-align:center;}
+    @media (hover:hover){.pc-ddel:hover{color:#ff6b6b;}}
+    /* 展开编辑区：目标步进 + 快捷值 + 启用/排序/移出 */
+    .pc-dedit{display:flex;flex-direction:column;gap:5px;margin:2px 0 1px;padding:6px;border-radius:6px;
+      background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.08);}
+    .pc-dedit[hidden]{display:none;}
+    .pc-deditrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+    .pc-deditlbl{flex:0 0 auto;color:#cfe0f5;font-size:var(--pc-fs-s1);}
+    .pc-dstepgrp{display:inline-flex;align-items:center;gap:2px;}
+    /* 兵种保有量目标步进：[-][数字][+] 三段紧排，数字列 52px 容四位数 */
+    .pc-dtarget{flex:0 0 auto;box-sizing:border-box;width:52px;padding:2px 2px;text-align:center;border-radius:4px;
+      border:1px solid rgba(255,255,255,.4);background:rgba(0,0,0,.25);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s1);
+      appearance:textfield;-moz-appearance:textfield;}
+    .pc-dtarget::-webkit-inner-spin-button,.pc-dtarget::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
+    .pc-dstep{width:18px;height:20px;line-height:18px;font-size:var(--pc-fs-s2);}
+    .pc-dchips{display:flex;flex-wrap:wrap;gap:4px;}
+    .pc-dchip{flex:0 0 auto;height:22px;padding:0 8px;border-radius:6px;cursor:pointer;
+      border:1px solid rgba(94,179,232,.5);background:rgba(94,179,232,.12);color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s3);}
+    @media (hover:hover){.pc-dchip:hover{background:rgba(94,179,232,.28);}}
+    .pc-dactions{gap:6px;}
+    .pc-dbtn{flex:0 0 auto;height:22px;padding:0 8px;border-radius:6px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.35);background:transparent;color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s3);}
+    @media (hover:hover){.pc-dbtn:hover{background:rgba(255,255,255,.1);}}
+    .pc-dbtn:disabled{opacity:.35;cursor:default;}
+    .pc-ddanger{margin-left:auto;color:#ff9c9c;border-color:rgba(255,120,120,.45);}
+    @media (hover:hover){.pc-ddanger:hover{background:rgba(255,90,90,.15);}}
+    /* 全宽添加按钮（已满时禁用并改文案） */
+    .pc-dadd{width:100%;height:28px;border-radius:7px;cursor:pointer;border:1px dashed rgba(94,179,232,.6);
+      background:rgba(94,179,232,.08);color:#9ecbff;font:inherit;font-size:var(--pc-fs-s1);}
+    @media (hover:hover){.pc-dadd:hover{background:rgba(94,179,232,.2);}}
+    .pc-dadd:disabled{border-style:solid;border-color:rgba(255,255,255,.2);color:#8b97a8;background:transparent;cursor:default;}
+    /* 选择器（瞬态，不入配置）：类别磁贴 →（可选军种二级磁贴）→ 两列单位网格 */
+    .pc-dpick{width:100%;padding:6px;border-radius:8px;border:1px solid rgba(94,179,232,.45);
+      background:rgba(20,32,48,.9);box-sizing:border-box;}
+    .pc-dpick[hidden]{display:none;}
+    .pc-dpickhead{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
+    .pc-dpickttl{flex:1 1 auto;font-size:var(--pc-fs-s1);color:#cfe8ff;}
+    .pc-dpickx{flex:0 0 auto;width:20px;height:20px;padding:0;border-radius:5px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.4);background:transparent;color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s1);line-height:18px;}
+    @media (hover:hover){.pc-dpickx:hover{background:rgba(255,255,255,.1);}}
+    /* 选择器列表不内滚：整表撑开交给面板整体滚动（避免嵌套滚动条抢滚动/观感突兀） */
+    .pc-dpickgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;}
+    .pc-dpickitem{display:flex;align-items:center;gap:4px;min-width:0;padding:3px 4px;border-radius:6px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.04);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s3);text-align:left;}
+    @media (hover:hover){.pc-dpickitem:hover{border-color:#5eb3e8;background:rgba(94,179,232,.18);}}
+    .pc-dpickitem.pc-dpickused{opacity:.35;cursor:not-allowed;}
+    .pc-dpicktxt{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px;line-height:1.2;}
+    .pc-dpicknm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .pc-dpickmeta{display:flex;align-items:baseline;gap:3px;overflow:hidden;white-space:nowrap;color:#8b97a8;font-size:var(--pc-fs-s4);}
+    .pc-dlv{flex:0 0 auto;color:#e8eef7;font-size:var(--pc-fs-s3);} /* 与名称同色同字号，不做徽标 */
+    .pc-dcmb{overflow:hidden;text-overflow:ellipsis;color:#9fb0c3;}
+    .pc-dsep{flex:0 0 auto;color:#5f6b7a;}
+    /* 坞槽图标网格（新交互）：圆形大图标 + 拖拽排序 + 角标删除 + 选中详情 */
+    .pc-dghint{color:#8b97a8;font-size:var(--pc-fs-s3);}
+    .pc-dgrid{display:flex;flex-wrap:wrap;align-items:flex-start;--dslot:clamp(36px,10vw,44px);gap:14px 8px;padding:8px 0 4px;min-height:56px;}
+    .pc-dslotwrap{position:relative;flex:0 0 auto;width:var(--dslot);height:var(--dslot);}
+    .pc-dslot{display:block;width:100%;height:100%;padding:0;border:0;border-radius:50%;background:none;cursor:grab;
+      touch-action:none;-webkit-tap-highlight-color:transparent;transition:transform .12s ease;}
+    .pc-dslot:active{cursor:grabbing;}
+    .pc-dslot:focus-visible{outline:none;}
+    .pc-dslot:focus-visible .pc-dring{outline:2px solid #9ecbff;outline-offset:3px;}
+    .pc-dgrid .pc-dring{width:100%;height:100%;}
+    /* 选中态不加第二层环：放大浮起 + 序号角标高亮，进度环保持唯一 */
+    .pc-dslotwrap.sel .pc-dslot{transform:scale(1.08);}
+    .pc-dslotwrap.sel .pc-dring{filter:brightness(1.1);box-shadow:0 5px 12px rgba(0,0,0,.5);}
+    .pc-dslotwrap.sel .pc-dnum{background:#2f6ea8;border-color:#7cc0f5;color:#fff;}
+    .pc-dslotwrap.pc-sdragging{opacity:.35;}
+    .pc-dgrid.pc-sgrabbing .pc-dslot{cursor:grabbing;}
+    .pc-dnum{position:absolute;left:-3px;bottom:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;
+      border:1px solid #33506a;background:#0a1219;color:#cfe0ef;font-size:var(--pc-fs-s4);font-style:normal;
+      line-height:14px;text-align:center;pointer-events:none;box-sizing:border-box;}
+    .pc-dx{position:absolute;right:-10px;top:-10px;display:grid;place-items:center;width:30px;height:30px;
+      padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+    .pc-dxdot{display:grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;min-width:20px;max-width:20px;
+      min-height:20px;max-height:20px;aspect-ratio:1;border:1px solid #6b3036;border-radius:50%;
+      background:#2a1317;box-shadow:0 0 0 2px #0d161f;color:#ffb4a8;line-height:1;pointer-events:none;}
+    .pc-dxdot svg{display:block;width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;}
+    @media (hover:hover){.pc-dx:hover .pc-dxdot{border-color:#b3454f;background:#451a20;color:#fff;}}
+    .pc-daddslot{flex:0 0 auto;display:grid;place-items:center;width:var(--dslot);height:var(--dslot);padding:0;border-radius:50%;
+      border:2px dashed rgba(94,179,232,.6);background:rgba(94,179,232,.06);color:#9ecbff;cursor:pointer;
+      -webkit-tap-highlight-color:transparent;}
+    .pc-dplus{font-size:24px;line-height:1;pointer-events:none;}
+    @media (hover:hover){.pc-daddslot:hover{border-color:#f0c352;color:#f0c352;background:rgba(240,195,82,.08);}}
+    /* 分组卡片（一组一行）：标题栏（名称/槽数/上移/下移/删除）+ 组内图标网格；拖入空组时整格高亮 */
+    .pc-dgroupstack{display:flex;flex-direction:column;gap:8px;}
+    .pc-dgroup{padding:6px 6px 4px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(255,255,255,.03);}
+    .pc-dghead{display:flex;align-items:center;gap:6px;}
+    .pc-dgtitle{flex:1 1 auto;min-width:0;height:24px;padding:0 7px;border-radius:6px;box-sizing:border-box;
+      border:1px solid rgba(255,255,255,.22);background:rgba(0,0,0,.22);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s1);}
+    .pc-dgtitle:focus{outline:none;border-color:#5eb3e8;background:rgba(0,0,0,.35);}
+    .pc-dgcount{flex:0 0 auto;color:#8b97a8;font-size:var(--pc-fs-s3);white-space:nowrap;}
+    .pc-dgactions{flex:0 0 auto;display:flex;gap:3px;}
+    .pc-dgbtn{width:22px;height:22px;padding:0;border-radius:5px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.25);background:transparent;color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s2);line-height:1;}
+    @media (hover:hover){.pc-dgbtn:not(:disabled):hover{background:rgba(255,255,255,.1);}}
+    .pc-dgbtn.del{color:#ffb4a8;border-color:rgba(255,140,120,.35);}
+    .pc-dgbtn:disabled{opacity:.35;cursor:default;}
+    .pc-dgrid.pc-ddrop{border-radius:7px;outline:2px dashed rgba(94,179,232,.65);outline-offset:2px;background:rgba(94,179,232,.07);}
+    .pc-daddgroup{height:28px;border-radius:7px;cursor:pointer;border:1px dashed rgba(94,179,232,.5);
+      background:transparent;color:#9ecbff;font:inherit;font-size:var(--pc-fs-s2);}
+    @media (hover:hover){.pc-daddgroup:hover{border-color:#f0c352;color:#f0c352;background:rgba(240,195,82,.07);}}
+    /* 槽位快捷键：图标左上角角标 + 详情区捕获键帽（提示贴键帽下方，窄屏限宽防溢出） */
+    .pc-dslotkhk{position:absolute;left:-4px;top:-6px;min-width:15px;height:15px;padding:0 3px;border-radius:5px;
+      border:1px solid #3b5a76;background:#0c1a26;color:#9ecbff;font-size:var(--pc-fs-s4);font-style:normal;
+      line-height:13px;text-align:center;pointer-events:none;box-sizing:border-box;}
+    .pc-dhk{flex:0 0 auto;display:flex;align-items:center;gap:4px;position:relative;margin-left:auto;}
+    .pc-dhkcap{min-width:34px;height:26px;padding:0 7px;border-radius:6px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.06);color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s2);}
+    .pc-dhkcap.on{border-color:#5eb3e8;background:rgba(94,179,232,.18);color:#eaf4ff;}
+    @media (hover:hover){.pc-dhkcap:hover{border-color:#9ecbff;}}
+    .pc-dhkclr{width:20px;height:20px;padding:0;border-radius:5px;cursor:pointer;
+      border:1px solid rgba(255,180,140,.35);background:transparent;color:#ffb4a8;font:inherit;line-height:1;}
+    .pc-dhkinput{width:74px;height:26px;padding:0 6px;border-radius:6px;box-sizing:border-box;
+      border:1px solid #5eb3e8;background:rgba(0,0,0,.35);color:#eaf4ff;font:inherit;font-size:var(--pc-fs-s2);}
+    .pc-dhkinput:focus{outline:none;}
+    .pc-dhkerr{position:absolute;right:0;top:30px;z-index:3;max-width:min(220px,72vw);padding:3px 6px;border-radius:5px;
+      border:1px solid rgba(255,140,120,.5);background:rgba(42,19,23,.96);color:#ffb4a8;
+      font-size:var(--pc-fs-s4);line-height:1.35;}
+    .pc-dgrouprow{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px;}
+    .pc-dgroupsel{height:24px;padding:0 6px;border-radius:6px;border:1px solid rgba(255,255,255,.3);
+      background:rgba(0,0,0,.25);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s3);}
+    .pc-ddetail{margin-top:4px;}
+    .pc-dempty{padding:14px 12px;border:1px dashed rgba(255,255,255,.16);border-radius:8px;color:#8b97a8;
+      font-size:var(--pc-fs-s3);text-align:center;}
+    .pc-dpanel{padding:8px 9px;border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(0,0,0,.2);}
+    .pc-dhead{display:flex;align-items:center;gap:8px;}
+    .pc-dmini{flex:0 0 auto;display:grid;place-items:center;width:34px;height:34px;padding:2px;box-sizing:border-box;
+      border-radius:50%;background:conic-gradient(var(--dcol,#5eb3e8) var(--dp,100%),rgba(255,255,255,.12) 0);}
+    .pc-dmini > .pc-dthumb{width:100%;height:100%;border:none;border-radius:50%;background:#162230;}
+    .pc-dmeta{flex:1 1 auto;min-width:0;}
+    .pc-dname{font-size:var(--pc-fs-s1);color:#e8eef7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .pc-dsub{color:#8b97a8;font-size:var(--pc-fs-s3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .pc-dstatrow{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;margin-top:7px;
+      font-size:var(--pc-fs-s3);color:#8b97a8;}
+    .pc-dstatrow b{font-weight:500;color:#e8eef7;}
+    .pc-dgap{color:#ff9c9c;}
+    .pc-dbar{height:5px;margin-top:4px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden;}
+    .pc-dbar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#e8b755,#ffd97a);}
+    .pc-dbar.ok i{background:linear-gradient(90deg,#4fd18b,#8fe0b0);}
+    .pc-dtargetrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px;}
+    .pc-dstep{width:22px;height:22px;padding:0;border-radius:5px;border:1px solid rgba(255,255,255,.35);
+      background:transparent;color:#cfe8ff;font:inherit;font-size:var(--pc-fs-s1);line-height:1;cursor:pointer;}
+    @media (hover:hover){.pc-dstep:hover{background:rgba(255,255,255,.1);}}
+    .pc-dchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
+    .pc-dactions{display:flex;align-items:center;gap:6px;margin-top:7px;}
+    /* 添加器第一段：类别磁贴（机甲/陆/海/空，后续分组由描述符扩展）；不内滚，随面板撑开 */
+    .pc-dpickgroups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+    .pc-dgrouptile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:54px;padding:7px 9px;
+      border-radius:7px;cursor:pointer;border:1px solid rgba(94,179,232,.35);background:rgba(94,179,232,.08);
+      color:#e8eef7;font:inherit;text-align:left;}
+    .pc-dgname{font-size:var(--pc-fs-s1);}
+    .pc-dgsub{font-size:var(--pc-fs-s4);color:#8b97a8;}
+    .pc-dgrouptile.off{opacity:.4;cursor:not-allowed;}
+    @media (hover:hover){.pc-dgrouptile:not(.off):hover{border-color:#5eb3e8;background:rgba(94,179,232,.2);}}
+    .pc-dback{flex:0 0 auto;width:24px;height:24px;padding:0;border-radius:6px;cursor:pointer;
+      border:1px solid rgba(255,255,255,.3);background:transparent;color:#cfe8ff;font:inherit;
+      font-size:var(--pc-fs-l1);line-height:1;}
+    @media (hover:hover){.pc-dback:hover{background:rgba(255,255,255,.1);}}
+    .pc-dpickitem{min-height:48px;padding:6px 7px;}
+    .pc-dpickused{opacity:.35;cursor:not-allowed;}
+    .pc-dpicon{display:grid;place-items:center;flex:0 0 auto;width:28px;height:28px;border-radius:50%;
+      border:1px solid rgba(255,255,255,.25);background:radial-gradient(circle at 34% 26%,#2b4053,#131e28);overflow:hidden;}
+    .pc-dpicon .pc-dthumb{width:28px;height:28px;border:none;border-radius:50%;background:transparent;}
+    .pc-dtag{flex:0 0 auto;padding:0 2px;border:1px solid rgba(255,255,255,.2);border-radius:4px;
+      color:#8b97a8;font-size:var(--pc-fs-s4);}
+    .pc-dcheck{flex:0 0 auto;color:#e8b755;font-size:var(--pc-fs-l2);line-height:1;}
     /* 只读信息表格（type:'infogrid'，如密所状态：归属区/等级/状态/倒计时）：一行一条记录，
        行包 div 用 display:contents 把格子直接挂到父栅格，列宽由内联 grid-template-columns:repeat(N,max-content) 给出
        ——所有行共用同一套列宽，因此「上下严格对齐」不依赖等宽字体（CJK/数字混排下靠空格填充会错位） */
@@ -505,6 +735,9 @@ export const PANEL_CSS = `
     @media (hover:hover){.pc-fsectoggle:hover{color:#eaf4ff;}}
     .pc-fsecchev{font-size:var(--pc-fs-s4);opacity:.6;}
     .pc-fsectoggle.open .pc-fsecchev{transform:rotate(90deg);}
+    /* 折叠头计数摘要（fd.secSummary）：右对齐 muted 小字，收起状态也能看到「已用/总数」 */
+    .pc-fsecsum{margin-left:auto;font-size:var(--pc-fs-s2);font-weight:400;color:#9fb4cc;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
     .pc-fsec-body{margin:0;}
     /* 纯说明横幅字段（type:'note'）：整行 muted 小字，配合其 section 标题切分相邻字段块 */
     .pc-fnote{font-size:var(--pc-fs-s2);line-height:1.5;color:#9fb4cc;opacity:.9;margin:0 0 2px;padding:0 2px;}

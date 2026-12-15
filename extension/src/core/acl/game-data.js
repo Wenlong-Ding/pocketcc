@@ -653,6 +653,27 @@ export const gameData = {
     }
   },
   /**
+   * 一键治疗重伤（降级合成）只读可用性。逐字源码 HospitalComponentNew.updateOneClickDownActive：
+   * Level >= DATACONFIG 45001004（缺省 80）且 serverTransferRange 命中 DATACONFIG 45001005 白名单
+   * 且 FunctionOn(quick_downgrade_synthesis)。本方法只判账号/区服闸，目标军种是否有伤兵由调用方数。
+   * @returns {{ok:boolean, reason:string}}
+   */
+  quickDowngradeGate() {
+    var u = userData();
+    if (!u) return { ok: false, reason: '账号数据未就绪' };
+    var minLevel = Number(gameConf.dataConfig(45001004) || 80) || 80;
+    if (!(Number(u.Level) >= minLevel)) return { ok: false, reason: '等级未达一键治疗门槛' };
+    var white = String(gameConf.dataConfig(45001005) || '');
+    var range = String(u.serverTransferRange == null ? '' : u.serverTransferRange);
+    if (!white || white.split(',').indexOf(range) < 0) {
+      return { ok: false, reason: '当前区服未开放一键治疗' };
+    }
+    if (!gameData.functionOn('quick_downgrade_synthesis')) {
+      return { ok: false, reason: '一键治疗开关未开启' };
+    }
+    return { ok: true, reason: '' };
+  },
+  /**
    * 本人基地世界坐标（UserData.WorldCoord，口径同 NWorldMapUIComponent 的小地图定位）。
    * @returns {{x:number, y:number}|null} 取不到/字段不全返回 null
    */
@@ -760,6 +781,69 @@ export const gameData = {
    */
   shieldActive() {
     return gameData.buffStateEndTime(50001) > (gameData.serverTime() | 0);
+  },
+  /**
+   * 本人护盾结束时刻（只读，epoch 秒）：以 UserData.ShieldTime 为准（登录种值；916 拉取 / 10172 推送经 UpdateShieldTime 刷新），
+   * 缺失或非正时回退 buffStateEndTime(50001)。>1e11 按毫秒折回秒（与 buffStateEndTime 同口径）。
+   * @returns {number} 结束时刻（epoch 秒）；0=无盾/取不到
+   */
+  shieldTime() {
+    var u = userData();
+    var t = u ? Number(u.ShieldTime) || 0 : 0;
+    if (t > 0) return t > 1e11 ? Math.floor(t / 1000) : t;
+    return gameData.buffStateEndTime(50001);
+  },
+  /**
+   * 城皮技能冷却/当日次数（只读，内存态）：UserData.getCitySkillDataById(skinId) → {cdTime, count}。
+   * 口径同游戏 PlayerSkillCastleItem（CDTime=冷却结束秒，Count=当日已用次数，仅作展示不做插件侧门控）。
+   * @param {number} skinId 城皮 id
+   * @returns {{cdTime:number, count:number}|null} 无记录/门面不可用返回 null（≠ 从未使用）
+   */
+  citySkillState(skinId) {
+    var u = userData();
+    if (!u || typeof u.getCitySkillDataById !== 'function') return null;
+    try {
+      var d = u.getCitySkillDataById(+skinId);
+      if (!d) return null;
+      return { cdTime: Number(d.CDTime) || 0, count: Number(d.Count) || 0 };
+    } catch (e) {
+      return null;
+    }
+  },
+  /**
+   * 城皮技能「效果生效中」状态（只读）：BuffPool.StatePool 中 SourceType=1(CitySkill) 且 SourceId=skinId 的状态项。
+   * 源码实证 TimeLimitBuffNode.dealCitySkill：城皮 buff 的 SourceId 即城皮 id（getCitySkillIcon(e.SourceId)），
+   * EndTime/StartTime 为服务器秒；EndTime=-1 表示常驻。
+   * @param {number} skinId 城皮 id
+   * @returns {{startTime:number, endTime:number}|null} 无生效效果/门面不可用返回 null
+   */
+  citySkillBuff(skinId) {
+    var u = userData();
+    var B = u && u[SYM.dataProps.buffPool];
+    if (!B) return null;
+    var pool = B.StatePool;
+    if (!pool) return null;
+    var now = gameData.serverTime() | 0;
+    var best = null;
+    try {
+      for (var k in pool) {
+        if (!Object.prototype.hasOwnProperty.call(pool, k)) continue;
+        var st = pool[k];
+        if (!st || Number(st.SourceType) !== 1) continue;
+        if ((Number(st.SourceId) | 0) !== (+skinId | 0)) continue;
+        var end = Number(st.EndTime) || 0;
+        if (end > 1e11) end = Math.floor(end / 1000);
+        if (end !== -1 && !(end > now)) continue;
+        if (!best || end > best.endTime) {
+          var start = Number(st.StartTime) || 0;
+          if (start > 1e11) start = Math.floor(start / 1000);
+          best = { startTime: start, endTime: end };
+        }
+      }
+    } catch (e) {
+      return null;
+    }
+    return best;
   },
   /**
    * 游戏权威「能否开盾」闸（只读、抑制 UI：checkShieldEnable(false)）——命中狂热/危险区/跨服限制时返回 false，一次覆盖三重判定。
@@ -1415,7 +1499,12 @@ export const gameData = {
           if (items[k].id === target.id) hit = items[k];
         }
         var gap = hit ? hit.chargeEnergy - hit.energy : 0;
-        budget = hit && gap > 0 ? (hit.singletimeEnergy > 0 ? Math.ceil(gap / hit.singletimeEnergy) : null) : 0;
+        budget =
+          hit && gap > 0
+            ? hit.singletimeEnergy > 0
+              ? Math.ceil(gap / hit.singletimeEnergy)
+              : null
+            : 0;
       }
       return {
         items: items,

@@ -1,7 +1,7 @@
 /**
- * ACL 域切片 · 机甲坞只读面（core/acl/mecha.js）
+ * ACL 域切片 · 战备坞（机甲）只读面（core/acl/mecha.js）
  *
- * 收口「机甲列表/六态/维修资源/图标路径」的全部游戏符号读取，供 feats/player/mecha-dock 消费：
+ * 收口「机甲列表/六态/维修资源/图标路径」的全部游戏符号读取，供 feats/battle/war-dock 消费：
  *   - 列表与状态：优先 MechaController 原生投影；subpack2 Real 未接管（没进过机库）时，用
  *     UserData.MechaList/MechaPartList + Mecha/Mecha_part 表复刻 getMyMechaList/getMechaStateByMecha
  *     的判定（源码逐行对拍，见 localList/stateOf 注释），保证坞在任何场景都能列出机甲。
@@ -415,7 +415,7 @@ function selfUid() {
 }
 
 /**
- * 机甲坞 ACL 面：全部方法只读、异常吞掉降级（日志由 feat 侧按业务上下文打）。
+ * 战备坞（机甲部分）ACL 面：全部方法只读、异常吞掉降级（日志由 feat 侧按业务上下文打）。
  * @type {object}
  */
 export const mecha = {

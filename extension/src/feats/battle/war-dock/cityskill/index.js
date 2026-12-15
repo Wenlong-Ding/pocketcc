@@ -1,0 +1,422 @@
+/**
+ * 战备坞「城皮技能」内容：技能清单投影、1752 冷却缓存与自身释放（1753 {skinId}）。
+ *
+ * 口径全部对齐游戏（PlayerSkillPanel / PlayerSkillCastleItem / CommonTools.checkCitySkillCdAndTimesEnable）：
+ *   - 技能清单 = skill_table 行 type==1；SKIN 行经 city_skill_id 指向 City_Skill（name/skill_type/times_perday/object_type）。
+ *   - 拥有 = UserData.MyCastleFace[skinId]（endTime===-1 或 >ServerTime）。
+ *   - 可用 = 已拥有 && CDTime<=ServerTime && !(times_perday>0 && Count>=times_perday)。
+ *   - 状态呈现三阶段（玩家视角）：效果生效中（BuffPool 城皮状态未到期）→ 效果持续倒计时；
+ *     冷却中 → 冷却倒计时，每日次数用尽时游戏把冷却抬到次日 0 点（SystemZeroTime+86400）→ 倒计时到 0 点；否则可释放。
+ *   - 自身释放 = 游戏默认分支 USE_CITY_SKILL(1753) 只发 {skinId}；skill_type 7/9 有独立 UI、
+ *     8 附带聊天链接、6 无城按钮；object_type 2/3 是交互他人城市——都排除在本坞之外（只收自身主动技能）。
+ *   - 冷却/次数优先 1752 拉取（TTL 30s），缺失回落内存 UserData.getCitySkillDataById（游戏同款语义：无记录=从未用过）。
+ *
+ * 不自动释放（用户定稿：只做手动确认）。
+ */
+import { createLog } from '../../../../core/log.js';
+import { gameData, l10n, mecha } from '../../../../core/game-api.js';
+import { fmtRemain } from '../dock/format.js';
+import { CMD_GET_CITY_SKILL_DATA, CMD_USE_CITY_SKILL_SELF } from '../constants.js';
+
+const log = createLog('MECHA_DOCK');
+
+/** @type {number} 1752 拉取最小间隔（毫秒）：冷却逐秒走本地时钟，跨槽共享一次拉取 */
+const PULL_TTL_MS = 30000;
+
+/** @type {Object<number, boolean>} 不属于「自身城市主动技能」的 skill_type（6 无按钮 / 7 送礼 / 8 附带聊天 / 9 兑换） */
+const EXCLUDED_SKILL_TYPES = { 6: 1, 7: 1, 8: 1, 9: 1 };
+
+/**
+ * @param {{refresh:function, toast:function}} options 上层刷新/提示
+ */
+export function createCitySkill(options) {
+  var host = options || {};
+  var ctxRef = null;
+  /** @type {Object<number, {endTime:number, dailyCnt:number}>} 1752 应答（skinId → 冷却/当日已用） */
+  var map = Object.create(null);
+  /** @type {Object<number, number>} 本端施放时刻（skinId → 服务器秒）：仅用于每日次数型冷却环的起点，重载后缺失回落满圈 */
+  var castAt = Object.create(null);
+  var pulledAt = 0;
+  var pulling = false;
+
+  /** 当前有效城外观集合（skinId → true）。 */
+  function ownedSet() {
+    var out = Object.create(null);
+    var faces = gameData.castleFaces() || [];
+    for (var i = 0; i < faces.length; i++) {
+      if (faces[i] && faces[i].skinId > 0) out[faces[i].skinId] = true;
+    }
+    return out;
+  }
+
+  /**
+   * 同技能多皮：默认用 function_id，若 function_id_list 别名里有已拥有的则用别名（游戏 PlayerSkillCastleItem 同款）。
+   * @returns {number}
+   */
+  function pickOwnedSkin(row, baseSkinId, owned) {
+    var list = row.function_id_list ? String(row.function_id_list).split(',') : [];
+    for (var i = 0; i < list.length; i++) {
+      var id = Number(list[i]) || 0;
+      if (id > 0 && owned[id]) return id;
+    }
+    return baseSkinId;
+  }
+
+  /**
+   * 技能定义（type==1、排除非自身技能、按 city_skill_exclude||id 去重）。
+   * @returns {Array<{baseSkinId:number, skinId:number, skin:object, cfg:object}>}
+   */
+  function skillDefs() {
+    var rows = l10n.tableRows('skill_table');
+    var owned = ownedSet();
+    var out = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row || Number(row.type) !== 1) continue;
+      var baseSkinId = Number(row.function_id) || 0;
+      if (!(baseSkinId > 0)) continue;
+      var skin = l10n.tableRow('SKIN', baseSkinId);
+      if (!skin) continue;
+      var cfg = l10n.tableRow('City_Skill', Number(skin.city_skill_id) || 0);
+      if (!cfg) continue;
+      if (EXCLUDED_SKILL_TYPES[Number(cfg.skill_type) | 0]) continue;
+      var ot = Number(cfg.object_type) | 0;
+      if (ot === 2 || ot === 3) continue; // 交互他人城市：本坞只收自身技能
+      var key = String(skin.city_skill_exclude || baseSkinId);
+      if (seen[key]) continue;
+      seen[key] = 1;
+      var skinId = pickOwnedSkin(row, baseSkinId, owned);
+      out.push({
+        baseSkinId: baseSkinId,
+        skinId: skinId,
+        skin: l10n.tableRow('SKIN', skinId) || skin,
+        cfg: cfg,
+      });
+    }
+    return out;
+  }
+
+  /** 城皮技能显示名（City_Skill.name 译文优先，回落城皮名）。 */
+  function skillName(skinId, cfg) {
+    var key = cfg && cfg.name;
+    if (key) {
+      var t = l10n.text(String(key));
+      if (t && t !== String(key)) return t;
+    }
+    var skin = l10n.tableRow('SKIN', skinId);
+    var nk = skin && skin.name;
+    if (nk) {
+      var n = l10n.text(String(nk));
+      if (n && n !== String(nk)) return n;
+    }
+    return '城皮技能 ' + skinId;
+  }
+
+  /**
+   * 技能图标：游戏 TimeLimitBuffNode.getCitySkillIcon 同口径——changePic(SKIN) 里 pic_new 优先、pic 兜底。
+   * 新版本城皮只填 pic_new，只读 pic 会让整组图标回落到首字占位。
+   * @param {object|null} skin SKIN 行
+   * @returns {string}
+   */
+  function skinIconPath(skin) {
+    if (!skin) return '';
+    if (typeof skin.pic_new === 'string' && skin.pic_new) return skin.pic_new;
+    return typeof skin.pic === 'string' ? skin.pic : '';
+  }
+
+  /** 技能效果短句（游戏 SkinSkillDetailNode 同源：city_skill_desc + skill_desc_para 模板参数）。 */
+  function skillEffect(cfg) {
+    if (!cfg) return '城市主动技能';
+    var key = cfg.city_skill_desc;
+    if (key) {
+      var paras = cfg.skill_desc_para ? String(cfg.skill_desc_para).split('|') : [];
+      var t = l10n.text.apply(l10n, [String(key)].concat(paras));
+      if (t && t !== String(key)) return t;
+    }
+    key = cfg.desc;
+    if (key) {
+      var fb = l10n.text(String(key));
+      if (fb && fb !== String(key)) return fb;
+    }
+    return '城市主动技能';
+  }
+
+  /**
+   * 某皮肤技能当前冷却/次数：1752 表优先，缺失回落内存（无记录=从未用过，与游戏一致）。
+   * @returns {{endTime:number, dailyCnt:number}}
+   */
+  function stateOf(skinId) {
+    var hit = map[skinId];
+    if (hit) return hit;
+    var mem = gameData.citySkillState(skinId);
+    if (mem) return { endTime: mem.cdTime, dailyCnt: mem.count };
+    return { endTime: 0, dailyCnt: 0 };
+  }
+
+  /**
+   * 单槽投影（数据不足也返回对象：坞里灰环 + 「未拥有/冷却」提示，买了皮/冷却到点后自动点亮）。
+   *
+   * 阶段口径对齐游戏（PlayerSkillCastleItem / TimeLimitBuffNode）：
+   *   - 效果生效中：BuffPool 里 SourceType=CitySkill、SourceId=skinId 的状态未到期 → 环走「效果持续」倒计时；
+   *   - 冷却中：CDTime>now → 环走「冷却」倒计时；每日次数用尽时游戏把冷却目标改到次日 0 点
+   *     （SystemZeroTime+86400），这里用 nextDailyResetTs 同口径；
+   *   - 可释放：已拥有且 CD 到期、当日次数未用尽（生效中若 CD/次数仍允许，游戏也允许再次施放刷新/叠加）。
+   * @param {object} slot 槽位（ref=skinId）
+   * @returns {object}
+   */
+  function projectSlot(slot) {
+    var skinId = Number(slot.ref) | 0;
+    var now = mecha.serverNow() | 0;
+    var skin = l10n.tableRow('SKIN', skinId);
+    var cfg = skin ? l10n.tableRow('City_Skill', Number(skin.city_skill_id) || 0) : null;
+    var owned = !!ownedSet()[skinId];
+    var st = stateOf(skinId);
+    var per = cfg ? Number(cfg.times_perday) || 0 : 0;
+    var usable = owned && st.endTime <= now && !(per > 0 && st.dailyCnt >= per);
+    var dailyLock = per > 0 && st.dailyCnt >= per;
+    var nextZero = dailyLock ? gameData.nextDailyResetTs(now) : 0;
+    var cdEnd = dailyLock ? Math.max(st.endTime, nextZero) : st.endTime;
+    // 每日锁的冷却可能被游戏从 CDTime 抬到次日 0 点：总长优先用本端施放时刻，缺失再按「CDTime-cd_time」反推（须落在过去），
+    // 都取不到则留 0（满圈 + 副标题倒计时，不伪造比例）
+    var cdSec = Math.max(0, Number(cfg && cfg.cd_time) || 0);
+    var cdStart = castAt[skinId] > 0 ? castAt[skinId] : 0;
+    if (!cdStart && cdSec > 0 && st.endTime > now) {
+      var guess = st.endTime - cdSec;
+      if (guess <= now) cdStart = guess;
+    }
+    var total = cdSec;
+    if (dailyLock) total = cdStart > 0 && cdStart < cdEnd ? cdEnd - cdStart : 0;
+    else if (!(total > 0) && cdStart > 0 && cdStart < cdEnd) total = cdEnd - cdStart;
+
+    var buff = owned ? gameData.citySkillBuff(skinId) : null;
+    var effectEnd = buff ? Number(buff.endTime) || 0 : 0;
+    var effectActive = !!buff && (effectEnd === -1 || effectEnd > now);
+    var effectSec = 0;
+    if (effectActive) {
+      var effectStart = Number(buff.startTime) || 0;
+      effectSec =
+        effectEnd > effectStart && effectStart > 0
+          ? effectEnd - effectStart
+          : Math.max(0, Number(cfg && cfg.buff_time) || 0);
+    }
+
+    var m = {
+      kind: 'citySkill',
+      key: 'c' + skinId,
+      skinId: skinId,
+      name: skillName(skinId, cfg),
+      iconPath: skinIconPath(skin),
+      owned: owned,
+      usable: usable,
+      remainSec: usable ? 0 : Math.max(0, cdEnd - now),
+      cdEnd: cdEnd,
+      durationSec: total,
+      dailyLock: dailyLock,
+      effectActive: effectActive,
+      effectEnd: effectEnd,
+      effectRemainSec: effectActive && effectEnd !== -1 ? Math.max(0, effectEnd - now) : 0,
+      effectSec: effectSec,
+      count: st.dailyCnt,
+      timesPerDay: per,
+      effect: cfg ? skillEffect(cfg) : '城皮技能',
+      actionLabel: '释放',
+    };
+    m.note = skillNote(m);
+    return m;
+  }
+
+  function skillNote(m) {
+    if (!m.owned) return '尚未拥有对应城皮外观；获得后此槽自动点亮。';
+    var left = m.timesPerDay > 0 ? Math.max(0, m.timesPerDay - m.count) : -1;
+    if (m.effectActive) {
+      return left > 0
+        ? '效果生效中，今日还可释放 ' + left + ' 次。'
+        : '效果生效中，结束后进入冷却。';
+    }
+    if (m.usable)
+      return m.timesPerDay > 0 ? '每日 ' + m.timesPerDay + ' 次，今日剩余 ' + left + ' 次。' : '';
+    if (m.dailyLock) return '今日次数已用完，次日 0 点恢复。';
+    return '冷却结束后可再次释放。';
+  }
+
+  /**
+   * 配置页候选：只收已拥有城皮对应的技能，未拥有不进入选择器。
+   * @returns {object[]}
+   */
+  function candidates() {
+    var now = mecha.serverNow() | 0;
+    var owned = ownedSet();
+    var defs = skillDefs();
+    var out = [];
+    for (var i = 0; i < defs.length; i++) {
+      var d = defs[i];
+      if (!owned[d.skinId]) continue;
+      var st = stateOf(d.skinId);
+      var per = Number(d.cfg.times_perday) || 0;
+      var usable = st.endTime <= now && !(per > 0 && st.dailyCnt >= per);
+      var meta = usable
+        ? '可释放' + (per > 0 ? ' · 今日剩余 ' + Math.max(0, per - st.dailyCnt) : '')
+        : per > 0 && st.dailyCnt >= per
+          ? '今日已用完'
+          : '冷却中';
+      out.push({
+        kind: 'citySkill',
+        ref: d.skinId,
+        name: skillName(d.skinId, d.cfg),
+        iconPath: skinIconPath(d.skin),
+        level: 0,
+        meta: meta,
+      });
+    }
+    return out;
+  }
+
+  /** 配置页详情状态摘要 */
+  function metaOf(slot) {
+    var m = projectSlot(slot);
+    if (!m.owned) return '未拥有';
+    if (m.effectActive) return '生效中';
+    if (m.usable) return '可释放';
+    return m.dailyLock ? '今日已用完' : '冷却中';
+  }
+
+  /** 配置页进度环（就绪/生效=满绿；冷却=橙；未拥有=灰） */
+  function ringOf(slot) {
+    var m = projectSlot(slot);
+    if (!m.owned) return { cur: 0, goal: 1, tone: 'off' };
+    return {
+      cur: m.usable || m.effectActive ? 1 : 0,
+      goal: 1,
+      tone: m.usable || m.effectActive ? 'ok' : 'warn',
+    };
+  }
+
+  /**
+   * 1752 拉取（TTL 30s；active=false 时不发）。
+   * @param {boolean} active 当前是否有启用中的城皮技能槽
+   */
+  function pullIfDue(active) {
+    if (!active || !ctxRef || !ctxRef.alive()) return;
+    if (pulling || Date.now() - pulledAt < PULL_TTL_MS) return;
+    pull();
+  }
+
+  function pull() {
+    var ctx = ctxRef;
+    var net = ctx && ctx.net;
+    if (!net || !net.sendGuarded) return;
+    pulling = true;
+    pulledAt = Date.now();
+    net
+      .sendGuarded(
+        CMD_GET_CITY_SKILL_DATA,
+        {},
+        {
+          gate: false,
+          onError: function (err) {
+            pulling = false;
+            log.warn('city skill pull failed. err=%s', err && err.message);
+          },
+        },
+      )
+      .then(function (ret) {
+        pulling = false;
+        if (!ret || !ret.ok) return;
+        try {
+          var d = typeof ret.data === 'string' ? JSON.parse(ret.data) : ret.data;
+          if (d && Array.isArray(d.skinSkills)) {
+            var next = Object.create(null);
+            for (var i = 0; i < d.skinSkills.length; i++) {
+              var it = d.skinSkills[i];
+              if (it && it.skinId != null) {
+                next[it.skinId] = {
+                  endTime: Number(it.endTime) || 0,
+                  dailyCnt: Number(it.dailyCnt) || 0,
+                };
+              }
+            }
+            map = next;
+            if (host.refresh) host.refresh();
+          }
+        } catch (e) {
+          log.warn('city skill pull parse failed. err=%s', e && e.message);
+        }
+      });
+  }
+
+  /**
+   * 手动释放（1753 只发 {skinId}）。发包前按当前冷却/拥有态复核，不发明知会被拒的包。
+   * @param {object} m 投影
+   * @returns {Promise<{ok:boolean, msg?:string}>}
+   */
+  function use(m) {
+    var ctx = ctxRef;
+    var net = ctx && ctx.net;
+    if (!net || !net.sendGuarded) return Promise.resolve({ ok: false, msg: '网络未就绪' });
+    var cur = projectSlot({ ref: m.skinId });
+    if (!cur.owned) return Promise.resolve({ ok: false, msg: '尚未拥有该城皮外观' });
+    if (!cur.usable) {
+      if (cur.dailyLock)
+        return Promise.resolve({ ok: false, msg: '今日次数已用完，次日 0 点恢复' });
+      return Promise.resolve({
+        ok: false,
+        msg: cur.remainSec > 0 ? '技能冷却中，剩余 ' + fmtRemain(cur.remainSec) : '当前不可释放',
+      });
+    }
+    return net
+      .sendGuarded(
+        CMD_USE_CITY_SKILL_SELF,
+        { skinId: cur.skinId },
+        {
+          onError: function (err) {
+            log.warn('city skill use failed. skin=%s;err=%s', cur.skinId, err && err.message);
+          },
+        },
+      )
+      .then(function (ret) {
+        if (ret && ret.ok) {
+          castAt[cur.skinId] = mecha.serverNow() | 0;
+          try {
+            var d = typeof ret.data === 'string' ? JSON.parse(ret.data) : ret.data;
+            if (d && d.skinId != null) {
+              map[d.skinId] = {
+                endTime: Number(d.endTime) || 0,
+                dailyCnt: Number(d.dailyCnt) || 0,
+              };
+            }
+          } catch (e) {}
+          log.info('city skill used. skin=%s', cur.skinId);
+        } else {
+          log.info('city skill rejected. skin=%s;code=%s', cur.skinId, ret && ret.code);
+        }
+        if (host.refresh) host.refresh();
+        return {
+          ok: !!(ret && ret.ok),
+          msg: ret && ret.ok ? '' : '释放被拒（' + ((ret && ret.code) || '-') + '）',
+        };
+      });
+  }
+
+  function reset() {
+    ctxRef = null;
+    map = Object.create(null);
+    castAt = Object.create(null);
+    pulledAt = 0;
+    pulling = false;
+  }
+
+  return {
+    setCtx: function (ctx) {
+      ctxRef = ctx || null;
+    },
+    reset: reset,
+    projectSlot: projectSlot,
+    candidates: candidates,
+    metaOf: metaOf,
+    ringOf: ringOf,
+    pullIfDue: pullIfDue,
+    pullNow: pull,
+    use: use,
+  };
+}
