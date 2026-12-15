@@ -28,7 +28,9 @@ const LOGIN_MODE =
   ) ||
   (() => {
     try {
-      return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(LOGIN_MODE_KEY) === '1';
+      return (
+        typeof sessionStorage !== 'undefined' && sessionStorage.getItem(LOGIN_MODE_KEY) === '1'
+      );
     } catch (e) {
       return false;
     }

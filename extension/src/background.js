@@ -889,7 +889,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => wakeCheck({ force: true }));
 chrome.runtime.onStartup.addListener(() => {
   wakeCheck({ force: true });
-  scheduleStartupOpen().catch((e) => console.warn('[pocketcc bg] startup open schedule failed:', why(e)));
+  scheduleStartupOpen().catch((e) =>
+    console.warn('[pocketcc bg] startup open schedule failed:', why(e)),
+  );
 });
 
 // 标签关闭即清心跳键（storage.session 本身随浏览器退出自清，这里是同会话内的及时清理）
