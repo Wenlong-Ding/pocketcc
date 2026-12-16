@@ -221,6 +221,7 @@ export function gatherPlanSnapshot(slot, slots, cap, routes, now) {
     // 场景闸与用户开关分开：无双只裁运行时路由，不写配置，离开后自动恢复
     sceneGate: sceneGate(worldState.current()),
     name: spec ? spec.name : '兵种 ' + armyId,
+    iconPath: spec ? spec.iconPath : '',
     arm: armOfType(spec ? spec.type : 0),
     tier: tier,
     counters: {

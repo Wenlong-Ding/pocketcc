@@ -20,7 +20,7 @@ test('war-dock 气泡：基础 .pop flex 壳不得覆盖 [hidden] 的隐藏', ()
 test('war-dock 气泡：closePop 清掉 sheet/report 状态类', () => {
   const i = src.indexOf('function closePop');
   assert.ok(i > 0, 'closePop 应存在');
-  assert.match(src.slice(i, i + 320), /classList\.remove\('sheet', 'report'\)/);
+  assert.match(src.slice(i, i + 420), /classList\.remove\('sheet', 'report', 'expanded'\)/);
 });
 
 test('war-dock 气泡：打开新弹层前统一 closePop 保证互斥', () => {
@@ -33,4 +33,17 @@ test('war-dock 气泡：打开新弹层前统一 closePop 保证互斥', () => {
   const opl = src.indexOf('function openPlan');
   const oplBody = src.slice(opl, opl + 200);
   assert.match(oplBody, /closePop\(\);/);
+});
+
+// 回归：预设/机甲信息卡打开时未纳入 positionPop 守卫，沿用上一个气泡的内联坐标或被浏览器摆到左边，
+// 直到打开过道具气泡才恢复（用户实机反馈）
+test('war-dock 气泡：信息卡状态纳入 positionPop 守卫与坞移动重定位', () => {
+  const pos = src.indexOf('function positionPop');
+  const guard = src.slice(pos, pos + 420);
+  assert.match(guard, /!presetInfoPop/);
+  assert.match(guard, /!mechaInfoPop/);
+  const move = src.indexOf('function applyDockPos');
+  const moveBody = src.slice(move, move + 1600);
+  assert.match(moveBody, /presetInfoPop/);
+  assert.match(moveBody, /mechaInfoPop/);
 });

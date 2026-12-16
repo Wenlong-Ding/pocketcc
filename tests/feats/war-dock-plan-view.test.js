@@ -65,19 +65,16 @@ test('renderPlanHtml：执行中渲染进度条与中断按钮，不再出现执
   assert.match(html, /aria-valuenow="30"/);
   assert.match(html, /width:30%/);
   assert.match(html, /训练中 · 第 2 轮 · 9\/30 · 30%/);
-  assert.match(html, /data-stop="1">中断<kbd class="kbd">Y<\/kbd></);
+  assert.match(html, /data-stop="1">中断<\/button>/);
   assert.equal(html.includes('data-exec'), false);
   assert.equal(html.includes('Esc'), false);
   assert.equal(html.includes('仅试算'), false);
 });
 
-test('renderPlanHtml：非执行态预留空进度槽/无中断；可执行时才给执行按钮', () => {
+test('renderPlanHtml：非执行态不预留进度槽/无中断；可执行时才给执行按钮', () => {
   const trial = renderPlanHtml({ plan: planOf(), exec: { canExec: false, pending: false } });
   assert.equal(trial.includes('role="progressbar"'), false);
-  assert.match(
-    trial,
-    /<div class="prog idle" aria-hidden="true"><\/div><div class="progtxt" aria-hidden="true"><\/div>/,
-  );
+  assert.equal(trial.includes('prog idle'), false);
   assert.equal(trial.includes('data-stop'), false);
   assert.equal(trial.includes('data-exec'), false);
   assert.match(trial, /当前无可启用补员渠道/);
@@ -86,15 +83,16 @@ test('renderPlanHtml：非执行态预留空进度槽/无中断；可执行时�
   assert.equal(trial.includes('Esc'), false);
 
   const ready = renderPlanHtml({ plan: planOf(), exec: { canExec: true, pending: false } });
-  assert.match(
-    ready,
-    /<div class="prog idle" aria-hidden="true"><\/div><div class="progtxt" aria-hidden="true"><\/div>/,
-  );
-  assert.match(ready, /data-exec="1">执行补员<kbd class="kbd">Y<\/kbd></);
+  assert.equal(ready.includes('prog idle'), false);
+  assert.match(ready, /data-exec="1">执行补员<\/button>/);
   assert.equal(ready.includes('data-stop'), false);
   assert.equal(ready.includes('Esc'), false);
   assert.equal(ready.includes('关闭<kbd class="kbd">'), false);
   assert.match(ready, /按渠道顺序逐个执行 · 执行时自动接力/);
+  // 头部统计块：可战/目标/缺口
+  assert.match(ready, /<div class="k">可战<\/div><div class="v warn">60<\/div>/);
+  assert.match(ready, /<div class="k">目标<\/div><div class="v">100<\/div>/);
+  assert.match(ready, /<div class="k">缺口<\/div><div class="v bad">30<\/div>/);
   // 不再做渠道消耗预估：金额/时长只按执行回执报告，计划气泡里不出现
   assert.equal(ready.includes('金币'), false);
 });
@@ -109,7 +107,7 @@ test('renderPlanHtml：无可执行渠道时只留标题+计数+状态，不渲�
     exec: { canExec: false, pending: false },
   });
   assert.match(html, /当前无可启用补员渠道/);
-  assert.match(html, /class="prog idle"/);
+  assert.equal(html.includes('prog idle'), false);
   assert.equal(html.includes('预计补齐'), false);
   assert.equal(html.includes('未采用'), false);
   assert.equal(html.includes('说明'), false);
@@ -144,7 +142,7 @@ test('renderPlanHtml：未设目标时不冒充“已满足”，引导先设目
   assert.match(html, /未设保有量目标/);
   assert.equal(html.includes('已满足保有量目标'), false);
   assert.equal(html.includes('data-exec="1"'), false);
-  assert.match(html, /\/ 未设目标/);
+  assert.match(html, /<div class="k">目标<\/div><div class="v info">未设<\/div>/);
 });
 
 test('renderPlanHtml：执行前只列启用通道（编号+名称），不预测量/不出动作与消耗细节', () => {
@@ -219,7 +217,7 @@ test('renderPlanHtml：执行中逐通道给状态与已补数量（✓完成/�
     html,
     /class="ch next"[^>]*><span class="nm"><span class="ic" aria-hidden="true">○<\/span><span class="lb">同阶合兵<\/span>/,
   );
-  assert.match(html, /data-stop="1">中断<kbd class="kbd">Y<\/kbd></);
+  assert.match(html, /data-stop="1">中断<\/button>/);
   // 执行中只按通道给状态，不回到执行前的「编号通道清单」
   assert.equal(html.includes('1　免费修复'), false);
 });
@@ -260,7 +258,9 @@ test('renderReportHtml：中断态默认展示进度与渠道汇总，「查看�
   assert.match(base, /补员报告 · 20100/);
   assert.match(base, /pill warn">已中断/);
   assert.match(base, /中断原因：用户中断/);
-  assert.match(base, /class="cntline">可战 60 \/ 目标 100 · 在产 10 · 缺口 30/);
+  assert.match(base, /<div class="k">可战<\/div><div class="v warn">60<\/div>/);
+  assert.match(base, /<div class="k">目标<\/div><div class="v">100<\/div>/);
+  assert.match(base, /<div class="k">缺口<\/div><div class="v bad">30<\/div>/);
   assert.match(base, /class="prog done aborted" role="progressbar"[^>]*aria-valuenow="73"/);
   assert.match(base, /中断前已发 · 修复 2 台 · 训练 20/);
   assert.match(base, /资源不足\/被拒/);

@@ -4,10 +4,114 @@ import { fmtLargeNum } from '../../../../core/map.js';
 import { l10n } from '../../../../core/acl/l10n.js';
 import { addCost, emptyCost } from './plan/shared.js';
 
-const FOLD_END = '</div></details>';
-/** 执行前预留进度槽：空轨道 + 等高文案行，执行中填充后渠道行位置不变 */
-const PROG_IDLE =
-  '<div class="prog idle" aria-hidden="true"></div><div class="progtxt" aria-hidden="true"></div>';
+/**
+ * 统计块三格：[标签, 值, 色调]（色调 ok/warn/bad/info；缺省空）。
+ * @param {Array<Array<string>>} items
+ * @returns {string}
+ */
+export function statsHtml(items) {
+  var out = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    // 空标签格（如预设队列第四格「行军状态」只显示值）不渲染 .k，避免留空行
+    out.push(
+      '<div class="stat">' +
+        (it[0] ? '<div class="k">' + esc(it[0]) + '</div>' : '') +
+        '<div class="v' +
+        (it[2] ? ' ' + it[2] : '') +
+        '">' +
+        esc(it[1]) +
+        '</div></div>',
+    );
+  }
+  return '<div class="stats' + (items.length === 4 ? ' four' : '') + '">' + out.join('') + '</div>';
+}
+
+/**
+ * 统一键值行（行军状态等）。
+ * @param {string} k 键
+ * @param {string} v 值
+ * @param {string} [tone] 色调
+ * @returns {string}
+ */
+export function rowLine(k, v, tone) {
+  return (
+    '<div class="rowline"><span class="rk">' +
+    esc(k) +
+    '</span><span class="rv' +
+    (tone ? ' ' + tone : '') +
+    '">' +
+    esc(v) +
+    '</span></div>'
+  );
+}
+
+/**
+ * 状态块：ok/warn/muted + 图标 + 标题 + 说明。
+ * @param {'ok'|'warn'|'muted'} cls 色调
+ * @param {string} icon 图标字符
+ * @param {string} title 标题
+ * @param {string} [hint] 说明
+ * @returns {string}
+ */
+export function stateBox(cls, icon, title, hint) {
+  return (
+    '<div class="statebox ' +
+    cls +
+    '"><span class="si" aria-hidden="true">' +
+    esc(icon) +
+    '</span><span class="sb"><b>' +
+    esc(title) +
+    '</b>' +
+    (hint ? '<span>' + esc(hint) + '</span>' : '') +
+    '</span></div>'
+  );
+}
+
+/**
+ * 兵种主视觉带：真实兵种图居中，图未就绪保留首字占位。
+ * @param {object} p 计划对象（iconPath/name）
+ * @returns {string}
+ */
+export function visualHtml(p) {
+  var path = String((p && p.iconPath) || '').trim();
+  return (
+    '<div class="visual" aria-hidden="true"><span class="va-ph">' +
+    esc(((p && p.name) || '?').slice(0, 1)) +
+    '</span>' +
+    (path ? '<img class="va va-troop" data-ipath="' + esc(path) + '" hidden alt="">' : '') +
+    '</div>'
+  );
+}
+
+/**
+ * 计划/报告的统计块：兵种为可战/目标/缺口，预设为可派（行军）/出征/缺口。
+ * @param {object} p 计划对象
+ * @returns {string}
+ */
+export function planStatsHtml(p) {
+  var cnt = (p && p.counters) || {};
+  var marching = !!(p && p.marching);
+  var preset = !!p && p.kind === 'presetQueue';
+  var target = Math.max(0, Number(p && p.target) || 0);
+  var combat = Math.max(0, Number(cnt.combat) || 0);
+  var gap = Math.max(0, Number(cnt.gap) || 0);
+  var tone =
+    target > 0 ? (combat >= target ? 'ok' : combat * 2 >= target ? 'warn' : 'bad') : 'warn';
+  return statsHtml([
+    [preset ? (marching ? '行军' : '可派') : '可战', fmtLargeNum(combat, false, true), tone],
+    [
+      marching ? '出征' : '目标',
+      target > 0 ? fmtLargeNum(target, false, true) : '未设',
+      target > 0 ? '' : 'info',
+    ],
+    [
+      '缺口',
+      target > 0 ? fmtLargeNum(gap, false, true) : '—',
+      target > 0 ? (gap > 0 ? 'bad' : 'ok') : '',
+    ],
+  ]);
+}
 
 /**
  * 单兵种槽的渲染数据：环 = 可战/目标，缺口用文本胶囊角标。
@@ -148,39 +252,6 @@ export function progView(progress, pending) {
   var line = stage + (rnd > 1 ? ' · 第 ' + rnd + ' 轮' : '');
   if (need > 0) line += ' · ' + done + '/' + need + ' · ' + pct + '%';
   return { pct: pct, line: line };
-}
-
-/**
- * 计划/报告共用的计数行（口径保持一致，避免切换页面时信息跳变）。
- * @param {object} p 计划对象
- * @returns {string}
- */
-export function countsLine(p) {
-  var cnt = (p && p.counters) || {};
-  var target = Math.max(0, Number(p && p.target) || 0);
-  var gap = Math.max(0, Number(cnt.gap) || 0);
-  var need = Math.max(0, Number(cnt.need) || 0);
-  var combat = Math.max(0, Number(cnt.combat) || 0);
-  if (p && p.kind === 'presetQueue') {
-    return (
-      (p.marching ? '行军 ' : '可派 ') +
-      combat +
-      (target > 0 ? (p.marching ? ' / 出征 ' : ' / 目标 ') + target : ' / 未设目标') +
-      ' · 缺口 ' +
-      gap +
-      (need > 0 ? '（排产 ' + need + '）' : '')
-    );
-  }
-  var producing = Math.max(0, Number(cnt.producing) || 0);
-  return (
-    '可战 ' +
-    combat +
-    (target > 0 ? ' / 目标 ' + target : ' / 未设目标') +
-    (producing > 0 ? ' · 在产 ' + producing : '') +
-    ' · 缺口 ' +
-    gap +
-    (need > 0 ? '（排产 ' + need + '）' : '')
-  );
 }
 
 /**
@@ -649,6 +720,7 @@ export function renderReportHtml(planPop) {
   var warn = totals.short
     ? '<div class="warnline">部分渠道资源不足/被拒，已按实际收短记录</div>'
     : '';
+  var visual = p.kind === 'presetQueue' ? '' : visualHtml(p);
 
   var sub = rep.aborted
     ? '中断原因：' + (rep.stop || '用户中断')
@@ -673,9 +745,7 @@ export function renderReportHtml(planPop) {
     '<div class="sub">' +
     esc(sub) +
     '</div>' +
-    '<div class="cntline">' +
-    esc(countsLine(p)) +
-    '</div>' +
+    planStatsHtml(p) +
     '<div class="prog done' +
     (rep.aborted ? ' aborted' : '') +
     '" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
@@ -687,6 +757,7 @@ export function renderReportHtml(planPop) {
     esc(summaryLine) +
     '</div>' +
     '<div class="bd">' +
+    visual +
     warn +
     (showReport ? costViewHtml(rep.cost) : detailHtml) +
     '</div>' +
@@ -700,7 +771,7 @@ export function renderReportHtml(planPop) {
 
 /**
  * 补员计划气泡 HTML（事件绑定留在 dock/view）。
- * 执行前预留空进度槽并只列启用的补员通道（不做数量预测）；执行中逐通道给状态与已补数量；
+ * 头部统计块 + 兵种主视觉带 + 状态块/渠道清单；进度条只在执行中出现。
  * 结束后的去留与贡献见 renderReportHtml。
  * @param {object} planPop {plan, exec}
  * @returns {string}
@@ -710,8 +781,8 @@ export function renderPlanHtml(planPop) {
   var cnt = p.counters || {};
   var target = Math.max(0, Number(p.target) || 0);
   var gap = Math.max(0, Number(cnt.gap) || 0);
+  var producing = Math.max(0, Number(cnt.producing) || 0);
   var routes = Array.isArray(p.routes) ? p.routes : [];
-  var cntline = countsLine(p);
   var exec = planPop.exec || {};
   var subText;
   if (exec.pending) subText = '按渠道顺序逐个执行，可随时中断';
@@ -719,14 +790,14 @@ export function renderPlanHtml(planPop) {
   else if (exec.canExec) subText = '按渠道顺序逐个执行 · 执行时自动接力';
   else subText = gap > 0 ? '当前无可启用补员渠道' : '已满足保有量目标';
   var execBtn = exec.pending
-    ? '<button type="button" class="stop" data-stop="1">中断<kbd class="kbd">Y</kbd></button>'
+    ? '<button type="button" class="stop" data-stop="1">中断</button>'
     : exec.canExec && target > 0
-      ? '<button type="button" class="ok" data-exec="1">执行补员<kbd class="kbd">Y</kbd></button>'
+      ? '<button type="button" class="ok" data-exec="1">执行补员</button>'
       : '';
   var foot =
     '<div class="acts">' +
     execBtn +
-    // 关闭是默认按钮，Y/Enter 都能触发，但不显示键帽提示
+    // 关闭是默认按钮，空格/Enter 都能触发，但不显示键帽提示
     '<button type="button" class="close">关闭</button></div>';
   var head =
     '<div class="hd"><span class="tt">补员计划 · ' +
@@ -735,11 +806,10 @@ export function renderPlanHtml(planPop) {
     '<div class="sub">' +
     esc(subText) +
     '</div>' +
-    '<div class="cntline">' +
-    esc(cntline) +
-    '</div>';
+    planStatsHtml(p) +
+    (producing > 0 ? '<div class="cntline">在产 ' + producing + '</div>' : '');
 
-  var progHtml = PROG_IDLE;
+  var progHtml = '';
   if (exec.pending) {
     var pv = progView(exec.progress, true);
     progHtml =
@@ -753,38 +823,36 @@ export function renderPlanHtml(planPop) {
       '</div>';
   }
 
-  var body;
+  var body = visualHtml(p);
   if (exec.pending) {
     var chs = exec.progress && exec.progress.channels;
-    body =
+    body +=
       chs && chs.length
         ? '<div class="chs">' + laneRowsHtml(mergeLanes(chs)) + '</div>'
         : routes.length
           ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
           : '';
-  } else if (routes.length) {
-    body = '<div class="chs">' + routeRowsHtml(routes) + '</div>';
+  } else if (!(target > 0)) {
+    body += stateBox('muted', '－', '尚未设置保有量目标', '设置目标后才能计算缺口并生成补员计划。');
+  } else if (gap <= 0) {
+    body += stateBox(
+      'ok',
+      '✓',
+      '保有量已达标，无需补员',
+      '不发送任何补员请求；可到战备坞配置页调整保有量目标。',
+    );
+  } else if (!routes.length) {
+    body += stateBox(
+      'warn',
+      '!',
+      '没有启用中的补员渠道',
+      '到战备坞配置页启用至少一个渠道后，再重新打开计划。',
+    );
   } else {
-    return head + progHtml + foot;
+    body +=
+      '<div class="blocktitle">补员渠道（按顺序接力）</div><div class="chs">' +
+      routeRowsHtml(routes) +
+      '</div>';
   }
-  var notes = p.notes || [];
-  return (
-    head +
-    progHtml +
-    '<div class="bd">' +
-    body +
-    (notes.length
-      ? '<details class="fold"><summary>说明 ' +
-        notes.length +
-        ' 条</summary><div class="notes">' +
-        notes
-          .map(function (t) {
-            return '<div class="n">' + esc(t) + '</div>';
-          })
-          .join('') +
-        FOLD_END
-      : '') +
-    '</div>' +
-    foot
-  );
+  return head + progHtml + '<div class="bd">' + body + '</div>' + foot;
 }

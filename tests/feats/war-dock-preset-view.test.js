@@ -8,6 +8,7 @@ import {
   marchBadgesHtml,
   renderMarchChoiceHtml,
   renderPlanHtml,
+  renderInfoHtml,
 } from '../../extension/src/feats/battle/war-dock/preset/view.js';
 import { renderReportHtml } from '../../extension/src/feats/battle/war-dock/troop/view.js';
 
@@ -140,7 +141,7 @@ test('renderMarchChoiceHtml：列出行军队列按钮与关闭', () => {
   assert.equal(html.includes('Esc'), false);
 });
 
-test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按兵种分节', () => {
+test('renderPlanHtml：统计块 + 行军状态行 + 缺口兵种与跨兵种去重渠道', () => {
   const plan = {
     kind: 'presetQueue',
     name: '编队1',
@@ -150,8 +151,11 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
       {
         armyId: 10,
         name: '坦克',
+        level: 10,
         iconPath: 'p10',
         gap: 40,
+        need: 100,
+        have: 60,
         plan: {
           routes: [
             { route: 'trainItem', key: 'trainItem', label: '训练 · 道具加速' },
@@ -159,14 +163,37 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
           ],
         },
       },
-      { armyId: 11, name: '步兵', gap: 8, plan: { routes: [] } },
+      {
+        armyId: 11,
+        name: '步兵',
+        level: 9,
+        gap: 8,
+        need: 20,
+        have: 12,
+        plan: { routes: [] },
+      },
     ],
     notes: ['说明一'],
   };
   const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
   assert.match(idle, /补员计划 · 编队1/);
-  assert.match(idle, /可派 60 \/ 目标 100 · 缺口 40（排产 40）/);
-  // 恢复原来的逐条渠道行，但全局汇总：跨兵种去重、不出现兵种名/分节
+  assert.match(idle, /<div class="k">可派<\/div><div class="v warn">60<\/div>/);
+  assert.match(idle, /<div class="k">目标<\/div><div class="v">100<\/div>/);
+  assert.match(idle, /<div class="k">缺口<\/div><div class="v bad">40<\/div>/);
+  assert.match(
+    idle,
+    /<div class="rowline"><span class="rk">行军状态<\/span><span class="rv">基地<\/span><\/div>/,
+  );
+  // 缺口兵种：名称+等级 + 缺/目标
+  assert.match(
+    idle,
+    /<div class="unit"><span class="un">坦克 Lv.10<\/span><span class="uv">缺 <b>40<\/b> \/ 目标 100<\/span><\/div>/,
+  );
+  assert.match(
+    idle,
+    /<div class="unit"><span class="un">步兵 Lv.9<\/span><span class="uv">缺 <b>8<\/b> \/ 目标 20<\/span><\/div>/,
+  );
+  // 补员渠道：跨兵种去重、不出现分节
   assert.match(
     idle,
     /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">训练 · 道具加速<\/span><\/span><\/div>/,
@@ -177,22 +204,26 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
   );
   assert.equal((idle.match(/class="chs"/g) || []).length, 1);
   assert.equal((idle.match(/class="ch"/g) || []).length, 2);
-  assert.equal(idle.includes('坦克'), false);
-  assert.equal(idle.includes('步兵'), false);
   assert.equal(idle.includes('pitem'), false);
   assert.equal(idle.includes('class="take"'), false);
-  assert.equal(idle.includes('未采用'), false);
+  assert.equal(idle.includes('说明一'), false);
   assert.match(idle, /按渠道顺序逐个执行 · 执行时自动接力/);
-  assert.match(idle, /data-exec="1">执行补员<kbd class="kbd">Y<\/kbd></);
+  assert.match(idle, /data-exec="1">执行补员<\/button>/);
   assert.equal(idle.includes('data-stop'), false);
+  assert.equal(idle.includes('prog idle'), false);
   assert.equal(idle.includes('Esc'), false);
   assert.equal(idle.includes('关闭<kbd class="kbd">'), false);
 
   const marchIdle = renderPlanHtml({
-    plan: Object.assign({}, plan, { marching: true }),
+    plan: Object.assign({}, plan, { marching: true, march: { st: 1, tx: 512, ty: 388 } }),
     exec: { canExec: true, pending: false },
   });
-  assert.match(marchIdle, /行军 60 \/ 出征 100 · 缺口 40（排产 40）/);
+  assert.match(marchIdle, /<div class="k">行军<\/div><div class="v warn">60<\/div>/);
+  assert.match(marchIdle, /<div class="k">出征<\/div><div class="v">100<\/div>/);
+  assert.match(
+    marchIdle,
+    /<span class="rk">行军状态<\/span><span class="rv info">前往 \(512, 388\)<\/span>/,
+  );
 
   const pending = renderPlanHtml({
     plan,
@@ -228,6 +259,7 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
   });
   assert.match(pending, /按渠道顺序逐个执行，可随时中断/);
   assert.equal(pending.includes('坦克'), false);
+  assert.equal(pending.includes('缺口兵种'), false);
   assert.match(
     pending,
     /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">训练 · 道具加速<\/span><\/span><span class="take">\+10<\/span>/,
@@ -236,7 +268,7 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
     pending,
     /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">同阶合兵<\/span><\/span><span class="take done">无库存<\/span>/,
   );
-  assert.match(pending, /data-stop="1">中断<kbd class="kbd">Y<\/kbd></);
+  assert.match(pending, /data-stop="1">中断<\/button>/);
   assert.equal(pending.includes('Esc'), false);
   assert.equal(pending.includes('data-exec'), false);
 
@@ -249,7 +281,7 @@ test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按
   assert.equal(noExec.includes('Esc'), false);
 });
 
-test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新），执行前预留空进度槽', () => {
+test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新），执行前不预留', () => {
   const plan = {
     kind: 'presetQueue',
     name: '编队1',
@@ -296,15 +328,13 @@ test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 
     html,
     /<span class="ic" aria-hidden="true">▶<\/span><span class="lb">训练 · 道具加速<\/span><\/span><span class="take">已补 \+20<\/span>/,
   );
-  // 执行中不再回落到执行前的「编号通道清单」
+  // 执行中不再回落到执行前的「编号通道清单」与缺口兵种
   assert.equal(html.includes('1　训练 · 道具加速'), false);
+  assert.equal(html.includes('缺口兵种'), false);
 
   const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
   assert.equal(idle.includes('role="progressbar"'), false);
-  assert.match(
-    idle,
-    /<div class="prog idle" aria-hidden="true"><\/div><div class="progtxt" aria-hidden="true"><\/div>/,
-  );
+  assert.equal(idle.includes('prog idle'), false);
   assert.match(
     idle,
     /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">训练 · 道具加速<\/span><\/span><\/div>/,
@@ -338,8 +368,9 @@ test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵
     html,
     /<div class="ch"><span class="nm"><span class="ic">3<\/span><span class="lb">维修 · 免费额度<\/span><\/span><\/div>/,
   );
-  assert.equal(html.includes('冰山级航空母舰'), false);
-  assert.equal(html.includes('裂隙反坦克车'), false);
+  // 兵种名只出现在缺口兵种行，不随渠道清单按兵种重复分节
+  assert.equal((html.match(/冰山级航空母舰/g) || []).length, 1);
+  assert.equal((html.match(/裂隙反坦克车/g) || []).length, 1);
   assert.equal(html.includes('pitem'), false);
   assert.equal(html.includes('各兵种一致'), false);
   assert.equal(html.includes('class="rts"'), false);
@@ -383,8 +414,8 @@ test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵
     diff,
     /<div class="ch"><span class="nm"><span class="ic">2<\/span><span class="lb">同阶合兵<\/span><\/span><\/div>/,
   );
-  assert.equal(diff.includes('甲'), false);
-  assert.equal(diff.includes('乙'), false);
+  assert.equal((diff.match(/甲/g) || []).length, 1);
+  assert.equal((diff.match(/乙/g) || []).length, 1);
 });
 
 test('renderReportHtml：预设计划默认跨兵种聚合渠道，「查看消耗」只按材料汇总', () => {
@@ -598,29 +629,165 @@ test('renderReportHtml：跨兵种同渠道合并贡献与原因（跳过原因�
   assert.equal(opened.includes('乙'), false);
 });
 
-test('renderPlanHtml：英雄不齐提示行（有缺口随计划、无缺口改为待英雄归队）', () => {
+test('renderPlanHtml：英雄不齐横幅带迷你头像（有缺口随计划、无缺口改为待英雄归队）', () => {
   const plan = {
     kind: 'presetQueue',
     name: '编队1',
     target: 100,
     heroMissing: 2,
+    heroes: [{ path: 'h1' }, { path: 'h2', miss: true }, { path: 'h3', miss: true }],
     counters: { combat: 100, gap: 0, need: 0, producing: 0 },
     items: [],
   };
   const html = renderPlanHtml({ plan, exec: { canExec: false, pending: false } });
   assert.match(html, /兵员已齐 · 待英雄归队/);
   assert.match(html, /英雄不齐 · 2 名不在可派名单（出征前需全部归队）/);
+  assert.match(html, /class="herowarn"><div class="heroes mini">/);
+  assert.match(html, /<img data-ipath="h1" hidden/);
+  assert.match(
+    html,
+    /class="hero miss"><img data-ipath="h2" hidden[^>]*><span class="hb">!<\/span>/,
+  );
+  assert.match(html, /statebox warn/);
 
   const gapped = renderPlanHtml({
-    plan: Object.assign({}, plan, { counters: { combat: 60, gap: 40, need: 40, producing: 0 } }),
+    plan: Object.assign({}, plan, {
+      counters: { combat: 60, gap: 40, need: 40, producing: 0 },
+      items: [{ name: '坦克', level: 10, gap: 40, need: 100, plan: { routes: [] } }],
+    }),
     exec: { canExec: true, pending: false },
   });
   assert.match(gapped, /英雄不齐 · 2 名不在可派名单/);
+  assert.match(gapped, /缺口兵种/);
 
   const none = renderPlanHtml({
-    plan: Object.assign({}, plan, { heroMissing: 0 }),
+    plan: Object.assign({}, plan, { heroMissing: 0, heroes: [] }),
     exec: { canExec: false, pending: false },
   });
   assert.equal(none.includes('herowarn'), false);
   assert.match(none, /已满足编队需求/);
+});
+
+test('renderInfoHtml：空闲信息卡（英雄 + 军阵九宫格 + 行军状态基地）', () => {
+  const html = renderInfoHtml({
+    kind: 'presetQueue',
+    name: '编队3',
+    ready: true,
+    marching: false,
+    target: 100,
+    covered: 100,
+    gap: 0,
+    heroMissing: 0,
+    heroes: [{ path: 'h1' }, { path: 'h2' }, { path: 'h3' }],
+    cells: [
+      { name: '金弓轰炸机', level: 10, type: 301, iconPath: 'a10', num: 30 },
+      { name: '金弓轰炸机', level: 10, type: 301, iconPath: 'a10', num: 30 },
+      { name: '金弓轰炸机', level: 9, type: 301, iconPath: 'a9', num: 20 },
+      { name: '重型坦克', level: 9, type: 101, iconPath: 't9', num: 20 },
+    ],
+  });
+  assert.match(html, /预设队列 · 编队3<\/span><span class="pill ok">可派<\/span>/);
+  assert.match(html, /兵员已齐 · 英雄齐全，可随时出征/);
+  assert.match(html, /<div class="k">可派<\/div><div class="v ok">100<\/div>/);
+  assert.match(html, /<div class="stat"><div class="v">基地<\/div><\/div>/);
+  assert.equal(html.includes('行军状态'), false);
+  assert.equal(html.includes('编队英雄'), false);
+  assert.match(html, /class="heroes mini"/);
+  assert.match(html, /<span class="rnum">共 100<\/span>/);
+  assert.match(html, /军阵 · 出征单位<\/span><span class="sp"><\/span>/);
+  assert.equal((html.match(/class="fcell/g) || []).length, 9);
+  assert.equal((html.match(/class="fcell empty"/g) || []).length, 5);
+  assert.match(html, /<span class="uico air"><img data-ipath="a10" hidden/);
+  assert.match(html, /<span class="uico tank"><img data-ipath="t9" hidden/);
+  assert.match(html, /<span class="cnum">×30<\/span>/);
+  assert.equal(html.includes('clv'), false);
+  assert.match(html, /title="金弓轰炸机 Lv\.10 ×30"/);
+  assert.match(html, /aria-label="出征单位九宫格"/);
+  assert.equal(html.includes('data-preset-locate'), false);
+  assert.match(html, /class="close">关闭<\/button>/);
+});
+
+test('renderInfoHtml：行军中信息卡（统计 + 目的地 + 有效数 + 定位队列）', () => {
+  const html = renderInfoHtml({
+    kind: 'presetQueue',
+    name: '编队3',
+    ready: true,
+    marching: true,
+    march: { st: 1, tx: 512, ty: 388 },
+    target: 100,
+    covered: 92,
+    gap: 8,
+    heroMissing: 0,
+    heroes: [{ path: 'h1' }, { path: 'h2' }, { path: 'h3' }],
+    cells: [{ name: '金弓轰炸机', level: 10, type: 301, iconPath: 'a10', num: 28 }],
+  });
+  assert.match(html, /预设队列 · 编队3<\/span><span class="pill info">行军中<\/span>/);
+  assert.match(html, /行军 92 \/ 出征 100 · 战损缺 8/);
+  assert.match(html, /<div class="k">行军<\/div><div class="v info">92<\/div>/);
+  assert.match(html, /<div class="k">缺口<\/div><div class="v warn">8<\/div>/);
+  assert.match(html, /<div class="stat"><div class="v info">前往<\/div><\/div>/);
+  assert.equal(html.includes('行军状态'), false);
+  assert.match(
+    html,
+    /class="blocktitle shead"><span>军阵 · 出征单位<\/span><span class="sp"><\/span>/,
+  );
+  assert.match(html, /class="heroes mini"/);
+  assert.match(html, /<span class="rnum">有效 92<\/span>/);
+  assert.equal(html.includes('clv'), false);
+  assert.match(html, /data-preset-locate="1">定位队列<\/button>/);
+  assert.equal(html.includes('编队英雄'), false);
+});
+
+test('renderInfoHtml：军阵以图标展示（名只进 title/aria），未配置退回文字小标题', () => {
+  const base = {
+    kind: 'presetQueue',
+    name: '编队1',
+    ready: true,
+    marching: true,
+    target: 294,
+    covered: 190,
+    gap: 104,
+    heroMissing: 0,
+    heroes: [],
+    cells: [],
+    marches: [{ id: 'm1', st: 1, tx: 512, ty: 348 }],
+  };
+  const html = renderInfoHtml(
+    Object.assign({}, base, {
+      formation: { id: 1, name: '军阵：狂鲨', iconPath: 'image/fightFormationAdv/item/icon_1' },
+    }),
+  );
+  assert.match(
+    html,
+    /<span class="fmicon" role="img" aria-label="军阵：狂鲨" title="军阵：狂鲨"><img data-ipath="image\/fightFormationAdv\/item\/icon_1" hidden alt=""><span class="uph">阵<\/span><\/span><span>出征单位<\/span>/,
+  );
+  assert.equal(html.includes('军阵 · 出征单位'), false);
+
+  const fallback = renderInfoHtml(
+    Object.assign({}, base, { formation: { id: 0, name: '', iconPath: '' } }),
+  );
+  assert.match(fallback, /<span>军阵 · 出征单位<\/span>/);
+  assert.equal(fallback.includes('fmicon'), false);
+});
+
+// 回归：坞槽投影只有 marches[]（无单条 march），行军卡曾把状态错显成「基地」（用户实机反馈）
+test('renderInfoHtml：行军状态回退读 marches[0]，无坐标时标注行军中', () => {
+  const base = {
+    kind: 'presetQueue',
+    name: '编队1',
+    ready: true,
+    marching: true,
+    target: 294,
+    covered: 190,
+    gap: 104,
+    heroMissing: 0,
+    heroes: [],
+    cells: [],
+  };
+  const byList = renderInfoHtml(
+    Object.assign({}, base, { marches: [{ id: 'm1', st: 3, tx: 512, ty: 348 }] }),
+  );
+  assert.match(byList, /<div class="stat"><div class="v info">返回<\/div><\/div>/);
+  const noCoord = renderInfoHtml(Object.assign({}, base, { marches: [] }));
+  assert.match(noCoord, /<div class="stat"><div class="v info">行军中<\/div><\/div>/);
 });

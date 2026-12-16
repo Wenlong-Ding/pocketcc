@@ -60,7 +60,7 @@
 | `troop`       | 单规格兵种（兵种 × 等级）                                                             | `core/acl/army`（`ARMY` 表 + `_armysMap` 逐 state 计数 + `ArmyBoxs` 兵箱）        | 可战 / 目标充盈度（≥100% 满绿，未设目标空灰）                                              | 未设目标=灰点；缺口≥10%=红字「缺 N」            | 打开补员计划气泡（只读试算）                       | 计划执行：修复渠道委托 quickRepair；训练/合兵/雷神由 `troop/exec` 按计划句柄发包      |
 | `presetQueue` | 战斗预设编队（`PresetMarchType.DEFEAULT=0`）                                          | `core/acl/preset-march` + 机甲行军账本 + `army.availableMap`                      | 战损口径：行军有效单位 / 预设出征数（机甲基数回加）                                        | 缺口 / 英雄闸 / 多队列                          | 无匹配行军→补员计划；有队列→多队列选择（点击定位） | 复用 troop 的计划/执行引擎（修复委托、训练/合兵句柄）                                 |
 | `citySkill`   | 城皮主动技能                                                                          | `SKIN`+`City_Skill` 表、`UserData.MyCastleFace`、`BuffPool`、1752 缓存（TTL 30s） | 三阶段：生效=效果倒计时（蓝）；冷却=冷却倒计时（橙）；可用=满绿                            | 每日剩余次数 / 无                               | 确认气泡→1753 `{skinId}`                           | 无（只手动）                                                                          |
-| `potion`      | 阿米药剂（涂纹三件套 5101101/5101102/5101103）                                        | `ITEM` 表、`gameData.itemAmount`、`BuffPool` 生效态                               | 生效=剩余时长比例；可用=满绿；未持有=灰                                                    | 持有数量                                        | 确认气泡→815 `{itemid,amount:1}`                   | 无（只手动）                                                                          |
+| `potion`      | 阿米药剂（涂纹三件套 5101101/5101102/5101103）                                        | `ITEM` 表、`gameData.itemAmount`、`BuffPool` 生效态（按 **stateId** 70040/70041/70042 查） | 生效=剩余时长比例；可用=满绿；未持有=灰                                                    | 持有数量                                        | 确认气泡→815 `{itemid,amount:1}`                   | 无（只手动）                                                                          |
 | `shield`      | 和平护盾道具（`ITEM.type==11`，910）或秘密武器能量罩（`cd_skill.type==3`，4169/4170） | `Army`/`ITEM` 表、`gameData.shieldTime()`、`cdSkillInfo` 缓存（TTL 30s）          | 三阶段：未开盾看次数；开盾=护盾倒计时；到点后（能量罩）看冷却                              | 道具=持有量；技能=0/1                           | 确认气泡→开盾/替换/释放                            | 无（只手动）                                                                          |
 
 ### 2.2 全局能力
@@ -275,7 +275,7 @@ slotGroups: [
 - 固定窗：`300×430px`、flex 纵排、`overflow: hidden`；小屏四向放不下改底部抽屉（`sheet`，宽随视口、上限 `68vh`），箭头隐藏。
 - 固定头部：`.hd`（标题 `.tt` + 可选状态胶囊 `.pill`）+ `.sub`，以及可选的 `.cntline`/`.herowarn`/`.prog`/`.progtxt`。
 - 唯一可滚动正文：`.bd`（`flex: 1 1 auto; min-height: 0; overflow: auto`）；内部列表（`.opts`/`.mlist`/`.chs`/`.miss`）不再各自设 `max-height`/滚动条。报告态正文为 flex 列，列表内独立滚动，换版面不改变外高。
-- 固定底栏：`.acts`（`flex: none`，始终可见）；顺序统一为**左侧辅助链接**（`手动选择`/`查看消耗`）→ **主按钮**（金色 `.ok` + `Y` 键帽，可缺失）→ **最右关闭/取消**（`.close`，不带键帽）。无主操作/不可用时只保留关闭。
+- 固定底栏：`.acts`（`flex: none`，始终可见）；顺序统一为**左侧辅助链接**（`手动选择`/`查看消耗`）→ **主按钮**（金色 `.ok`，可缺失）→ **最右关闭/取消**（`.close`）。按钮上一律**不画键帽**（主键提示只进快捷键配置页）；无主操作/不可用时只保留关闭。
 - 状态切换只换 `.bd` 内容或按钮文案，不改外高、不移动标题与底栏：计划/执行/报告/查看消耗四态、维修确认自动/手动、道具在途/完成、队列选择均同构。
 
 **交互规则**：
@@ -285,7 +285,7 @@ slotGroups: [
 - 关闭：再次点击入口图标、点气泡外、`Esc`、槽消失/目标变更/整坞隐藏。
 - 执行中（`pending`）点外部**不关闭**，保证「中断」按钮可达。
 - 投影刷新（推送/1s）时气泡原位重绘：维修选项重建但保留仍可用的原选择；计划目标变更/槽消失即关闭（快照已过期）；道具气泡按新投影刷新。
-- 主键 `Y`（兼收 `Enter`/`NumpadEnter`）等价点击气泡主按钮；主按钮在途置灰时**消费按键但不动作**，避免中途误关或落到游戏；气泡不在场按键透传。
+- 主键 `空格`（兼收 `Enter`/`NumpadEnter`）等价点击气泡主按钮；主按钮在途置灰时**消费按键但不动作**，避免中途误关或落到游戏；气泡不在场按键透传。
 
 ### 5.6 快捷键
 
@@ -293,7 +293,7 @@ slotGroups: [
 - 绑定 id `warDock.slot.<slotId>`，`dynamic:true`，场景/档位与坞闸门一致（`NWorldMap` + `homeland/cross` + `world`）。
 - 触发等价点击图标：`view.fireSlot(itemKey)`；整坞隐藏/遮挡/空态、控制面板展开、目标槽不在场时返回 `false` 透传。
 - 配置变更后差量同步：改键先摘后绑，删槽/清键自动摘除。
-- 全局键：`Esc` 关坞气泡（不在场透传给游戏 `closePopup`）；`Y/Enter` 气泡主操作。
+- 全局键：`Esc` 关坞气泡（不在场透传给游戏 `closePopup`）；`空格/Enter` 气泡主操作。
 
 ### 5.7 遮挡、隔离与降级
 
@@ -351,7 +351,7 @@ slotGroups: [
 | `name`     | 展示名                                                                   |
 | `iconPath` | 图标路径（为空时回退名字首字/自带 fallbackText）                         |
 
-其余字段按 kind 自定义：机甲（state/marching/cureCd/ringTotal/hpRatio/repairOptions）、兵种（combat/hurt/hospital/producing/recast/boxed/target/ready）、预设（presetIndex/target/covered/gap/deficient/replacements/heroMissing/marches/marching/iconPaths/ready）、道具三兄弟见 6.5。
+其余字段按 kind 自定义：机甲（state/marching/cureCd/ringTotal/hpRatio/repairOptions/power/parts/chips/chipSet/suitCount）、兵种（combat/hurt/hospital/producing/recast/boxed/target/ready）、预设（presetIndex/target/covered/gap/deficient/replacements/heroMissing/marches/marching/iconPaths/heroes/cells/formation/ready）、道具三兄弟见 6.5。
 
 ### 6.3 key 与 itemKey
 
@@ -392,7 +392,19 @@ slotGroups: [
 
 新增「道具类」槽优先复用 `gear/view.js`，不要复制环/角标/气泡模板。
 
-### 6.6 候选与配置描述符
+药剂的生效态**只能按 stateId 查询** `gameData.buffStateEndTime()`：涂纹三件套的 stateId 是 70040/70041/70042，990117/990118/990121 是 effectId（报文实证 dashcam 20261217 10460：`{itemId:5101101,effectId:990117,stateId:70040}`）；传 effectId 查询会永远落空、生效环永不出现（历史 bug，见 §11）。
+
+### 6.6 卡片版面（2026-12-17 改版）
+
+- **统计格**：`statsHtml` 支持无标签格；四格时自动加 `.stats.four`（等分四列、居中、值不换行）。预设信息卡第四格只放行军状态值（驻留/前往/返回/基地/行军中），坐标留在副标题与计划行；机甲出征卡为血量/队列/状态/坐标四格。
+- **英雄头像**：编队英雄统一 30px 圆、`object-position:50% 4%`、`scale(1.14)`，与军阵九宫格小标题同一行。
+- **道具媒体带**：城皮技能/药剂/护盾共用 204px `.visual.city`（同图虚化底衬 + 主图；药剂/护盾主图居中 138px）。正文顺序统一为 媒体带 → 效果（默认 2 行可展开）→ 参数胶囊（持续/次数/状态），不用统计块，保证 `.bd` 不溢出。
+- **机甲芯片组页**：弧形摆放（核心位 64px 居中，1–3 左列 / 4–6 右列 44px，外围按位置 ±6°/±2° 轻旋转）；点击芯片打开 272px 详情浮层（固定词条 + 随机词条，点浮层关闭）；芯片下方为套装属性列表（`Mecha_chip_set.suit_buff` 的 2/4/6 件阈值，已激活高亮、未达显示 `count / need`），数据由 `mecha.chipSet()` 产出。**TAB 栏固定在副标题下、正文之上**（`[1]机甲 / [2]芯片组`，不在 `.bd` 内），两页 TAB 位置恒定、切页不跳高，滚动时也始终可见；机甲页正文为统计格 + 媒体 + 属性行，芯片页正文直接是弧形芯片组。套装行距做过收窄（`gap:3px` / `padding:3px 8px`），保证 430 卡内 `.bd`（287px）不滚动。
+- **部件完好分母**：以 `Mecha_part` 表中该机甲的槽位数为准（`need_pos` 与已装数兜底），不再用已装数自身作分母（历史出现「9 / 4」异常）。
+- **芯片名称列**：芯片配置的名称列是 `chip_name`（`MechaChipDetailPanel.onShow` 调 `LOCAL.getText(cfg.chip_name)`），不是 `name`；`mecha.chips()` 读错列会让所有芯片显示「未命名芯片」，`tests/core/acl/mecha-chips.test.js` 已锁定。
+- **城皮原画压暗**：道具卡媒体带只在**未拥有**时加 `dim`；冷却中/当日次数用尽不再压暗（可用性由副标题与按钮表达，压暗后原画过黑）。
+
+### 6.7 候选与配置描述符
 
 配置页数据全部由 `index.js` 的字段描述符注入（字段模块不 import ACL）：
 
@@ -416,7 +428,7 @@ slotGroups: [
 ### 7.1 只算不发
 
 - 点击槽 → 只读快照 + 计划试算 → 气泡展示：可用行（`use`）、跳过行（`skip/limited/blocked`）、汇总（预计补齐/总消耗/仍缺 N），并注明「消耗为预估，以服务端回执为准」。
-- 计划气泡没有「自动执行」：只有用户点「执行补员」或按 `Y` 才发第一包。
+- 计划气泡没有「自动执行」：只有用户点「执行补员」或按 `空格`（兼收 `Enter`）才发第一包。
 - 数据未就绪/无可执行渠道：不弹执行按钮，只给 toast/关闭。
 
 ### 7.2 执行前硬闸
@@ -596,3 +608,6 @@ slotGroups: [
 - **2026-12-16 补员交互重定稿（取代上条的部分口径）**：废弃逐轮独占与数量预测。执行前只列启用通道（`plan.routes`，编号=执行顺序）；执行时逐通道重读快照接力，通道被业务拒绝只结束该通道，界面给「✓ +N / ✓ 原因 / ▶ 当前 / ○ 未轮到」；结束后逐通道报告贡献与去留。`trainLower` 派生行只在训练渠道启用时试算（合兵不再替玩家造兵），执行归训练渠道。
 - **2026-12-16 统一弹层标准**：补员计划/报告的固定窗+抽屉交互定为战备坞所有槽的标准方案（300×430 固定窗、小屏抽屉上限 68vh、固定头部/正文/底栏、底栏顺序与 `.close` 类名统一）；维修确认、道具三槽、多队列选择全部迁移至同一骨架，修复打开计划气泡未清理其它弹层状态的互斥缺口。
 - **2026-12-16 城皮技能候选修复**：候选不再按互斥组先到先得丢弃后续已拥有行，改为对齐原生 `PlayerSkillPanel.addSkillData`（拥有优先 + `skill_table_group_rank`）选行、`PlayerSkillCastleItem` 取最后已拥有别名皮并用其 `city_skill_id` 解析配置；冷却中技能仍进入候选（修复玩家拥有非首行皮肤/别名皮时看不到对应技能）。随后将 `skill_type=8`（星环力场等，`onUseSkillClick` 走默认 1753 分支）移出排除表，只排除 `skill_type 6/7/9` 与 `object_type 2/3`。
+- **2026-12-17 卡片版面改版**：预设信息卡行军状态并入四统计格（第四格只放值）；英雄头像统一 30px；道具三槽共用 204px 媒体带 + 效果块 + 参数胶囊；机甲出征卡四格（血量/队列/状态/坐标）+ 血条；芯片组改弧形摆放 + 点击 272px 详情浮层 + 套装属性 2/4/6 件阈值列表；部件完好分母改按 `Mecha_part` 槽位数。
+- **2026-12-17 药剂生效环修复**：`BuffPool` 的 `buffStateEndTime` 按 **stateId**（70040/70041/70042）查询，原先误传 effectId（990117/990118/990121）导致生效环永不出现、违反「技能槽生效=持续时间环」约定；单测已锁定必须用 stateId 查询。
+- **2026-12-17 三项修正**：芯片名称改读 `chip_name` 列（原先读 `name` 全部显示「未命名芯片」）；弹层按钮不再渲染 `空格` 键帽（主键提示只保留在快捷键配置页，绑定仍为 `空格`/`Enter`）；城皮技能原画只在未拥有时压暗，冷却/次数用尽保留原画亮度。

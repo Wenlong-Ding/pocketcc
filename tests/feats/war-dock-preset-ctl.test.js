@@ -43,6 +43,7 @@ test('projectSlot：未配置编队回退「编队N」名称与空投影', () =>
   assert.equal(m.heroMissing, 0);
   assert.deepEqual(m.marches, []);
   assert.deepEqual(m.iconPaths, []);
+  assert.deepEqual(m.formation, { id: 0, name: '', iconPath: '' });
 });
 
 test('projectSlot：已配置编队匹配行军按战损口径投影并回加自身兵员', () => {
@@ -57,6 +58,7 @@ test('projectSlot：已配置编队匹配行军按战损口径投影并回加自
     armys: [{ armyId: 10, num: 100, isMecha: false, mechaId: 0, pos: 0 }],
     heroIds: [5],
     extraArmy: null,
+    formationV2: 3,
   };
   const march = {
     id: 'm1',
@@ -93,6 +95,10 @@ test('projectSlot：已配置编队匹配行军按战损口径投影并回加自
   assert.equal(m.marches[0].id, 'm1');
   assert.equal(m.marches[0].tx, 50);
   assert.equal(m.meta, '行军 100 / 出征 100');
+  // 军阵图标同游戏军阵选择格（FightFormationAdvSelectNode 实证）；测试环境无配置表故名称为空
+  assert.equal(m.formation.id, 3);
+  assert.equal(m.formation.iconPath, 'image/fightFormationAdv/item/icon_3');
+  assert.equal(m.formation.name, '');
 
   const partial = ctl.projectSlot(
     { id: 's1', kind: 'presetQueue', ref: 1 },

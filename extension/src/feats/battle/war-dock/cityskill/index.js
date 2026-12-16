@@ -165,19 +165,55 @@ export function createCitySkill(options) {
 
   /** 技能效果短句（游戏 SkinSkillDetailNode 同源：city_skill_desc + skill_desc_para 模板参数）。 */
   function skillEffect(cfg) {
-    if (!cfg) return '城市主动技能';
+    var parts = skillEffectParts(cfg);
+    if (!parts) return '城市主动技能';
+    return parts.text || parts.name + (parts.value ? ' ' + parts.value : '');
+  }
+
+  /**
+   * 效果分解（SkinSkillDetailNode.initNode 同款回落链）：
+   *   ① city_skill_desc 存在 → 模板文案；② 否则 status_id>0（或 city_skill_sub_id）→
+   *   STATUS.row.buffid → EFFECTBUFF.string 增益名 + GameTools.getBuffValueShow(buff_param, value_type) 数值；
+   *   ③ 再回落 desc 文案。数值与名称分开返回供卡片加粗增益名。
+   * @param {object|null} cfg City_Skill 行
+   * @returns {{text?:string,name?:string,value?:string}|null}
+   */
+  function skillEffectParts(cfg) {
+    if (!cfg) return null;
     var key = cfg.city_skill_desc;
     if (key) {
       var paras = cfg.skill_desc_para ? String(cfg.skill_desc_para).split('|') : [];
       var t = l10n.text.apply(l10n, [String(key)].concat(paras));
-      if (t && t !== String(key)) return t;
+      if (t && t !== String(key)) return { text: t };
+    }
+    if (Number(cfg.status_id) > 0 || Number(cfg.city_skill_sub_id) > 0) {
+      var st = l10n.tableRow('STATUS', Number(cfg.status_id) || 0);
+      var buff = st ? l10n.tableRow('EFFECTBUFF', Number(st.buffid) || 0) : null;
+      if (buff) {
+        var name = l10n.text(String(buff.string || ''));
+        if (name && name !== String(buff.string)) {
+          return { name: name, value: buffValueShow(cfg.buff_param, buff.value_type) };
+        }
+      }
     }
     key = cfg.desc;
     if (key) {
       var fb = l10n.text(String(key));
-      if (fb && fb !== String(key)) return fb;
+      if (fb && fb !== String(key)) return { text: fb };
     }
-    return '城市主动技能';
+    return null;
+  }
+
+  /** 数值展示（GameTools.getBuffValueShow 同口径）：value_type 10000 视为万分比，否则按绝对值。 */
+  function buffValueShow(param, valueType) {
+    var v = Number(param) || 0;
+    var sign = v < 0 ? '-' : '';
+    if (v < 0) v = -v;
+    if (Number(valueType) === 10000) {
+      if (!(v > 0)) return '0%';
+      return sign + (v / 100).toFixed(1) + '%';
+    }
+    return sign + String(Math.floor(v));
   }
 
   /**
@@ -239,17 +275,21 @@ export function createCitySkill(options) {
           : Math.max(0, Number(cfg && cfg.buff_time) || 0);
     }
 
+    var parts = cfg ? skillEffectParts(cfg) : null;
     var m = {
       kind: 'citySkill',
       key: 'c' + skinId,
       skinId: skinId,
       name: skillName(skinId, cfg),
       iconPath: skinIconPath(skin),
+      artPath: skinIconPath(skin),
       owned: owned,
       usable: usable,
       remainSec: usable ? 0 : Math.max(0, cdEnd - now),
       cdEnd: cdEnd,
       durationSec: total,
+      buffSec: Math.max(0, Number(cfg && cfg.buff_time) || 0),
+      cdTimeSec: Math.max(0, Number(cfg && cfg.cd_time) || 0),
       dailyLock: dailyLock,
       effectActive: effectActive,
       effectEnd: effectEnd,
@@ -258,6 +298,8 @@ export function createCitySkill(options) {
       count: st.dailyCnt,
       timesPerDay: per,
       effect: cfg ? skillEffect(cfg) : '城皮技能',
+      effectName: parts && parts.name ? parts.name : '',
+      effectValue: parts && parts.value ? parts.value : '',
       actionLabel: '释放',
     };
     m.note = skillNote(m);

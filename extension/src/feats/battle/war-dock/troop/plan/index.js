@@ -118,6 +118,7 @@ export function buildPlan(slot, snap) {
     kind: 'troop',
     ref: Number(slot && slot.ref) || 0,
     name: (snap && snap.name) || '兵种',
+    iconPath: (snap && snap.iconPath) || '',
     target: target,
     counters: {
       combat: combat,

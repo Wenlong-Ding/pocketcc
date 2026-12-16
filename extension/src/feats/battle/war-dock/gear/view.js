@@ -14,7 +14,7 @@
  *   count   可用次数（护盾未启用时角标显示，道具盾=持有量、能量罩=0/1）
  *   cdEnd / cdSec  结束后冷却（仅能量罩有；绝对结束时刻 + 冷却总长）
  */
-import { esc, fmtRemain } from '../dock/format.js';
+import { esc, fmtRemain, fmtSpan } from '../dock/format.js';
 
 const COLOR_OK = '#8fd14f';
 const COLOR_WARN = '#ffcc55';
@@ -181,6 +181,7 @@ export function statusLine(m, nowSec) {
 /**
  * 气泡正文（统一弹层骨架：固定头部标题/状态 + 唯一可滚动正文 .bd + 固定底栏 .acts；
  * 事件绑定在 dock/view）。底栏顺序统一为主按钮在前、关闭最右；在途只改按钮文案不改外高。
+ * 正文顺序：主视觉带 → 效果（默认 2 行，超出可展开）→ 参数胶囊/统计块。
  * @param {object} m 投影
  * @param {number} nowSec 服务器秒
  * @param {boolean} pending 请求在途（按钮置灰）
@@ -188,16 +189,21 @@ export function statusLine(m, nowSec) {
  */
 export function renderGearHtml(m, nowSec, pending) {
   var title = m.kind === 'shield' && m.src === 'skill' ? '秘密武器护盾' : m.name;
-  var note = m.note ? '<div class="note">' + esc(m.note) + '</div>' : '';
-  var effect = m.effect ? '<div class="auto">' + esc(m.effect) + '</div>' : '';
   var canUse = usableNow(m, nowSec);
-  // 不可用时不再画一个死的「不可用」按钮：原因交给状态/说明，操作行只留关闭
+  var sub = statusLine(m, nowSec);
+  if (m.kind === 'citySkill' && !m.owned) sub = '未拥有 · 获得城皮后此槽自动点亮';
+  else if (canUse) sub += ' · 手动确认';
+  var effect = m.effect
+    ? '<div class="auto"><span class="txt">' +
+      effectHtml(m) +
+      '</span>' +
+      '<button type="button" class="more" data-gear-more="1">…展开</button></div>'
+    : '';
   var btn = canUse
     ? '<button type="button" class="ok" data-gear-use="1"' +
       (pending ? ' disabled' : '') +
       '>' +
       esc(pending ? '发送中…' : m.actionLabel || '使用') +
-      (pending ? '' : '<kbd class="kbd">Y</kbd>') +
       '</button>'
     : '';
   return (
@@ -205,19 +211,117 @@ export function renderGearHtml(m, nowSec, pending) {
     esc(title) +
     '</span></div>' +
     '<div class="sub">' +
-    esc(statusLine(m, nowSec)) +
+    esc(sub) +
     '</div>' +
     '<div class="bd">' +
-    effect +
-    note +
-    '<div class="note">手动确认后使用，不会自动释放。</div>' +
+    mediaHtml(m, nowSec) +
+    '<div class="blocktitle">' +
+    esc(m.kind === 'citySkill' ? '技能效果' : m.kind === 'potion' ? '道具效果' : '护盾效果') +
     '</div>' +
-    // 关闭是默认按钮，Y/Enter 都能触发，但不显示键帽提示
+    effect +
+    paramsHtml(m, nowSec) +
+    '</div>' +
+    // 关闭是默认按钮，空格/Enter 都能触发，但不显示键帽提示
     '<div class="acts">' +
     btn +
     '<button type="button" class="close">关闭</button>' +
     '</div>'
   );
+}
+
+/** 效果正文：优先富文本口径（增益名加粗 + 数值），否则纯文本。 */
+function effectHtml(m) {
+  if (m.effectName) {
+    return '<b>' + esc(m.effectName) + '</b>' + (m.effectValue ? ' ' + esc(m.effectValue) : '');
+  }
+  return esc(m.effect);
+}
+
+/** 主视觉带：城皮整身完整缩放（底衬同图虚化），药剂/护盾按可用态压暗；缺图保留首字占位。 */
+function mediaHtml(m, nowSec) {
+  var art = m.artPath || m.iconPath || '';
+  var ph = esc((m.name || '?').slice(0, 1));
+  var ipath = art ? ' data-ipath="' + esc(art) + '" hidden' : '';
+  if (m.kind === 'citySkill') {
+    // 只有未拥有才压暗；冷却/次数用尽仍保留原画亮度（可用性由副标题与按钮表达，压暗后原画太黑）
+    var dim = !m.owned ? ' dim' : '';
+    return (
+      '<div class="visual city' +
+      dim +
+      '" aria-hidden="true">' +
+      '<span class="va-ph city">' +
+      ph +
+      '</span>' +
+      '<img class="va-city-back"' +
+      ipath +
+      ' alt="">' +
+      '<img class="va-city"' +
+      ipath +
+      ' alt="">' +
+      '<div class="va-city-scrim"></div>' +
+      '</div>'
+    );
+  }
+  // 药剂/护盾复用城皮技能媒体带（204px）：同图虚化底衬 + 居中大图标，三张道具卡结构一致
+  var off =
+    (m.kind === 'potion' && !activeNow(m, nowSec) && !m.usable) ||
+    (m.kind === 'shield' && !m.locked && !activeNow(m, nowSec) && !shieldUsableNow(m, nowSec));
+  return (
+    '<div class="visual city item' +
+    (off || m.locked ? ' dim' : '') +
+    '" aria-hidden="true">' +
+    '<span class="va-ph city">' +
+    ph +
+    '</span>' +
+    '<img class="va-city-back"' +
+    ipath +
+    ' alt="">' +
+    '<img class="va-gear"' +
+    ipath +
+    ' alt="">' +
+    '<div class="va-city-scrim"></div>' +
+    '</div>'
+  );
+}
+
+/** 参数展示：技能/药剂/护盾统一用胶囊（持续/次数/状态），不占统计块高度。 */
+function paramsHtml(m, nowSec) {
+  var chips = [];
+  if (m.kind === 'citySkill') {
+    if (m.buffSec > 0) chips.push('持续时间 <b>' + esc(fmtSpan(m.buffSec)) + '</b>');
+    if (m.timesPerDay > 0) chips.push('每日次数 <b>' + m.timesPerDay + ' 次</b>');
+    if (m.cdTimeSec > 0) chips.push('冷却时间 <b>' + esc(fmtSpan(m.cdTimeSec)) + '</b>');
+  } else if (m.kind === 'potion') {
+    chips.push('持有 <b>×' + (Number(m.stock) || 0) + '</b>');
+    chips.push('单次时长 <b>' + esc(fnz(m.durationSec)) + '</b>');
+    chips.push(
+      activeNow(m, nowSec)
+        ? '生效剩余 <b>' + esc(fmtRemain(remainAt(m.activeEnd, m.remainSec, nowSec))) + '</b>'
+        : '状态 <b>未生效</b>',
+    );
+  } else {
+    if (m.src === 'skill') chips.push('可用次数 <b>' + shieldCountNow(m, nowSec) + ' / 1</b>');
+    else chips.push('持有 <b>×' + (Number(m.count) || 0) + '</b>');
+    chips.push('持续 <b>' + esc(fnz(m.durationSec)) + '</b>');
+    chips.push(
+      activeNow(m, nowSec)
+        ? '生效剩余 <b>' + esc(fmtRemain(remainAt(m.activeEnd, m.remainSec, nowSec))) + '</b>'
+        : m.locked
+          ? '状态 <b>未解锁</b>'
+          : shieldCdLeft(m, nowSec) > 0
+            ? '状态 <b>冷却中</b>'
+            : '状态 <b>未开启</b>',
+    );
+  }
+  return chips.length
+    ? '<div class="chips"><span class="chip">' +
+        chips.join('</span><span class="chip">') +
+        '</span></div>'
+    : '';
+}
+
+function fnz(sec) {
+  return Number(sec) > 0 ? fmtSpan(sec) : '—';
 }
 
 function dailyLeft(m) {

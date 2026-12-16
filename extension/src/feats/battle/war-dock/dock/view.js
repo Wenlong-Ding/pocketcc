@@ -211,17 +211,216 @@ const STYLE = `
 .pop-arrow[hidden] { display: none; }
 .pop .tt { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
 .pop .sub { color: #8fa8c0; font-size: 11px; margin-bottom: 8px; }
-.pop .auto { font-size: 12px; color: #d8e7f7; background: rgba(255, 255, 255, .06);
-  border: 1px solid rgba(255, 255, 255, .12); border-radius: 7px; padding: 7px 9px; margin-bottom: 2px; }
+.pop .auto { position: relative; font-size: 12px; color: #d8e7f7; background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 7px; padding: 8px 10px; margin-bottom: 2px; line-height: 1.5; }
 .pop .auto b { color: #ffd166; font-weight: 600; }
+/* 效果描述限高：默认 2 行，超出浮现「…展开」，点击后卡片向上长高再显示全文 */
+.pop .auto .txt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pop .auto .more { display: none; position: absolute; right: 4px; bottom: 2px; padding: 0 4px; border: 0;
+  cursor: pointer; font: inherit; font-size: 11px; line-height: 16px; color: #9cd2ff;
+  background: linear-gradient(90deg, rgba(19, 36, 56, 0), rgba(19, 36, 56, .96) 38%); }
+.pop .auto.clamped { padding-right: 30px; }
+.pop .auto.clamped .more { display: block; }
+.pop .auto.expanded { padding-right: 10px; }
+.pop .auto.expanded .txt { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.pop .auto.expanded .more { position: static; display: block; margin: 4px 0 0 auto; padding: 0; background: none; }
+.pop.expanded { height: calc(430px + var(--extra, 0px)); max-height: calc(100vh - 16px); }
+.pop.sheet.expanded { height: calc(430px + var(--extra, 0px)); max-height: calc(100vh - 16px); }
+/* 统计块 / 统一行 / 分节 / 英雄头像 / 参数胶囊 / 状态块 */
+.pop .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+/* 四格统计（预设队列行军态 / 机甲出征态）：统一字号、居中；第四格允许只有值（无标签） */
+.pop .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pop .stats.four .stat { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 6px 4px; }
+.pop .stats.four .stat .k { font-size: 10px; }
+.pop .stats.four .stat .v { font-size: 13px; white-space: nowrap; overflow-wrap: normal; }
+.pop .stat { background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1); border-radius: 7px; padding: 6px 8px; min-width: 0; }
+.pop .stat .k { font-size: 10px; color: #8fa8c0; line-height: 1.3; }
+.pop .stat .v { font-size: 14px; font-weight: 700; color: #eaf2fb; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pop .stat .v.ok { color: #a5e06a; }
+.pop .stat .v.warn { color: #ffd166; }
+.pop .stat .v.bad { color: #ff8f7e; }
+.pop .stat .v.info { color: #79c1ff; }
+.pop .rows { display: grid; gap: 2px; margin: 2px 0 4px; }
+.pop .rowline { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 11px; padding: 4px 0; border-bottom: 1px dashed rgba(255, 255, 255, .08); }
+.pop .rowline:last-child { border-bottom: 0; }
+.pop .rowline .rk { color: #8fa8c0; flex: none; }
+.pop .rowline .rv { color: #e0ecf8; text-align: right; overflow-wrap: anywhere; }
+.pop .rowline .rv.ok { color: #a5e06a; }
+.pop .rowline .rv.warn { color: #ffd166; }
+.pop .rowline .rv.bad { color: #ff8f7e; }
+.pop .rowline .rv.info { color: #79c1ff; }
+.pop .section { margin-bottom: 8px; }
+.pop .section:last-child { margin-bottom: 0; }
+.pop .bd > .section:last-child { margin-bottom: 0; }
+.pop .blocktitle { font-size: 10px; color: #7fb8e6; font-weight: 600; letter-spacing: .4px; margin: 0 0 4px; }
+.pop .blocktitle .r { float: right; color: #8fa8c0; font-weight: 400; }
+.pop .blocktitle.shead { display: flex; align-items: center; gap: 5px; font-size: 12px; margin-bottom: 10px; }
+.pop .blocktitle.shead .sp { flex: 1; }
+.pop .blocktitle.shead .rnum { color: #a9bfd5; font-weight: 400; font-size: 12px; }
+.pop .units { display: grid; gap: 4px; }
+.pop .unit { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .09); border-radius: 7px;
+  padding: 4px 8px; font-size: 11px; color: #dce9f7; }
+.pop .unit .un { min-width: 0; overflow-wrap: anywhere; }
+.pop .unit .uv { color: #9fb9d2; white-space: nowrap; }
+.pop .unit .uv b { color: #eaf2fb; }
+/* 军阵/计划标题行内嵌的迷你英雄头像（30px，缺失置灰打点；统一头顶裁切） */
+.pop .heroes { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.pop .hero { position: relative; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  overflow: hidden; background: #12283f; border: 1px solid rgba(255, 255, 255, .32); flex: 0 0 auto; }
+.pop .hero img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 4%; transform: scale(1.14); border-radius: 50%; display: block; }
+.pop .hero.miss { background: #3a434c; border-color: rgba(255, 255, 255, .2); }
+.pop .hero.miss img { filter: grayscale(.9) brightness(.6); }
+.pop .hero .hb { position: absolute; right: -4px; top: -4px; background: #c8503f; color: #fff; border-radius: 999px;
+  font-size: 9px; line-height: 1; padding: 1px 4px; border: 1px solid rgba(8, 18, 30, .85); }
+.pop .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 2px; }
+.pop .chip { font-size: 10px; color: #cfe0f0; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.pop .chip b { color: #ffd166; font-weight: 600; }
+.pop .statebox { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; border-radius: 7px;
+  padding: 8px 9px; margin: 0 0 6px; border: 1px solid; line-height: 1.45; }
+.pop .statebox .si { flex: none; font-size: 13px; line-height: 1.3; }
+.pop .statebox .sb { min-width: 0; }
+.pop .statebox .sb b { display: block; font-weight: 600; color: #eaf2fb; }
+.pop .statebox .sb span { font-size: 11px; opacity: .86; }
+.pop .statebox.ok { color: #d9f5c4; background: rgba(143, 209, 79, .12); border-color: rgba(143, 209, 79, .32); }
+.pop .statebox.warn { color: #ffe9bd; background: rgba(255, 209, 102, .1); border-color: rgba(255, 209, 102, .3); }
+.pop .statebox.muted { color: #c4d4e3; background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .12); }
+/* 主视觉带：兵种/药剂/护盾 92px，机甲 176px，城皮 168px 完整缩放（底衬同图虚化）。
+   媒体区修饰类不得复用坞槽图标类名（.mecha 带 56px 宽/高与 hover 位移，会把媒体带压扁）。 */
+.pop .visual { position: relative; height: 92px; border-radius: 8px; overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .13); margin: 0 0 8px; background: #0f1d2b; box-shadow: inset 0 0 26px rgba(0, 0, 0, .35); }
+.pop .visual.dim { filter: saturate(.5) brightness(.74); }
+.pop .visual.mecha-stage { height: 140px; margin-bottom: 6px; }
+.pop .visual.mecha-stage.sm { height: 128px; }
+.pop .visual img.va { position: absolute; display: block; pointer-events: none; user-select: none; }
+.pop .visual .va-fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.pop .visual .va-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 18, 32, .16), rgba(8, 18, 32, .52)); }
+.pop .visual .va-scrim.dark { background: linear-gradient(180deg, rgba(7, 15, 28, .4), rgba(7, 15, 28, .74)); }
+.pop .visual .va-mecha { left: 50%; top: 52%; height: 116px; width: auto; transform: translate(-50%, -50%);
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .55)); }
+.pop .visual .va-mecha.sm { height: 104px; }
+.pop .visual .va-troop { left: 57%; top: 50%; height: 90px; width: auto; transform: translate(-50%, -50%);
+  filter: drop-shadow(0 5px 9px rgba(0, 0, 0, .55)); }
+.pop .visual .va-ph { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-size: 28px; font-weight: 700; color: rgba(255, 255, 255, .3); }
+.pop .visual.city { height: 204px; margin-bottom: 6px; }
+/* 药剂/护盾复用技能媒体带：同图虚化底衬 + 居中大图标（不再用 92px 小图带） */
+.pop .visual.city.item .va-gear { position: absolute; left: 50%; top: 50%; height: 138px; width: auto;
+  transform: translate(-50%, -50%); filter: drop-shadow(0 10px 16px rgba(0, 0, 0, .55)); }
+.pop .visual .va-city-back { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
+  filter: blur(16px) saturate(.75) brightness(.4); transform: scale(1.22); }
+.pop .visual .va-city { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block;
+  object-view-box: inset(1% 2% 26% 2%); filter: drop-shadow(0 10px 16px rgba(0, 0, 0, .5)); }
+.pop .visual .va-city-scrim { position: absolute; inset: 0; background: linear-gradient(180deg,
+  rgba(8, 16, 28, .04) 0, rgba(8, 16, 28, 0) 58%, rgba(8, 16, 28, .5) 100%); }
+.pop .visual .va-ph.city { font-size: 40px; }
+/* 机甲 TAB + 芯片组弧形摆放（核心居中，左右各三枚沿弧线错位并轻微扇形旋转） */
+.pop .tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+.pop .tabs .tab { flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 5px;
+  font: inherit; font-size: 11px; color: #a9bfd5; background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .12); border-radius: 7px; padding: 5px 4px; cursor: pointer; white-space: nowrap; }
+.pop .tabs .tab:hover { background: rgba(255, 255, 255, .1); }
+.pop .tabs .tab.on { color: #ffe6b0; border-color: rgba(255, 209, 102, .55); background: rgba(255, 209, 102, .14); font-weight: 600; }
+.pop .tabs .tab .tk { display: inline-block; min-width: 16px; padding: 0 3px; border-radius: 4px;
+  border: 1px solid currentColor; font-size: 9px; line-height: 13px; font-weight: 400; opacity: .7; }
+.pop .visual.mecha-stage.chips { height: 176px; margin-bottom: 6px; }
+.pop .chipboard.arc { position: absolute; inset: 7px; display: block; }
+.pop .chipcell { position: relative; display: grid; place-items: center; border-radius: 10px;
+  background: rgba(9, 20, 34, .55); border: 1px solid rgba(255, 255, 255, .07); }
+.pop .chipcell.core { background: rgba(26, 14, 32, .55); border-color: rgba(255, 209, 102, .32); box-shadow: inset 0 0 18px rgba(255, 110, 220, .15); }
+.pop .chipboard.arc .chipcell { position: absolute; width: 44px; height: 44px;
+  transform: translate(-50%, -50%) rotate(var(--rot, 0deg)); }
+.pop .chipboard.arc .chipcell.core { width: 64px; height: 64px; left: 50%; top: 50%; }
+.pop .chipboard.arc .l1 { left: 28%; top: 18%; }
+.pop .chipboard.arc .l2 { left: 22%; top: 50%; }
+.pop .chipboard.arc .l3 { left: 28%; top: 82%; }
+.pop .chipboard.arc .r1 { left: 72%; top: 18%; }
+.pop .chipboard.arc .r2 { left: 78%; top: 50%; }
+.pop .chipboard.arc .r3 { left: 72%; top: 82%; }
+.pop .chipboard.arc.rot .l1 { --rot: -6deg; }
+.pop .chipboard.arc.rot .l2 { --rot: -2deg; }
+.pop .chipboard.arc.rot .l3 { --rot: 6deg; }
+.pop .chipboard.arc.rot .r1 { --rot: 6deg; }
+.pop .chipboard.arc.rot .r2 { --rot: 2deg; }
+.pop .chipboard.arc.rot .r3 { --rot: -6deg; }
+.pop .chipbtn { display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0;
+  background: transparent; border-radius: 8px; cursor: pointer; font: inherit; }
+.pop .chipbtn:hover { background: rgba(255, 255, 255, .07); }
+.pop .chipbtn .cwrap { position: relative; display: block; width: 42px; height: 42px; }
+.pop .chipbtn.core .cwrap { width: 48px; height: 48px; }
+.pop .chipboard.arc .chipbtn .cwrap { width: 38px; height: 38px; }
+.pop .chipboard.arc .chipbtn.core .cwrap { width: 56px; height: 56px; }
+.pop .chipbtn .cwrap img { width: 100%; height: 100%; display: block; filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .55)); }
+.pop .chipbtn.core .cwrap img { filter: drop-shadow(0 0 10px rgba(255, 110, 220, .6)) drop-shadow(0 3px 8px rgba(0, 0, 0, .55)); }
+.pop .chipbtn .clv { position: absolute; right: -7px; bottom: -4px; font-size: 8px; line-height: 12px; padding: 0 4px;
+  border-radius: 999px; color: #ffd166; background: rgba(8, 18, 30, .94); border: 1px solid rgba(255, 209, 102, .5); font-weight: 600; }
+/* 芯片详情浮层：点芯片格打开，覆盖整卡（含头尾），点任意处关闭 */
+.pop .chiplayer { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 8px;
+  background: rgba(4, 10, 18, .58); border-radius: 10px; }
+.pop .chiplayer[hidden] { display: none; }
+.pop .chipdetail { width: 272px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column;
+  overflow: hidden; padding: 10px 12px 12px; background: rgba(10, 24, 40, .99); color: #eaf2fb;
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 10px; box-shadow: 0 12px 28px rgba(0, 0, 0, .6); }
+.pop .chipdetail[hidden] { display: none; }
+.pop .chipintro { display: flex; align-items: center; gap: 10px; background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .1); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.pop .chipintro img { width: 52px; height: 52px; object-fit: contain; display: none;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .55)); }
+.pop .chipintro.hasicon img { display: block; }
+.pop .chipintro .cin { font-size: 13px; font-weight: 700; color: #eaf2fb; }
+.pop .chipintro .cis { font-size: 10px; color: #8fa8c0; margin-top: 2px; }
+.pop .chipdetail .blocktitle { margin-top: 8px; }
+/* 套装属性：2/4/6 件阈值，已激活高亮、未达显示进度 */
+.pop .setlist { display: grid; gap: 3px; }
+.pop .setrow { display: flex; align-items: center; gap: 7px; font-size: 10px; color: #a9bfd5;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .09); border-radius: 7px; padding: 3px 8px; }
+.pop .setrow.on { color: #e6f2ff; background: rgba(143, 209, 79, .08); border-color: rgba(143, 209, 79, .35); }
+.pop .setrow .slv { flex: none; width: 34px; font-size: 10px; color: #9fb9d2; }
+.pop .setrow .sname { flex: 1; min-width: 0; line-height: 1.4; }
+.pop .setrow .sbadge { flex: none; font-size: 9px; color: #8fa8c0; }
+.pop .setrow.on .sbadge { color: #8fd14f; }
+.pop .setrow.lock { opacity: .62; }
+/* 军阵图标（战鹰/毒蝎/狂鲨）：图标即身份，军阵名只进 title/aria；未配置不出图标 */
+.pop .fmicon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px;
+  overflow: hidden; background: rgba(88, 176, 255, .12); border: 1px solid rgba(121, 193, 255, .3); }
+.pop .fmicon img { width: 100%; height: 100%; display: none; object-fit: contain; }
+.pop .fmicon.hasicon img { display: block; }
+.pop .fmicon.hasicon .uph { display: none; }
+.pop .fmicon .uph { font-size: 11px; line-height: 1; font-weight: 700; color: #9fd0ff; }
+/* 军阵九宫格（方案A）：46px 大图标 + 右下角数量胶囊，等级/名称只进 title */
+.pop .fgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.pop .fcell { position: relative; height: 60px; display: grid; place-items: center; min-width: 0;
+  background: rgba(255, 255, 255, .055); border: 1px solid rgba(255, 255, 255, .11); border-radius: 8px; }
+.pop .fcell.empty { background: rgba(255, 255, 255, .02); border-style: dashed;
+  border-color: rgba(255, 255, 255, .1); color: #66798c; font-size: 9px; }
+.pop .fcell .uico { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+.pop .fcell .uico img { width: 46px; height: 46px; display: none; object-fit: contain;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .5)); }
+.pop .fcell .uico.hasicon img { display: block; }
+.pop .fcell .uico.hasicon .uph { display: none; }
+/* 兵种图标未就绪：格内首字占位（图加载成功后 hasicon 隐藏占位） */
+.pop .fcell .uico .uph { font-size: 18px; line-height: 1; font-weight: 700; color: #9fd0ff; }
+.pop .fcell .uico.tank .uph { color: #ffd166; }
+.pop .fcell .cnum { position: absolute; right: 4px; bottom: 4px; font-size: 10px; font-weight: 600;
+  color: #ffd166; background: rgba(8, 18, 30, .88); border: 1px solid rgba(255, 209, 102, .38);
+  border-radius: 999px; padding: 0 5px; line-height: 14px; font-variant-numeric: tabular-nums; }
+.pop .bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; margin: 2px 0 8px; }
+.pop .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #58b0ff, #79c1ff); }
+.pop .bar.good i { background: linear-gradient(90deg, #6fae3a, #a5e06a); }
+.pop .pill.info { color: #9cd2ff; background: rgba(88, 176, 255, .16); border-color: rgba(88, 176, 255, .4); }
+.pop .pill.off { color: #c3d0dc; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); }
 .pop .opts { display: grid; gap: 6px; }
 /* 补员计划（P4）：计数行 + 执行进度 + 渠道行 + 未采用折叠 + 汇总 */
 .pop .cntline { font-size: 11px; color: #9fb9d2; margin-bottom: 6px; }
 /* 补员计划的英雄闸提示行：琥珀色，与计数行并列（兵员齐但英雄未归队时唯一动作提示） */
 .pop .herowarn {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px;
   font-size: 11px; color: #3a2403; background: rgba(255, 209, 102, .9);
-  border-radius: 6px; padding: 4px 8px; margin: 0 0 6px;
+  border-radius: 6px; padding: 5px 8px; margin: 0 0 6px; line-height: 1.35;
 }
+.pop .herowarn .hw-txt { flex: 1 1 120px; min-width: 0; }
 /* 执行中进度条：宽度=估算完成比；流动条纹表示仍在推进（等待推送时不显停滞） */
 .pop .prog {
   height: 6px; border-radius: 3px; overflow: hidden;
@@ -322,13 +521,6 @@ const STYLE = `
 /* 执行中「中断」：醒目但不求和确认，点即停发新包 */
 .acts .stop { background: rgba(200, 80, 63, .88); color: #fff; border-color: rgba(255, 160, 140, .45); font-weight: 600; }
 .acts .stop:disabled { opacity: .5; cursor: default; }
-/* 按钮内按键提示：主按钮=Y（Enter 也可触发），关闭不提示 Esc；用 currentColor 适配黄/红/灰底 */
-.acts .kbd {
-  display: inline-block; margin-left: 5px; padding: 0 4px; border-radius: 4px;
-  border: 1px solid currentColor; font: inherit; font-size: 10px; line-height: 14px;
-  font-weight: 400; opacity: .65; vertical-align: 1px;
-}
-.acts .kbd + .kbd { margin-left: 3px; }
 .toast {
   position: fixed; z-index: 2; left: 50%; transform: translateX(-50%);
   background: rgba(10, 24, 40, .92); color: #eaf2fb;
@@ -346,9 +538,9 @@ const STYLE = `
  * @param {(mecha:object)=>void} opts.onRepairClick 点击损坏机甲的图标（上层决定是否弹确认）
  * @param {(mecha:object, option:object, mode:'auto'|'manual')=>void} opts.onSubmit 确认气泡中提交一项维修手段
  *   （mode=auto 时上层被拒可自动降一级；manual 为手动选定，即契约不换手段）
- * @param {(mecha:object)=>void} [opts.onIdleClick] 点击非损坏机甲的图标（上层 toast 状态用）
+ * @param {(mecha:object)=>void} [opts.onMechaMarch] 机甲信息卡点击「定位队列」（地图聚焦该机甲行军）
  * @param {(troop:object)=>void} [opts.onTroopClick] 点击兵种槽图标（P2 只提示状态；补员确认在 P4 接入）
- * @param {(preset:object)=>void} [opts.onPresetClick] 点击预设队列槽图标（无匹配行军时打开补员计划）
+ * @param {(preset:object)=>void} [opts.onPresetClick] 点击预设队列槽图标（有缺口/英雄不齐时打开补员计划）
  * @param {(preset:object, marchId:string)=>void} [opts.onPresetMarch] 点击预设队列行军队列角标/选择项（地图定位）
  * @param {(plan:object)=>void} [opts.onPlanExec] 补员计划气泡点击「执行补员」
  * @param {(plan:object)=>void} [opts.onPlanStop] 执行中点击「中断」（停发新包、唤醒等待，不回滚已发包）
@@ -359,7 +551,7 @@ const STYLE = `
 export function createView(opts) {
   var onRepairClick = opts.onRepairClick;
   var onSubmit = opts.onSubmit;
-  var onIdleClick = opts.onIdleClick || function () {};
+  var onMechaMarch = opts.onMechaMarch || function () {};
   var onTroopClick = opts.onTroopClick || function () {};
   var onPresetClick = opts.onPresetClick || function () {};
   var onPresetMarch = opts.onPresetMarch || function () {};
@@ -416,6 +608,10 @@ export function createView(opts) {
   var planPop = null;
   /** @type {{m:object}|null} 预设队列多队列选择气泡状态（与 confirm/planPop/gearPop/marchPop 互斥） */
   var marchPop = null;
+  /** @type {{m:object}|null} 预设队列信息卡（兵员已齐/行军中；与计划/确认等互斥） */
+  var presetInfoPop = null;
+  /** @type {{m:object, tab:'mecha'|'chips'}|null} 机甲信息卡（非损坏态；TAB 切换机甲/芯片组） */
+  var mechaInfoPop = null;
   /** @type {{m:object, pending:boolean}|null} 道具类槽气泡状态（城皮技能/药剂/护盾；与 confirm/planPop 互斥） */
   var gearPop = null;
   /** @type {number} toast 定时器 */
@@ -785,7 +981,7 @@ export function createView(opts) {
     dockEl.style.left = Math.round(left) + 'px';
     dockEl.style.top = Math.round(top) + 'px';
     dockEl.style.transform = 'translate(-50%, -50%)';
-    if (confirm || planPop || gearPop || marchPop) positionPop();
+    if (confirm || planPop || gearPop || marchPop || presetInfoPop || mechaInfoPop) positionPop();
   }
 
   /**
@@ -880,7 +1076,12 @@ export function createView(opts) {
    * 全放不下时小屏改底部抽屉。贴边夹取会把气泡压回坞身，故不再用 clamp 硬塞。
    */
   function positionPop() {
-    if (!popEl || popEl.hidden || (!confirm && !planPop && !gearPop && !marchPop) || !dockEl)
+    if (
+      !popEl ||
+      popEl.hidden ||
+      (!confirm && !planPop && !gearPop && !marchPop && !presetInfoPop && !mechaInfoPop) ||
+      !dockEl
+    )
       return;
     var vp = viewport();
     var dr = dockEl.getBoundingClientRect();
@@ -1248,18 +1449,12 @@ export function createView(opts) {
       return;
     }
     if (cur.kind === 'presetQueue') {
-      var ms = Array.isArray(cur.marches) ? cur.marches : [];
+      if (presetInfoPop && presetInfoPop.m.key === cur.key) {
+        closePop();
+        return;
+      }
       if (marchPop && marchPop.m.key === cur.key) {
         closePop();
-        return;
-      }
-      if (ms.length === 1) {
-        closePop();
-        onPresetMarch(cur, ms[0].id);
-        return;
-      }
-      if (ms.length > 1) {
-        openMarchChoice(cur, el);
         return;
       }
       if (
@@ -1270,6 +1465,16 @@ export function createView(opts) {
       ) {
         if (planPop.exec && planPop.exec.pending) return;
         closePop();
+        return;
+      }
+      var ms = Array.isArray(cur.marches) ? cur.marches : [];
+      if (ms.length > 1) {
+        openMarchChoice(cur, el);
+        return;
+      }
+      // 行军中 → 信息卡（卡内定位队列）；有缺口/英雄不齐 → 补员计划；其余弹编队信息卡
+      if (ms.length === 1 || (!(Number(cur.gap) > 0) && !(Number(cur.heroMissing) > 0))) {
+        openPresetInfo(cur, el);
         return;
       }
       onPresetClick(cur);
@@ -1285,8 +1490,12 @@ export function createView(opts) {
       openGear(cur);
       return;
     }
+    if (mechaInfoPop && mechaInfoPop.m.key === cur.key) {
+      closePop();
+      return;
+    }
     if (cur.state === 5) onRepairClick(cur);
-    else onIdleClick(cur);
+    else openMechaInfo(cur);
   }
 
   /**
@@ -1443,6 +1652,7 @@ export function createView(opts) {
             if (!url || !img.parentNode) return;
             img.src = url;
             img.hidden = false;
+            if (img.parentNode.classList) img.parentNode.classList.add('hasicon');
           },
           { retry: true },
         );
@@ -1618,17 +1828,58 @@ export function createView(opts) {
   }
 
   /**
+   * 效果描述限高：默认 2 行，量出被裁掉的高度后按需挂「…展开」；
+   * 用户已展开（gearPop.expanded）时按同一差值把卡片抬高，重绘/30s 刷新不丢展开态。
+   */
+  function setupGearExpanded() {
+    var box = popEl && popEl.querySelector('.auto');
+    var txt = box && box.querySelector('.txt');
+    if (!box || !txt) return;
+    var full = txt.scrollHeight;
+    var clamped = txt.clientHeight;
+    if (!(full > clamped + 1)) return;
+    box.classList.add('clamped');
+    var more = box.querySelector('.more');
+    if (!gearPop || !gearPop.expanded) return;
+    var extra = Math.max(0, full - clamped);
+    box.classList.add('expanded');
+    popEl.classList.add('expanded');
+    popEl.style.setProperty('--extra', extra + 'px');
+    if (more) more.textContent = '收起';
+  }
+
+  /**
    * 渲染道具类槽气泡（城皮技能/药剂/护盾；内容在 gear/view，容器只装配关闭/使用事件）。
    * @param {number} nowSec 服务器秒
    */
   function renderGear(nowSec) {
     if (!popEl || !gearPop) return;
     popEl.classList.remove('report');
+    popEl.classList.remove('expanded');
+    popEl.style.removeProperty('--extra');
     popEl.setAttribute('aria-label', '道具使用确认');
     popEl.innerHTML = gearView.renderGearHtml(gearPop.m, nowSec, gearPop.pending);
     popSubEl = popEl.querySelector('.sub');
+    hydrateIcons();
+    setupGearExpanded();
     var cancel = popEl.querySelector('.close');
     if (cancel) cancel.addEventListener('click', closePop);
+    var more = popEl.querySelector('[data-gear-more]');
+    if (more)
+      more.addEventListener('click', function () {
+        var box = popEl.querySelector('.auto');
+        var txt = box && box.querySelector('.txt');
+        if (!box || !txt) return;
+        var open = !box.classList.contains('expanded');
+        var extra = open ? Math.max(0, txt.scrollHeight - txt.clientHeight) : 0;
+        box.classList.toggle('expanded', open);
+        popEl.classList.toggle('expanded', open);
+        if (open) popEl.style.setProperty('--extra', extra + 'px');
+        else popEl.style.removeProperty('--extra');
+        more.textContent = open ? '收起' : '…展开';
+        gearPop.expanded = open;
+        positionPop();
+      });
     var useBtn = popEl.querySelector('[data-gear-use]');
     if (useBtn)
       useBtn.addEventListener('click', function () {
@@ -1665,7 +1916,7 @@ export function createView(opts) {
    */
   function openGear(m) {
     closePop();
-    gearPop = { m: m, pending: false };
+    gearPop = { m: m, pending: false, expanded: false };
     popEl.hidden = false;
     renderGear(lastNowSec);
     positionPop();
@@ -1705,19 +1956,118 @@ export function createView(opts) {
     positionPop();
   }
 
+  /** 渲染预设队列信息卡（兵员已齐/行军中；内容在 preset/view） */
+  function renderPresetInfo() {
+    if (!popEl || !presetInfoPop) return;
+    popEl.classList.remove('report');
+    popEl.setAttribute('aria-label', '预设编队信息');
+    popEl.innerHTML = presetView.renderInfoHtml(presetInfoPop.m);
+    popSubEl = null;
+    hydrateIcons();
+    var close = popEl.querySelector('.close');
+    if (close) close.addEventListener('click', closePop);
+    var locate = popEl.querySelector('[data-preset-locate]');
+    if (locate)
+      locate.addEventListener('click', function () {
+        var cur = presetInfoPop && presetInfoPop.m;
+        if (!cur || !(cur.marches && cur.marches.length)) return;
+        var mid = cur.marches[0].id;
+        closePop();
+        onPresetMarch(cur, mid);
+      });
+    positionPop();
+  }
+
+  /**
+   * 打开预设队列信息卡（与计划/确认/道具气泡互斥）。
+   * @param {object} m 槽投影
+   * @param {HTMLElement} el 入口图标（定位/箭头锚点）
+   */
+  function openPresetInfo(m, el) {
+    closePop();
+    popAnchor = el;
+    presetInfoPop = { m: m };
+    popEl.hidden = false;
+    renderPresetInfo();
+    positionPop();
+  }
+
+  /** 渲染机甲信息卡（机甲/芯片组 TAB；内容在 mecha/view） */
+  function renderMechaInfo() {
+    if (!popEl || !mechaInfoPop) return;
+    popEl.classList.remove('report');
+    popEl.setAttribute('aria-label', '机甲信息');
+    popEl.innerHTML = mechaView.renderInfoHtml(mechaInfoPop.m, mechaInfoPop.tab);
+    popSubEl = null;
+    hydrateIcons();
+    var close = popEl.querySelector('.close');
+    if (close) close.addEventListener('click', closePop);
+    popEl.querySelectorAll('[data-mecha-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!mechaInfoPop) return;
+        var tab = btn.getAttribute('data-mecha-tab');
+        if (tab !== 'mecha' && tab !== 'chips') return;
+        if (mechaInfoPop.tab === tab) return;
+        mechaInfoPop.tab = tab;
+        renderMechaInfo();
+        positionPop();
+      });
+    });
+    // 芯片格点开详情浮层（每枚芯片一份，命中 data-detail）；点浮层任意处回到芯片组
+    popEl.querySelectorAll('[data-chip]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var pos = btn.getAttribute('data-chip');
+        var layer = popEl.querySelector('.chiplayer');
+        if (!layer) return;
+        layer.querySelectorAll('.chipdetail').forEach(function (d) {
+          d.hidden = d.getAttribute('data-detail') !== pos;
+        });
+        layer.hidden = false;
+      });
+    });
+    var chiplayer = popEl.querySelector('.chiplayer');
+    if (chiplayer)
+      chiplayer.addEventListener('click', function () {
+        chiplayer.hidden = true;
+      });
+    var locate = popEl.querySelector('[data-mecha-locate]');
+    if (locate)
+      locate.addEventListener('click', function () {
+        var cur = mechaInfoPop && mechaInfoPop.m;
+        closePop();
+        if (cur) onMechaMarch(cur);
+      });
+    positionPop();
+  }
+
+  /**
+   * 打开机甲信息卡（非损坏态；损坏仍走维修确认）。
+   * @param {object} m 槽投影
+   */
+  function openMechaInfo(m) {
+    closePop();
+    mechaInfoPop = { m: m, tab: 'mecha' };
+    popEl.hidden = false;
+    renderMechaInfo();
+    positionPop();
+  }
+
   /** 关闭确认气泡 */
   function closePop() {
     confirm = null;
     planPop = null;
     gearPop = null;
     marchPop = null;
+    presetInfoPop = null;
+    mechaInfoPop = null;
     popSubEl = null;
     popKeep = null;
     hidePopArrow();
     if (popEl) {
       popEl.hidden = true;
       popEl.innerHTML = '';
-      popEl.classList.remove('sheet', 'report');
+      popEl.classList.remove('sheet', 'report', 'expanded');
+      popEl.style.removeProperty('--extra');
     }
   }
 
@@ -1733,7 +2083,7 @@ export function createView(opts) {
   }
 
   /**
-   * Y / Enter 主操作入口：气泡在场时触发该气泡的主按钮，走与点击按钮完全相同的监听路径。
+   * 空格 / Enter 主操作入口：气泡在场时触发该气泡的主按钮，走与点击按钮完全相同的监听路径。
    * 主按钮口径：维修确认=确认维修、补员计划=执行补员/中断、道具=使用；
    * 没有可用主操作且只剩「关闭」时，关闭即主按钮（报告态、无执行渠道的计划、不可用道具）。
    * 主操作在途置灰（发送中/中断中）时按键无动作但消费，避免中途误关或落到游戏里；
@@ -1745,6 +2095,10 @@ export function createView(opts) {
     var btn;
     if (marchPop) {
       btn = popEl.querySelector('.close');
+    } else if (presetInfoPop) {
+      btn = popEl.querySelector('[data-preset-locate]') || popEl.querySelector('.close');
+    } else if (mechaInfoPop) {
+      btn = popEl.querySelector('[data-mecha-locate]') || popEl.querySelector('.close');
     } else if (gearPop) {
       var useBtn = popEl.querySelector('[data-gear-use]');
       // 在途置灰的「发送中」仍占主键（不误关）；压根没有使用键（不可用态）才回落关闭
@@ -1994,6 +2348,24 @@ export function createView(opts) {
         var msNow = Array.isArray(mcur.marches) ? mcur.marches : [];
         if (!msNow.length) closePop();
         else if (marchSigOf(mcur) !== msig) renderMarchChoice();
+      }
+    }
+    // 预设信息卡：槽消失即关闭，其余原位刷新（行军/缺口/英雄随推送变化）
+    if (presetInfoPop) {
+      var qinfo = findItem(presetInfoPop.m.key);
+      if (!qinfo || qinfo.kind !== 'presetQueue') closePop();
+      else {
+        presetInfoPop.m = qinfo;
+        renderPresetInfo();
+      }
+    }
+    // 机甲信息卡：槽消失或转为损坏（改走维修确认）即关闭，其余原位刷新并保留当前 TAB
+    if (mechaInfoPop) {
+      var minfo = findItem(mechaInfoPop.m.key);
+      if (!minfo || minfo.kind !== 'mecha' || minfo.state === 5) closePop();
+      else {
+        mechaInfoPop.m = minfo;
+        renderMechaInfo();
       }
     }
     // 道具类气泡：槽消失即关闭；其余原位刷新投影（持有量/冷却/生效态随推送变化）

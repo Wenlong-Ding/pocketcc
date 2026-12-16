@@ -1,8 +1,18 @@
 /**
- * 预设队列槽的环/行军队列角标/队列选择与补员计划渲染（dock/view 只做 DOM 与事件装配）。
+ * 预设队列槽的环/行军队列角标/队列选择/补员计划/编队信息卡渲染（dock/view 只做 DOM 与事件装配）。
  */
 import { esc } from '../dock/format.js';
-import { progView, laneRowsHtml, mergeLanes, routeRowsHtml, countsLine } from '../troop/view.js';
+import { fmtLargeNum } from '../../../../core/map.js';
+import {
+  statsHtml,
+  rowLine,
+  stateBox,
+  planStatsHtml,
+  progView,
+  laneRowsHtml,
+  mergeLanes,
+  routeRowsHtml,
+} from '../troop/view.js';
 
 const MARCH_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 11.2 21 3l-8.2 18-2.2-7.6L3 11.2z"/></svg>';
@@ -10,9 +20,6 @@ const MARCH_SVG =
 export const MAX_FAN = 3;
 
 const CLOSE_SPAN_DIV = '</span></div>';
-/** 执行前预留进度槽：空轨道 + 等高文案行，执行中填充后渠道行位置不变 */
-const PROG_IDLE =
-  '<div class="prog idle" aria-hidden="true"></div><div class="progtxt" aria-hidden="true"></div>';
 
 function marchLabel(m) {
   var st = Number(m && m.st) || 0;
@@ -21,10 +28,110 @@ function marchLabel(m) {
   return '驻留';
 }
 
+/** 统一「行军状态」行：无行军=基地，行军中=目的地坐标。
+ * 预设投影没有单条 march 字段，行军数据在 marches[]（取第一支，多队列另有选择气泡）。 */
+function marchStatus(m) {
+  var mr = (m && m.march) || (m && Array.isArray(m.marches) ? m.marches[0] : null);
+  if (!mr) {
+    var wip = !!(m && m.marching);
+    return {
+      text: wip ? '行军中' : '基地',
+      status: wip ? '行军中' : '基地',
+      tone: wip ? 'info' : '',
+    };
+  }
+  var label = marchLabel(mr);
+  return {
+    text:
+      label + ' (' + Math.round(Number(mr.tx) || 0) + ', ' + Math.round(Number(mr.ty) || 0) + ')',
+    status: label,
+    tone: 'info',
+  };
+}
+
+/**
+ * 编队英雄迷你头像行（缺头像的英雄跳过；缺失置灰打点）。
+ * @param {Array<{path:string,miss:boolean}>} list 投影 heroes
+ * @returns {string}
+ */
+function heroesHtml(list) {
+  var arr = Array.isArray(list) ? list : [];
+  var out = '<div class="heroes mini">';
+  for (var i = 0; i < arr.length; i++) {
+    var h = arr[i] || {};
+    out +=
+      '<span class="hero' +
+      (h.miss ? ' miss' : '') +
+      '">' +
+      (h.path ? '<img data-ipath="' + esc(h.path) + '" hidden alt="">' : '') +
+      (h.miss ? '<span class="hb">!</span>' : '') +
+      '</span>';
+  }
+  return out + '</div>';
+}
+
+/**
+ * 军阵图标（战鹰/毒蝎/狂鲨）：只显示图标，军阵名只进 title/aria；未配置/加载失败显示「阵」占位。
+ * @param {{id:number,name:string,iconPath:string}} f 投影 formation
+ * @returns {string}
+ */
+function formationIconHtml(f) {
+  var fm = f || {};
+  if (!(Number(fm.id) > 0)) return '';
+  var label = fm.name || '军阵';
+  return (
+    '<span class="fmicon" role="img" aria-label="' +
+    esc(label) +
+    '" title="' +
+    esc(label) +
+    '">' +
+    (fm.iconPath ? '<img data-ipath="' + esc(fm.iconPath) + '" hidden alt="">' : '') +
+    '<span class="uph">阵</span></span>'
+  );
+}
+
+/** 九宫格小标题：有军阵图标时「[图标] 出征单位」，无配置时退回文字「军阵 · 出征单位」。 */
+function unitHeadHtml(f) {
+  var ic = formationIconHtml(f);
+  return ic ? ic + '<span>出征单位</span>' : '<span>军阵 · 出征单位</span>';
+}
+
+/**
+ * 军阵出征单位九宫格（方案A）：格内只放大图标 + 右下角数量胶囊，等级/名称只进 title，空位虚线弱化。
+ * @param {Array<{name:string,level:number,type:number,iconPath:string,num:number}>} cells 投影 cells
+ * @returns {string}
+ */
+function fgridHtml(cells) {
+  var arr = Array.isArray(cells) ? cells : [];
+  var html = '';
+  for (var i = 0; i < 9; i++) {
+    var c = arr[i];
+    if (!c) {
+      html += '<div class="fcell empty"><span>空</span></div>';
+      continue;
+    }
+    var num = Number(c.num) || 0;
+    var tip = (c.name || '') + ' Lv.' + (Number(c.level) || 0) + ' ×' + num;
+    html +=
+      '<div class="fcell" title="' +
+      esc(tip) +
+      '"><span class="uico ' +
+      (Number(c.type) === 101 ? 'tank' : 'air') +
+      '">' +
+      (c.iconPath ? '<img data-ipath="' + esc(c.iconPath) + '" hidden alt="">' : '') +
+      '<span class="uph">' +
+      esc((c.name || '?').slice(0, 1)) +
+      '</span></span><span class="cnum">×' +
+      num +
+      '</span></div>';
+  }
+  return '<div class="fgrid" role="group" aria-label="出征单位九宫格">' + html + '</div>';
+}
+
 /**
  * 单预设队列槽的环与缺口角标：环 = 可派/目标，缺口用文本胶囊角标。
  * 英雄不齐（heroMissing>0 且未行军）不占角标位：头像置灰、环改中性灰（与「可派」绿环区分禁用态），
- * 原因只并入标题/aria，点击时提示并开补员计划。
+ * 原因只并入标题/aria，点击时弹补员计划。
  * @param {object} m 投影
  * @returns {{ratio:number,color:string,damaged:boolean,badgeClass:string,badgeHtml:string,badgeText:string,title:string}}
  */
@@ -204,46 +311,60 @@ function itemRoutes(items) {
   return out;
 }
 
+/** 缺口兵种行：`名称 Lv.N` + `缺 N / 目标 M`。 */
+function unitHtml(it) {
+  var level = Math.max(0, Number(it && it.level) || 0);
+  var gap = Math.max(0, Number(it && it.gap) || 0);
+  var need = Math.max(0, Number(it && it.need) || (Number(it && it.have) || 0) + gap);
+  return (
+    '<div class="unit"><span class="un">' +
+    esc((it && it.name) || '') +
+    (level > 0 ? ' Lv.' + level : '') +
+    '</span><span class="uv">缺 <b>' +
+    fmtLargeNum(gap, false, true) +
+    '</b> / 目标 ' +
+    fmtLargeNum(need, false, true) +
+    '</span></div>'
+  );
+}
+
 /**
  * 预设队列补员计划气泡 HTML（事件绑定留在 dock/view）。
- * 不按兵种/单位区分：渠道汇总成一份清单（不预测数量），执行前预留空进度槽，
- * 执行中按渠道汇总状态与已补数量；结束后的去留与贡献、最终材料见 troop/view.renderReportHtml。
+ * 头部统计块 + 统一「行军状态」行 + 英雄不齐横幅（迷你头像）+ 缺口兵种与跨兵种去重渠道；
+ * 执行中正文换成进度与逐渠道状态；不预留空进度槽。
  * @param {object} planPop {plan, exec}
  * @returns {string}
  */
 export function renderPlanHtml(planPop) {
-  var p = planPop.plan || {};
-  var items = Array.isArray(p.items) ? p.items : [];
+  var p = (planPop && planPop.plan) || {};
+  var exec = (planPop && planPop.exec) || {};
   var cnt = p.counters || {};
   var gap = Math.max(0, Number(cnt.gap) || 0);
-  var exec = planPop.exec || {};
   var heroN = Math.max(0, Number(p.heroMissing) || 0);
+  var heroes = Array.isArray(p.heroes) ? p.heroes : [];
+  var items = Array.isArray(p.items) ? p.items : [];
+  var routes = itemRoutes(items);
+  var ms = marchStatus(p);
   var subText;
   if (exec.pending) subText = '按渠道顺序逐个执行，可随时中断';
-  else if (exec.canExec) subText = '按渠道顺序逐个执行 · 执行时自动接力';
+  else if (exec.canExec && gap > 0) subText = '按渠道顺序逐个执行 · 执行时自动接力';
   else if (gap > 0) subText = '当前无可启用补员渠道';
-  else subText = heroN > 0 ? '兵员已齐 · 待英雄归队' : '已满足编队需求';
+  else if (heroN > 0) subText = '兵员已齐 · 待英雄归队';
+  else subText = '已满足编队需求';
   var execBtn = exec.pending
-    ? '<button type="button" class="stop" data-stop="1">中断<kbd class="kbd">Y</kbd></button>'
+    ? '<button type="button" class="stop" data-stop="1">中断</button>'
     : exec.canExec && gap > 0
-      ? '<button type="button" class="ok" data-exec="1">执行补员<kbd class="kbd">Y</kbd></button>'
+      ? '<button type="button" class="ok" data-exec="1">执行补员</button>'
       : '';
-  var foot =
-    '<div class="acts">' + execBtn + '<button type="button" class="close">关闭</button></div>';
-  var head =
-    '<div class="hd"><span class="tt">补员计划 · ' +
-    esc(p.name || '') +
-    CLOSE_SPAN_DIV +
-    '<div class="sub">' +
-    esc(subText) +
-    '</div>' +
-    '<div class="cntline">' +
-    esc(countsLine(p)) +
-    '</div>' +
-    (heroN > 0
-      ? '<div class="herowarn">英雄不齐 · ' + heroN + ' 名不在可派名单（出征前需全部归队）</div>'
-      : '');
-  var progHtml = PROG_IDLE;
+  var herowarn =
+    heroN > 0
+      ? '<div class="herowarn">' +
+        (heroes.length ? heroesHtml(heroes) : '') +
+        '<span class="hw-txt">英雄不齐 · ' +
+        heroN +
+        ' 名不在可派名单（出征前需全部归队）</span></div>'
+      : '';
+  var progHtml = '';
   if (exec.pending) {
     var pv = progView(exec.progress, true);
     progHtml =
@@ -256,41 +377,135 @@ export function renderPlanHtml(planPop) {
       esc(pv.line) +
       '</div>';
   }
-  if (!items.length) return head + progHtml + foot;
-
-  var routes = itemRoutes(items);
-  var blocks;
+  var body;
   if (exec.pending) {
     var chs = exec.progress && exec.progress.channels;
-    blocks =
+    body =
       chs && chs.length
         ? '<div class="chs">' + laneRowsHtml(mergeLanes(chs)) + '</div>'
         : routes.length
           ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
           : '';
+  } else if (items.length) {
+    body =
+      '<div class="section"><div class="blocktitle">缺口兵种</div><div class="units">' +
+      items.map(unitHtml).join('') +
+      '</div></div>';
+    body += routes.length
+      ? '<div class="section"><div class="blocktitle">补员渠道（按顺序接力）</div><div class="chs">' +
+        routeRowsHtml(routes) +
+        '</div></div>'
+      : stateBox(
+          'warn',
+          '!',
+          '没有启用中的补员渠道',
+          '到战备坞配置页启用至少一个渠道后，再重新打开计划。',
+        );
+  } else if (heroN > 0) {
+    body = stateBox('warn', '!', '兵员已齐，等待英雄归队', '英雄全部归队后才能出征；无需补兵。');
   } else {
-    blocks = routes.length
-      ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
-      : '<div class="note">当前无启用的补员渠道</div>';
+    body = stateBox('ok', '✓', '已满足编队需求', '兵员与英雄均齐全，可随时出征。');
   }
-  var notes = Array.isArray(p.notes) ? p.notes : [];
   return (
-    head +
+    '<div class="hd"><span class="tt">补员计划 · ' +
+    esc(p.name || '') +
+    CLOSE_SPAN_DIV +
+    '<div class="sub">' +
+    esc(subText) +
+    '</div>' +
+    planStatsHtml(p) +
+    '<div class="rows">' +
+    rowLine('行军状态', ms.text, ms.tone) +
+    '</div>' +
+    herowarn +
     progHtml +
     '<div class="bd">' +
-    blocks +
-    (notes.length
-      ? '<details class="fold"><summary>说明 ' +
-        notes.length +
-        ' 条</summary><div class="notes">' +
-        notes
-          .map(function (t) {
-            return '<div class="n">' + esc(t) + '</div>';
-          })
-          .join('') +
-        '</div></details>'
-      : '') +
+    body +
     '</div>' +
-    foot
+    '<div class="acts">' +
+    execBtn +
+    '<button type="button" class="close">关闭</button></div>'
+  );
+}
+
+/**
+ * 预设队列信息卡（兵员已齐 / 行军中）：统计块 + 统一「行军状态」行 +
+ * 编队英雄头像 + 军阵出征单位九宫格；行军中主按钮「定位队列」。
+ * @param {object} m 槽投影
+ * @returns {string}
+ */
+export function renderInfoHtml(m) {
+  var p = m || {};
+  var marching = !!p.marching;
+  var target = Math.max(0, Number(p.target) || 0);
+  var covered = Math.max(0, Number(p.covered) || 0);
+  var gap = Math.max(0, Number(p.gap) || 0);
+  var heroN = Math.max(0, Number(p.heroMissing) || 0);
+  var heroes = Array.isArray(p.heroes) ? p.heroes : [];
+  var cells = Array.isArray(p.cells) ? p.cells : [];
+  var ms = marchStatus(p);
+  var pill = marching
+    ? '<span class="pill info">行军中</span>'
+    : '<span class="pill ok">可派</span>';
+  var sub;
+  if (marching) {
+    sub =
+      '行军 ' +
+      fmtLargeNum(covered, false, true) +
+      ' / 出征 ' +
+      fmtLargeNum(target, false, true) +
+      (gap > 0 ? ' · 战损缺 ' + fmtLargeNum(gap, false, true) : '');
+  } else if (heroN > 0) {
+    sub = '英雄不齐 · ' + heroN + ' 名不在可派名单';
+  } else {
+    sub = '兵员已齐 · 英雄齐全，可随时出征';
+  }
+  var tone = marching
+    ? 'info'
+    : target > 0
+      ? covered >= target
+        ? 'ok'
+        : covered * 2 >= target
+          ? 'warn'
+          : 'bad'
+      : 'warn';
+  var stats = statsHtml([
+    [marching ? '行军' : '可派', fmtLargeNum(covered, false, true), tone],
+    [marching ? '出征' : '目标', fmtLargeNum(target, false, true), ''],
+    ['缺口', fmtLargeNum(gap, false, true), gap > 0 ? 'warn' : 'ok'],
+    // 第四格只显示行军状态值（驻留/前往/返回/基地），坐标留在副标题与计划行
+    ['', ms.status, ms.tone],
+  ]);
+  // 两态共用同一小标题（军阵图标 + 迷你英雄 + 计数）：46px 单位图标九宫格在 430 高内不滚动
+  var body =
+    '<div class="section"><div class="blocktitle shead">' +
+    unitHeadHtml(p.formation) +
+    '<span class="sp"></span>' +
+    (heroes.length ? heroesHtml(heroes) : '') +
+    '<span class="rnum">' +
+    (marching ? '有效 ' : '共 ') +
+    fmtLargeNum(marching ? covered : target, false, true) +
+    '</span></div>' +
+    fgridHtml(cells) +
+    '</div>';
+  var locate = marching
+    ? '<button type="button" class="ok" data-preset-locate="1">定位队列</button>'
+    : '';
+  return (
+    '<div class="hd"><span class="tt">预设队列 · ' +
+    esc(p.name || '') +
+    '</span>' +
+    pill +
+    '</div>' +
+    '<div class="sub">' +
+    esc(sub) +
+    '</div>' +
+    stats +
+    '<div class="bd">' +
+    body +
+    '</div>' +
+    '<div class="acts">' +
+    locate +
+    '<button type="button" class="close">关闭</button></div>'
   );
 }

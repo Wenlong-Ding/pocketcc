@@ -506,16 +506,16 @@ bind({
   },
 });
 
-// Y 触发坞气泡主按钮（确认维修/执行补员/中断/使用，与点击按钮同一条监听路径）；
-// Enter/NumpadEnter 仍作为默认按钮的通用确认键一并接受，只是键帽提示统一显示 Y。
+// 空格触发坞气泡主按钮（确认维修/执行补员/中断/使用，与点击按钮同一条监听路径）；
+// Enter/NumpadEnter 仍作为默认按钮的通用确认键一并接受，只是键帽提示统一显示「空格」。
 // 用 match 避开与游戏侧按键的冲突登记；气泡在场即消费（含主操作置灰时无动作），不在场透传。
 bind({
   id: 'warDock.popPrimary',
-  display: 'Y',
+  display: '空格',
   label: '战备坞气泡主操作',
   where: '大世界·坞内',
   match: function (e) {
-    return e.code === 'KeyY' || e.code === 'Enter' || e.code === 'NumpadEnter';
+    return e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
   },
   scenes: ['NWorldMap'],
   kinds: ['homeland', 'cross'],
@@ -608,7 +608,7 @@ function run(ctx) {
   view = createView({
     onRepairClick: mechaCtl.requestConfirm,
     onSubmit: mechaCtl.onRepairSubmit,
-    onIdleClick: mechaCtl.onIdleClick,
+    onMechaMarch: mechaCtl.locateMarch,
     onTroopClick: function (t) {
       if (!t.ready) {
         if (view) view.toast('兵种数据同步中，稍后再试');
@@ -624,9 +624,6 @@ function run(ctx) {
       if (!t.ready) {
         if (view) view.toast('预设编队数据同步中，稍后再试');
         return;
-      }
-      if (Number(t.heroMissing) > 0 && view) {
-        view.toast(t.name + '：英雄不齐（' + t.heroMissing + ' 名不在可派名单）');
       }
       presetCtl.openPlan(t, slots);
     },

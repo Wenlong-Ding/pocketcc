@@ -10,7 +10,7 @@
  * 补员计划复用 troop 的试算/执行引擎（按缺口兵种逐项试算，顺序执行并汇总报告）。
  */
 import { createLog } from '../../../../core/log.js';
-import { mecha, army, camp, nav, presetMarch } from '../../../../core/game-api.js';
+import { mecha, army, camp, nav, presetMarch, l10n } from '../../../../core/game-api.js';
 import {
   Battle,
   queueBranch,
@@ -231,6 +231,69 @@ function metaText(st) {
 }
 
 /**
+ * 编队英雄头像（按 HeroIds 顺序，缺失英雄置灰打点）：缺头像的英雄跳过。
+ * @param {number[]} heroIds 编队英雄
+ * @param {number[]} missIds 不在可派名单的英雄
+ * @returns {Array<{path:string, miss:boolean}>}
+ */
+function heroAvatars(heroIds, missIds) {
+  var out = [];
+  var ids = Array.isArray(heroIds) ? heroIds : [];
+  for (var i = 0; i < ids.length; i++) {
+    var path;
+    try {
+      path = presetMarch.heroAvatar(ids[i]);
+    } catch (e) {
+      path = '';
+    }
+    if (!path) continue;
+    out.push({ path: path, miss: missIds.indexOf(ids[i]) >= 0 });
+  }
+  return out;
+}
+
+/**
+ * 军阵（战鹰/毒蝎/狂鲨）标识：名称取 formationV2 配置行，图标同游戏军阵选择格
+ * （FightFormationAdvSelectNode 实证 `image/fightFormationAdv/item/icon_<id>`）。
+ * @param {number} fv2 军阵 id（0=未配置）
+ * @returns {{id:number, name:string, iconPath:string}}
+ */
+function formationInfo(fv2) {
+  var id = Math.max(0, Number(fv2) || 0);
+  if (!id) return { id: 0, name: '', iconPath: '' };
+  var row = l10n.tableRow('FORMATION_V2', id);
+  var key = row && row.name;
+  return {
+    id: id,
+    name: key ? l10n.text(key) : '',
+    iconPath: 'image/fightFormationAdv/item/icon_' + id,
+  };
+}
+
+/**
+ * 军阵出征单位格（按 pos 顺序；名称/等级/图标取兵种表）。
+ * @param {object[]} armys ACL 归一部队
+ * @returns {Array<{armyId:number, name:string, level:number, type:number, iconPath:string, num:number}>}
+ */
+function formationCells(armys) {
+  var out = [];
+  var arr = Array.isArray(armys) ? armys : [];
+  for (var i = 0; i < arr.length; i++) {
+    var a = arr[i];
+    var sp = army.spec(a.armyId);
+    out.push({
+      armyId: a.armyId,
+      name: sp ? sp.name : '兵种 ' + a.armyId,
+      level: sp ? sp.level : 0,
+      type: sp ? sp.type : 0,
+      iconPath: sp ? sp.iconPath : '',
+      num: Math.max(0, Number(a.num) || 0),
+    });
+  }
+  return out;
+}
+
+/**
  * @param {object} host {refresh, marchList, pullMarches}
  */
 export function createPreset(host) {
@@ -349,6 +412,9 @@ export function createPreset(host) {
         replacements: [],
         unfillable: 0,
         heroMissing: 0,
+        heroes: [],
+        cells: [],
+        formation: formationInfo(0),
         marches: [],
         marching: false,
         meta: '未配置',
@@ -364,6 +430,7 @@ export function createPreset(host) {
     } catch (e) {
       icons = [];
     }
+    var missIds = heroMissingOf(ref, march);
     var marches = [];
     if (march) {
       marches.push({
@@ -397,7 +464,10 @@ export function createPreset(host) {
       deficient: st.deficient,
       replacements: st.replacements,
       unfillable: st.unfillable,
-      heroMissing: heroMissingOf(ref, march).length,
+      heroMissing: missIds.length,
+      heroes: heroAvatars(raw.heroIds, missIds),
+      cells: formationCells(raw.armys),
+      formation: formationInfo(raw.formationV2),
       marches: marches,
       marching: d.marching,
       meta: metaText(st),
@@ -558,6 +628,7 @@ export function createPreset(host) {
       items.push({
         armyId: def.armyId,
         name: def.name,
+        level: Math.max(0, Number(def.level) || 0),
         iconPath: def.iconPath,
         gap: gap,
         need: def.need,
@@ -577,7 +648,9 @@ export function createPreset(host) {
       presetIndex: status.presetIndex,
       name: status.name,
       marching: !!status.marching,
+      march: status.march || null,
       heroMissing: Math.max(0, Number(status.heroMissing) || 0),
+      heroes: status.heroes || [],
       target: status.target,
       counters: {
         combat: status.covered,
@@ -601,17 +674,19 @@ export function createPreset(host) {
     var now = statusWith(raw);
     var st = now.st;
     var d = displayOf(st);
-    var heroMissing = heroMissingOf(raw.index, now.march).length;
+    var missIds = heroMissingOf(raw.index, now.march);
     var statusView = {
       presetIndex: raw.index,
       name: raw.name,
       marching: d.marching,
+      march: now.march ? { st: now.march.st, tx: now.march.tx, ty: now.march.ty } : null,
       target: d.target,
       covered: d.covered,
       gap: d.gap,
       deficient: st.deficient,
       unfillable: st.unfillable,
-      heroMissing: heroMissing,
+      heroMissing: missIds.length,
+      heroes: heroAvatars(raw.heroIds, missIds),
     };
     var plan = composePlan(slot, slots, raw, statusView, capInfo.capSnap);
     return {
@@ -619,7 +694,7 @@ export function createPreset(host) {
       capSnap: capInfo.capSnap,
       raw: raw,
       plan: plan,
-      heroMissing: heroMissing,
+      heroMissing: missIds.length,
     };
   }
 

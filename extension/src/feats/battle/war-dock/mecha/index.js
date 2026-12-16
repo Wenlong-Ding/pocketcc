@@ -5,7 +5,7 @@
  * 原生不可用/被拒/超时的收口语义见根 index 文档。
  */
 import { createLog } from '../../../../core/log.js';
-import { mecha, nav } from '../../../../core/game-api.js';
+import { mecha, army, nav } from '../../../../core/game-api.js';
 import {
   CMD_MECHA_GET_ALL,
   CMD_USE_CITY_SKILL,
@@ -408,6 +408,7 @@ export function createMecha(host) {
     }
     prevStates[m.mechaId] = m.state;
     var hp = marchHp[m.mechaId];
+    var chipSum = mecha.chipSummary(m.mechaId);
     return {
       kind: 'mecha',
       key: 'm' + m.mechaId,
@@ -416,12 +417,19 @@ export function createMecha(host) {
       level: m.level,
       skinId: m.skinId,
       armyType: m.armyType,
+      armyTypeLabel: army.typeLabel(m.armyType),
       state: m.state,
       marching: m.marching,
+      march: hp ? { st: hp.st, tx: hp.tx, ty: hp.ty } : null,
       cureCd: m.cureCd,
       ringTotal: cureTotals[m.mechaId] || 0,
       hpRatio: hp && hp.full > 0 ? Math.max(0, Math.min(1, hp.cur / hp.full)) : -1,
       iconPath: mecha.iconPath(m.mechaId, m.skinId),
+      chips: mecha.chips(m.mechaId),
+      chipSet: mecha.chipSet(m.mechaId),
+      suitCount: chipSum.suitCount,
+      power: mecha.power(m.mechaId, m.level),
+      parts: mecha.parts(m.mechaId),
       repairOptions: m.state === 5 && env.canRepair ? [1] : [],
     };
   }
@@ -791,21 +799,6 @@ export function createMecha(host) {
     });
   }
 
-  function onIdleClick(m) {
-    if (m.state === 4 || marchHp[m.mechaId]) {
-      focusMarch(m);
-      return;
-    }
-    if (view) view.toast(m.name + '：' + stateText(m.state));
-    log.info(
-      'mecha click idle. mecha=%s;state=%s;marching=%s;hasLedger=%s',
-      m.mechaId,
-      m.state,
-      !!m.marching,
-      !!marchHp[m.mechaId],
-    );
-  }
-
   function requestConfirm(m) {
     if (view) view.requestConfirm(m, mecha.serverNow());
   }
@@ -846,7 +839,7 @@ export function createMecha(host) {
     ingestMarchSnapshot: ingestMarchSnapshot,
     onSkillResp: onSkillResp,
     onRepairSubmit: onRepairSubmit,
-    onIdleClick: onIdleClick,
+    locateMarch: focusMarch,
     requestConfirm: requestConfirm,
     reset: reset,
   };
