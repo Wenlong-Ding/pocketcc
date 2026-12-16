@@ -9,8 +9,18 @@ import { storage } from '../../../../core/storage.js';
 import { mecha, army, camp } from '../../../../core/game-api.js';
 import { getRepairCapability } from '../../../../core/repair-capability.js';
 import { buildPlan, planHasGap, repairLanded } from './plan/index.js';
+import { rowsOfRoute } from './plan/shared.js';
 import { gatherPlanSnapshot } from './snapshot.js';
 import { executePlan } from './exec/index.js';
+import {
+  CAP_REPAIR_KEYS,
+  addPassActions,
+  emptyActions,
+  firstChannelReason,
+  prepRepair,
+  repairBrief,
+  runLane,
+} from './exec/lane.js';
 import { hydrateUnitTimes, unitTimesSnapshot } from './unit-time.js';
 import { ingest as ingestHeroSkillTips } from './plan/thor-quota.js';
 import { fmtCost } from './view.js';
@@ -83,7 +93,6 @@ export function normUnitRoutesOff(v) {
   return out;
 }
 
-const EXEC_REPAIR_KEYS = { freeRepair: true, repairItem: true, repairGold: true };
 const EXEC_RECONCILE_MS = 15000;
 /** @type {number} 合成链材料步落地等待窗口（毫秒；205 推送 / 218 回写可能滞后） */
 const CHAIN_WAIT_MS = 10000;
@@ -168,6 +177,7 @@ function reportOf(agg, stop, aborted) {
       short: agg.short,
     },
     cost: agg.cost,
+    channels: agg.channels || null,
     stop: stop || '',
     aborted: !!aborted,
   };
@@ -183,16 +193,6 @@ function reportOf(agg, stop, aborted) {
       (Number(ex && ex.merged) || 0) >
     0
   );
-}
-
-/** 接力只跑带 exec 句柄的渠道；修复渠道一次点击只执行一次（cap.execute），不参与接力 */
-function hasRelayExec(plan) {
-  var chs = (plan && plan.channels) || [];
-  for (var i = 0; i < chs.length; i++) {
-    var ch = chs[i];
-    if (ch && ch.status === 'use' && ch.exec) return true;
-  }
-  return false;
 }
 
 export function createTroop() {
@@ -262,7 +262,7 @@ export function createTroop() {
     for (var i = 0; i < chs.length; i++) {
       var ch = chs[i];
       if (!ch || ch.status !== 'use') continue;
-      if (EXEC_REPAIR_KEYS[ch.key] || ch.exec) return true;
+      if (CAP_REPAIR_KEYS[ch.key] || ch.exec) return true;
     }
     return false;
   }
@@ -387,29 +387,30 @@ export function createTroop() {
     slot = findSlot(slots, plan);
     if (!slot) return;
     var planNow = fresh.plan;
-    var cap = fresh.cap;
-    var hasRepair = false;
-    var rows = planNow.channels || [];
-    for (var r = 0; r < rows.length; r++) {
-      if (rows[r].status === 'use' && EXEC_REPAIR_KEYS[rows[r].key]) hasRepair = true;
-    }
-    if (!hasExecutablePlan(planNow)) {
+    var routes = Array.isArray(planNow.routes) ? planNow.routes : [];
+    if (!routes.length || !hasExecutablePlan(planNow)) {
       if (view) {
         view.setPlanExec(false);
-        view.toast('当前计划没有可执行渠道');
-      }
-      return;
-    }
-    if (hasRepair && (!cap || !cap.ready() || typeof cap.execute !== 'function')) {
-      if (view) {
-        view.setPlanExec(false);
-        view.toast('维修能力未就绪，无法执行修复');
+        view.toast(routes.length ? '当前计划没有可执行渠道' : '补员渠道未启用');
       }
       return;
     }
     var st = army.states(plan.ref);
     var abort = makeAbort();
     var need0 = Math.max(0, Number(planNow.counters && planNow.counters.need) || 0);
+    // 通道进度：与启用通道一一对应；state=wait/run/done/skip/unreached/aborted
+    var laneRows = [];
+    for (var lr0 = 0; lr0 < routes.length; lr0++) {
+      laneRows.push({
+        key: routes[lr0].key,
+        label: routes[lr0].label,
+        state: 'wait',
+        take: 0,
+        reason: '',
+        actions: null,
+        cost: null,
+      });
+    }
     planExec = {
       slotId: slot.id,
       ref: Number(plan.ref) || 0,
@@ -420,67 +421,14 @@ export function createTroop() {
       until: Date.now() + EXEC_RECONCILE_MS,
       abort: abort,
       need0: need0,
-      progress: { need: need0, done: 0, round: 0, stage: '准备执行' },
+      progress: { need: need0, done: 0, round: 0, stage: '准备执行', channels: laneRows },
     };
     if (view) view.setPlanExec(true, planExec.progress);
-    var res = null;
-    var repairReport = null;
-    if (hasRepair) {
-      // 按渠道顺序取第一条可执行的加速渠道：道具优先于钻石（与计划行顺序一致）；
-      // 开修/加速条数与计划展示的 take 一致，不把本规格全部在修队列都修满
-      var speed = null;
-      var speedMax = 0;
-      var healMax = 0;
-      for (var q = 0; q < rows.length; q++) {
-        if (rows[q].status !== 'use') continue;
-        if (rows[q].key === 'freeRepair') {
-          healMax = Number(rows[q].take) || 0;
-          continue;
-        }
-        if (speed === null && (rows[q].key === 'repairItem' || rows[q].key === 'repairGold')) {
-          speed = rows[q].key === 'repairItem' ? 'item' : 'gold';
-          speedMax = Number(rows[q].take) || 0;
-          // 加速链里的待修段要同拍开修：开修额度 = 免费链 + 本条加速链选中开修的条数
-          healMax += Number(rows[q].healTake) || 0;
-        }
-      }
-      try {
-        planExec.progress = { need: need0, done: 0, round: 0, stage: '修复中' };
-        if (view) view.setPlanExec(true, planExec.progress);
-        res = await cap.execute({
-          armyId: Number(plan.ref) || 0,
-          speed: speed,
-          speedMax: speedMax,
-          healMax: healMax,
-        });
-      } catch (e) {
-        log.warn('troop plan repair exec failed: %s', e && e.message);
-      }
-      if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-      if (!res || !res.ok) {
-        planExec = null;
-        if (view) {
-          view.setPlanExec(false);
-          view.toast(
-            '修复执行未确认：' + ((res && res.reason) || '未知原因') + '（可重新执行）',
-            true,
-          );
-        }
-        log.info(
-          'troop plan repair exec not confirmed. army=%s;reason=%s',
-          plan.ref,
-          (res && res.reason) || 'unknown',
-        );
-        return;
-      }
-      repairReport = res.report || null;
-    }
-    // 执行内自动接力：本轮跑完仍有缺口且本轮有进展时，用新快照重装计划再跑，
-    // 让合兵释放的驻兵仓格、训练清空的队列在同一次点击内被继续用上。
     var relayRound = 0;
-    var relayStop = '';
-    // 账本键=armyId#实例id（exec/runMerge 作用域记账）：低一级材料 218 升级出的实例
-    // 在下一轮更高一级合兵里可再次参合，整链一次点击跑完。
+    var stageText = '准备执行';
+    var anyAction = false;
+    var firstSkip = '';
+    var stopReason = '';
     var mergeUsed = Object.create(null);
     var agg = {
       healed: 0,
@@ -493,207 +441,292 @@ export function createTroop() {
       short: false,
       cost: emptySpendTotal(),
       report: [],
+      channels: laneRows,
     };
-    // 修复渠道（cap.execute）的实际消耗：修复台数（开修∪加速完成）+ 道具实发枚数 + 钻石价目估价
-    if (repairReport) {
-      var repRepaired = repairReport.repaired != null ? repairReport.repaired : repairReport.heal;
-      agg.repaired = Math.max(0, Number(repRepaired) || 0);
-      agg.cost.goldEst += Number(repairReport.gold) || 0;
-      var repIds = Object.keys(repairReport.items || {});
-      for (var ri = 0; ri < repIds.length; ri++) {
-        agg.cost.items[repIds[ri]] =
-          (Number(agg.cost.items[repIds[ri]]) || 0) + (Number(repairReport.items[repIds[ri]]) || 0);
-        var repName = (repairReport.itemNames || {})[repIds[ri]];
-        if (repName && !agg.cost.itemNames[repIds[ri]]) agg.cost.itemNames[repIds[ri]] = repName;
+    var PHASE_TEXT = {
+      heal: '重伤治疗中',
+      card: '开箱中',
+      train: '训练中',
+      thor: '雷神特训中',
+      merge: '合兵中',
+      merges: '向下拆合中',
+    };
+
+    /**
+     * 进度：done=已落地/受理的目标兵数（封顶排产缺口），channels 原位更新状态。
+     * @param {string|null} stage 阶段文案
+     * @param {number} [live] 在飞计数（executePlan 播报）
+     */
+    function pushProgress(stage, live) {
+      if (!planExec) return;
+      if (stage) stageText = stage;
+      var done = Math.min(
+        need0,
+        Math.max(0, agg.repaired + agg.trained + agg.placed + agg.merged + (Number(live) || 0)),
+      );
+      planExec.progress.stage = stageText;
+      planExec.progress.done = Math.max(Number(planExec.progress.done) || 0, done);
+      planExec.progress.round = relayRound;
+      planExec.progress.channels = laneRows;
+      if (view) view.setPlanExec(true, planExec.progress);
+    }
+
+    /**
+     * 当前维修路由的单通道执行：只携带本路由计划额度，按配置顺序独立调用维修能力；
+     * 某条维修渠道被拒/未确认不连坐后续维修渠道。
+     * @param {{plan:object,cap:object|null}} fp 即时计划
+     * @param {string} route 当前维修路由 key
+     * @returns {Promise<{state:string,take:number,reason:string,actions:object|null,cost:object|null}>}
+     */
+    async function runRepairStep(fp, route) {
+      var rows =
+        fp && fp.plan && Array.isArray(fp.plan.channels)
+          ? rowsOfRoute(fp.plan.channels, route)
+          : [];
+      var hasUse = false;
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i] && rows[i].status === 'use' && CAP_REPAIR_KEYS[rows[i].key]) {
+          hasUse = true;
+          break;
+        }
       }
-      // 开修材料（石油/雷神元素等）按资源余额差值实扣记账，与加速道具/钻石并列展示
-      var repResIds = Object.keys(repairReport.res || {});
-      for (var rr = 0; rr < repResIds.length; rr++) {
-        agg.cost.res[repResIds[rr]] =
-          (Number(agg.cost.res[repResIds[rr]]) || 0) +
-          (Number(repairReport.res[repResIds[rr]]) || 0);
+      if (!hasUse) {
+        var noUseWhy = firstChannelReason(rows, CAP_REPAIR_KEYS) || '无待修队列';
+        log.info(
+          'troop plan repair skipped. army=%s;route=%s;reason=%s;rows=%s',
+          plan.ref,
+          route,
+          noUseWhy,
+          repairBrief(rows),
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: noUseWhy,
+          actions: null,
+          cost: null,
+        };
       }
+      var cap = fp.cap;
+      if (!cap || !cap.ready() || typeof cap.execute !== 'function') {
+        log.info(
+          'troop plan repair not ready. army=%s;route=%s;rows=%s',
+          plan.ref,
+          route,
+          repairBrief(rows),
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: '维修能力未就绪',
+          actions: null,
+          cost: null,
+        };
+      }
+      var rp = prepRepair(rows);
+      var res = null;
+      try {
+        res = await cap.execute({
+          armyId: Number(plan.ref) || 0,
+          speed: rp.speed,
+          speedMax: rp.speedMax,
+          healMax: rp.healMax,
+        });
+      } catch (e) {
+        log.warn('troop plan repair exec failed: %s', e && e.message);
+      }
+      if (!res || !res.ok) {
+        var why = (res && res.reason) || '未知原因';
+        log.info(
+          'troop plan repair not confirmed. army=%s;route=%s;reason=%s',
+          plan.ref,
+          route,
+          why,
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: '维修执行未确认：' + why,
+          actions: null,
+          cost: null,
+        };
+      }
+      var rep = res.report || null;
+      var repaired = rep
+        ? Math.max(0, Number(rep.repaired != null ? rep.repaired : rep.heal) || 0)
+        : 0;
+      var cost = null;
+      if (rep) {
+        agg.cost.goldEst += Number(rep.gold) || 0;
+        var ids = Object.keys(rep.items || {});
+        for (var ii = 0; ii < ids.length; ii++) {
+          agg.cost.items[ids[ii]] =
+            (Number(agg.cost.items[ids[ii]]) || 0) + (Number(rep.items[ids[ii]]) || 0);
+          var nm = (rep.itemNames || {})[ids[ii]];
+          if (nm && !agg.cost.itemNames[ids[ii]]) agg.cost.itemNames[ids[ii]] = nm;
+        }
+        var rids = Object.keys(rep.res || {});
+        for (var ri = 0; ri < rids.length; ri++) {
+          agg.cost.res[rids[ri]] =
+            (Number(agg.cost.res[rids[ri]]) || 0) + (Number(rep.res[rids[ri]]) || 0);
+        }
+        if (repaired > 0 || ids.length || rids.length || Number(rep.gold) > 0) {
+          cost = {
+            res: rep.res || {},
+            items: rep.items || {},
+            itemNames: rep.itemNames || {},
+            gold: 0,
+            goldEst: Number(rep.gold) || 0,
+          };
+        }
+      }
+      agg.repaired += repaired;
       addReportLine(agg.report, {
         key: 'repair',
         label: '维修修复',
-        repaired: agg.repaired,
-        cost: {
-          res: repairReport.res,
-          items: repairReport.items,
-          itemNames: repairReport.itemNames,
-          goldEst: repairReport.gold,
-        },
+        repaired: repaired,
+        cost: cost,
       });
-      if (
-        !agg.repaired &&
-        !Object.keys(agg.report[agg.report.length - 1].cost.res || {}).length &&
-        !Object.keys(agg.report[agg.report.length - 1].cost.items).length &&
-        !(Number(repairReport.gold) > 0)
-      ) {
-        agg.report.pop();
-      }
-    }
-    // 键必须是计划渠道的真实 key（plan/index.js 的 ROUTE_CHANNEL），
-    // 未命中会回退成含糊的「执行中」，截图里出现过「执行中 · 110/110」的误导文案
-    var PHASE_TEXT = {
-      freeRepair: '修复中',
-      healWounded: '重伤治疗中',
-      repairItem: '修复加速中',
-      repairGold: '修复加速中',
-      merge: '合兵中',
-      armyBox: '开箱合兵中',
-      trainFree: '训练中',
-      trainItem: '训练中',
-      trainGold: '训练中',
-      thor: '雷神特训中',
-      thorFree: '雷神特训中',
-      thorGold: '雷神特训中',
-    };
-    var curStage = '准备执行';
-    /**
-     * 估算进度：分母=本次排产缺口 need0，分子=已受理/已落地的目标兵数（封顶 need0，只增不减）。
-     * live 为执行层播报的「本轮在途计数」：与已并入 agg 的前几轮累计相加，
-     * 让进度按渠道/合兵对数逐步推进，而不是整轮结束才跳一次。数字为估算，仅供观感反馈。
-     * 重伤治疗（agg.healed）是降级处理的伤兵原始数，不是目标规格兵数（一对才合回 1 个），
-     * 计入会把进度提前顶满（20261214 真机：治疗 110 伤兵即显示 110/110），
-     * 其覆盖由后续接力轮的合兵对数（agg.merged）体现。
-     */
-    function pushProgress(stage, round, live) {
-      if (!planExec) return;
-      if (stage) curStage = stage;
-      var l = live || {};
-      var done = Math.min(
-        need0,
-        Math.max(
-          0,
-          agg.repaired +
-            agg.trained +
-            agg.placed +
-            agg.merged +
-            (Number(l.trained) || 0) +
-            (Number(l.placed) || 0) +
-            (Number(l.merged) || 0),
-        ),
-      );
-      var prev = Number(planExec.progress && planExec.progress.done) || 0;
-      planExec.progress = {
-        need: need0,
-        done: Math.max(prev, done),
-        round: Number(round) || 0,
-        stage: curStage,
+      if (!repaired && !cost) agg.report.pop();
+      return {
+        state: repaired > 0 ? 'done' : 'skip',
+        take: repaired,
+        reason: repaired > 0 ? '' : '未观测到修复回执',
+        actions: {
+          healed: 0,
+          repaired: repaired,
+          placed: 0,
+          trained: 0,
+          merged: 0,
+          chainSteps: 0,
+          mergePlanned: 0,
+        },
+        cost: cost,
       };
-      if (view) view.setPlanExec(true, planExec.progress);
     }
-    var planRun = planNow;
-    var ex;
-    while (true) {
-      relayRound++;
-      ex = await executePlan(ctxRef.net, planRun, {
-        campApi: camp,
-        armyApi: army,
-        now: mecha.serverNow(),
-        log: log,
-        wait: waitMs,
-        mergeUsed: mergeUsed,
-        abort: abort,
-        onPhase: function (key) {
-          pushProgress(PHASE_TEXT[key] || '执行中', relayRound);
+
+    // 逐通道推进：每个通道前重装快照，通道内跑到业务边界再换下一个；
+    // 某通道被业务拒绝只收短该通道，系统级中断（用户中断/上下文失效）才结束整次执行。
+    for (var li = 0; li < routes.length; li++) {
+      if (abort.aborted) break;
+      var rt = routes[li];
+      var lane = laneRows[li];
+      var fp = await readFreshPlan(slot, slots);
+      if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
+      if (!fp) {
+        stopReason = '数据未就绪';
+        break;
+      }
+      if (!planHasGap(fp.plan)) {
+        stopReason = '缺口已覆盖';
+        break;
+      }
+      lane.state = 'run';
+      stageText = rt.label + ' · 执行中';
+      pushProgress(null);
+      if (CAP_REPAIR_KEYS[rt.group]) {
+        relayRound++;
+        var rr = await runRepairStep(fp, rt.route);
+        if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
+        lane.state = rr.state;
+        lane.take = rr.take;
+        lane.reason = rr.reason || '';
+        lane.actions = rr.actions || null;
+        lane.cost = rr.cost || null;
+        if (rr.take > 0) anyAction = true;
+        else if (!firstSkip) firstSkip = rr.reason || '';
+        pushProgress(rt.label + (rr.take > 0 ? ' · 完成' : ' · 跳过'));
+        if (abort.aborted) break;
+        continue;
+      }
+      var laneActions = emptyActions();
+      var laneCost = emptySpendTotal();
+      var lr = await runLane({
+        aborted: function () {
+          return abort.aborted;
         },
-        onProgress: function (live) {
-          pushProgress(null, relayRound, live);
+        gapDone: function (p) {
+          return !planHasGap(p);
+        },
+        readPlan: async function () {
+          var f = await readFreshPlan(slot, slots);
+          if (!planExec || String(planExec.slotId) !== String(slot.id)) return null;
+          return f ? f.plan : null;
+        },
+        rowsOf: function (p) {
+          return rowsOfRoute(p.channels, rt.route);
+        },
+        exec: async function (execRows) {
+          relayRound++;
+          return executePlan(
+            ctxRef.net,
+            { channels: execRows },
+            {
+              campApi: camp,
+              armyApi: army,
+              now: mecha.serverNow(),
+              log: log,
+              wait: waitMs,
+              mergeUsed: mergeUsed,
+              abort: abort,
+              onPhase: function (key) {
+                pushProgress(rt.label + ' · ' + (PHASE_TEXT[key] || '执行中'));
+              },
+              onProgress: function (live) {
+                pushProgress(
+                  null,
+                  (Number(live && live.healed) || 0) +
+                    (Number(live && live.trained) || 0) +
+                    (Number(live && live.placed) || 0) +
+                    (Number(live && live.merged) || 0),
+                );
+              },
+            },
+          );
+        },
+        progressed: roundProgressed,
+        onPass: function (ex) {
+          agg.healed += Number(ex.healed) || 0;
+          agg.trained += Number(ex.trained) || 0;
+          agg.placed += Number(ex.placed) || 0;
+          agg.merged += Number(ex.merged) || 0;
+          agg.mergePlanned += Number(ex.mergePlanned) || 0;
+          agg.chainSteps += Number(ex.chainSteps) || 0;
+          if (ex.short) agg.short = true;
+          addSpendTotal(agg.cost, ex.cost);
+          addSpendTotal(laneCost, ex.cost);
+          addPassActions(laneActions, ex);
+          var lines = ex.report || [];
+          for (var i = 0; i < lines.length; i++) addReportLine(agg.report, lines[i]);
+        },
+        afterPass: async function (ex) {
+          if (Number(ex.chainSteps) > 0) {
+            stageText = rt.label + ' · 等待合兵落地';
+            pushProgress(null);
+            await waitChainLanding(ex);
+          }
+          pushProgress(rt.label + ' · 刷新计划');
         },
       });
       if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-      if (abort.aborted) break;
-      if (!ex || !ex.ok) {
-        if (relayRound === 1) {
-          planExec = null;
-          if (view) {
-            view.setPlanExec(false);
-            if (ex && ex.reason) view.toast('执行未完成：' + ex.reason);
-          }
-          log.info(
-            'troop plan exec refused. army=%s;reason=%s;code=%s',
-            plan.ref,
-            (ex && ex.reason) || 'unknown',
-            ex && ex.code,
-          );
-          return;
-        }
-        // 接力轮失败不清空首轮成果：按已完成的收短回执收工
-        relayStop = (ex && ex.reason) || 'unknown';
-        log.info(
-          'troop plan exec relay stopped. army=%s;pass=%d;reason=%s;code=%s',
-          plan.ref,
-          relayRound,
-          relayStop,
-          ex && ex.code,
-        );
-        break;
+      lane.state = lr.state;
+      lane.take = lr.take;
+      lane.reason = lr.reason || '';
+      if (lr.take > 0) {
+        lane.actions = laneActions;
+        lane.cost = laneCost;
+        anyAction = true;
+      } else if (!firstSkip) {
+        firstSkip = lr.reason || '';
       }
-      agg.healed += Number(ex.healed) || 0;
-      agg.trained += Number(ex.trained) || 0;
-      agg.placed += Number(ex.placed) || 0;
-      agg.merged += Number(ex.merged) || 0;
-      agg.mergePlanned += Number(ex.mergePlanned) || 0;
-      agg.chainSteps += Number(ex.chainSteps) || 0;
-      if (ex.short) agg.short = true;
-      addSpendTotal(agg.cost, ex.cost);
-      for (var rpi = 0; rpi < (ex.report || []).length; rpi++) {
-        addReportLine(agg.report, ex.report[rpi]);
-      }
-      var progressed = roundProgressed(ex);
-      log.info(
-        'troop plan exec pass. army=%s;pass=%d;trained=%s;placed=%s;merged=%s/%s;chain=%s;short=%s',
-        plan.ref,
-        relayRound,
-        ex.trained || 0,
-        ex.placed || 0,
-        ex.merged || 0,
-        ex.mergePlanned || 0,
-        ex.chainSteps || 0,
-        !!ex.short,
-      );
-      pushProgress('第 ' + relayRound + ' 轮完成', relayRound);
-      if (!progressed) {
-        // 修复渠道（cap.execute）不在接力范围：它已有动作时别把停止原因写成「无进展」，
-        // 否则会和报告里的修复台数/对账结论自相矛盾。
-        relayStop = agg.repaired > 0 ? '修复已执行，无需接力' : '本轮无进展';
-        break;
-      }
-      // 合成链材料拍：先等源实例改档（205 推送 / 218 回写）再重装快照，
-      // 否则下一轮仍看到旧库存，会把同一批材料重复计入推演
-      if (Number(ex.chainSteps) > 0) {
-        pushProgress('等待合兵落地', relayRound);
-        await waitChainLanding(ex);
-      }
-      pushProgress('刷新计划', relayRound);
-      var fresh2 = await readFreshPlan(slot, slots);
-      if (!fresh2) break;
-      if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-      // 以实际缺口 need 为准：summary.stillGap=0 只代表新计划「能覆盖」，
-      // 这一轮还没执行；按 stillGap 判断会在最后一轮提前收工（20261213 真机：剩 27 未跑）
-      if (!planHasGap(fresh2.plan)) {
-        relayStop = '缺口已覆盖';
-        break;
-      }
-      // 推送滞后防呆：本轮有进展但缺口没变小，说明计数还没上账，
-      // 此时再跑一轮会拿旧快照重复开箱/下单，直接收工等对账。
-      // 例外：重伤治疗只把兵降级，目标缺口不会立刻缩小，靠下一轮把降级实例合回来；
-      //       合成链材料步同理——只抬升中间级，目标缺口要等链爬到顶才动。
-      var prevNeed = Number(planRun.counters && planRun.counters.need) || 0;
-      var nextNeed = Number(fresh2.plan.counters && fresh2.plan.counters.need) || 0;
-      if (!(nextNeed < prevNeed) && !(Number(ex.healed) > 0) && !(Number(ex.chainSteps) > 0)) {
-        relayStop = '缺口快照未更新';
-        break;
-      }
-      if (!hasRelayExec(fresh2.plan)) {
-        relayStop = '新计划无可执行渠道';
-        break;
-      }
-      planRun = fresh2.plan;
+      pushProgress(rt.label + (lr.state === 'done' ? ' · 完成' : ' · 跳过'));
     }
-    // 用户中断：停止后续发包与等待，按已完成部分收尾（已发出的包按回执入账，不回滚）
+    // 未轮到的通道如实标注（缺口已覆盖/被中断），不伪造贡献
+    for (var wi = 0; wi < laneRows.length; wi++) {
+      if (laneRows[wi].state !== 'wait') continue;
+      laneRows[wi].state = abort.aborted ? 'aborted' : 'unreached';
+      laneRows[wi].reason = abort.aborted ? '执行已中断' : '缺口已覆盖';
+    }
     if (abort.aborted) {
       var abortedReport = reportOf(agg, '用户中断', true);
       planExec = null;
@@ -716,19 +749,26 @@ export function createTroop() {
       );
       return;
     }
+    if (!anyAction) {
+      planExec = null;
+      if (view) {
+        view.setPlanExec(false);
+        view.toast('补员未执行：' + (firstSkip || '当前无可执行动作'), true);
+      }
+      log.info('troop plan exec no-op. army=%s;reason=%s', plan.ref, firstSkip || 'none');
+      return;
+    }
     planExec.state = 'reconciling';
     planExec.until = Date.now() + EXEC_RECONCILE_MS;
-    planExec.report = reportOf(agg, relayStop || 'done', false);
+    planExec.report = reportOf(agg, stopReason || 'done', false);
     if (view) {
       view.showPlanReport(planExec.report, plan.ref);
       view.setPlanExec(false);
     }
     log.info(
-      'troop plan exec submitted. army=%s;need=%s;covered=%s;combat=%s;pass=%d;healed=%s;repaired=%s;placed=%s;trained=%s;merged=%s/%s;chain=%s;short=%s;cost=%s;relay=%s',
+      'troop plan exec submitted. army=%s;need=%s;pass=%d;healed=%s;repaired=%s;placed=%s;trained=%s;merged=%s/%s;chain=%s;short=%s;cost=%s;stop=%s',
       plan.ref,
-      planNow.counters.need,
-      planNow.summary.covered,
-      planNow.counters.combat,
+      need0,
       relayRound,
       agg.healed,
       agg.repaired,
@@ -739,7 +779,7 @@ export function createTroop() {
       agg.chainSteps,
       !!agg.short,
       fmtCost(agg.cost),
-      relayStop || 'done',
+      stopReason || 'done',
     );
     Promise.resolve(storage.data.set(UNIT_TIME_KEY, unitTimesSnapshot())).catch(function (err) {
       log.debug('unit time persist skipped: %s', err && err.message);
@@ -799,7 +839,7 @@ export function createTroop() {
     var reconciling = !!(active && planExec.report);
     if (view)
       view.showPlan(plan, {
-        canExec: !active && hasExecutablePlan(plan),
+        canExec: !active && !!(plan.routes && plan.routes.length) && hasExecutablePlan(plan),
         pending: active && !reconciling,
         progress: active && !reconciling ? planExec.progress : null,
         report: reconciling ? planExec.report : null,

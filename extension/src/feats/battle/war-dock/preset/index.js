@@ -20,28 +20,33 @@ import {
 import { getRepairCapability } from '../../../../core/repair-capability.js';
 import { computePresetStatus, assignMarches, heroWarnIds, marchPos, presetName } from './model.js';
 import { buildPlan, planHasGap, repairLanded } from '../troop/plan/index.js';
+import { rowsOfRoute } from '../troop/plan/shared.js';
 import { gatherPlanSnapshot } from '../troop/snapshot.js';
 import { executePlan } from '../troop/exec/index.js';
+import {
+  CAP_REPAIR_KEYS,
+  addPassActions,
+  emptyActions,
+  firstChannelReason,
+  prepRepair,
+  repairBrief,
+  runLane,
+} from '../troop/exec/lane.js';
 import { fmtCost } from '../troop/view.js';
 
 const log = createLog('MECHA_DOCK');
 
-const EXEC_REPAIR_KEYS = { freeRepair: true, repairItem: true, repairGold: true };
 const EXEC_RECONCILE_MS = 15000;
 const CHAIN_WAIT_MS = 10000;
 const CHAIN_POLL_MS = 400;
 
 const PHASE_TEXT = {
-  freeRepair: '修复中',
-  healWounded: '重伤治疗中',
-  repairItem: '修复加速中',
-  repairGold: '修复加速中',
-  merge: '合兵中',
-  armyBox: '开箱合兵中',
-  trainFree: '训练中',
-  trainItem: '训练中',
-  trainGold: '训练中',
+  heal: '重伤治疗中',
+  card: '开箱中',
+  train: '训练中',
   thor: '雷神特训中',
+  merge: '合兵中',
+  merges: '向下拆合中',
 };
 
 function emptySpendTotal() {
@@ -119,6 +124,7 @@ function reportOf(agg, stop, aborted) {
       short: agg.short,
     },
     cost: agg.cost,
+    channels: agg.channels || null,
     stop: stop || '',
     aborted: !!aborted,
   };
@@ -137,40 +143,13 @@ function roundProgressed(ex) {
 function planHasExec(plan) {
   var items = (plan && plan.items) || [];
   for (var i = 0; i < items.length; i++) {
+    if (!(items[i].plan && items[i].plan.routes && items[i].plan.routes.length)) continue;
     var chs = (items[i].plan && items[i].plan.channels) || [];
     for (var j = 0; j < chs.length; j++) {
       var ch = chs[j];
       if (!ch || ch.status !== 'use') continue;
-      if (EXEC_REPAIR_KEYS[ch.key] || ch.exec) return true;
+      if (CAP_REPAIR_KEYS[ch.key] || ch.exec) return true;
     }
-  }
-  return false;
-}
-
-function planNeedsRepair(plan) {
-  var items = (plan && plan.items) || [];
-  for (var i = 0; i < items.length; i++) {
-    var chs = (items[i].plan && items[i].plan.channels) || [];
-    for (var j = 0; j < chs.length; j++) {
-      var ch = chs[j];
-      if (ch && ch.status === 'use' && EXEC_REPAIR_KEYS[ch.key]) return true;
-    }
-  }
-  return false;
-}
-
-function itemHasRepair(item) {
-  var chs = (item && item.plan && item.plan.channels) || [];
-  for (var i = 0; i < chs.length; i++) {
-    if (chs[i] && chs[i].status === 'use' && EXEC_REPAIR_KEYS[chs[i].key]) return true;
-  }
-  return false;
-}
-
-function hasRelayExec(plan) {
-  var chs = (plan && plan.channels) || [];
-  for (var i = 0; i < chs.length; i++) {
-    if (chs[i] && chs[i].status === 'use' && chs[i].exec) return true;
   }
   return false;
 }
@@ -607,6 +586,7 @@ export function createPreset(host) {
         producing: 0,
       },
       summary: { covered: coveredHelp, stillGap: stillGapTotal },
+      routes: items.length && items[0].plan.routes ? items[0].plan.routes : [],
       items: items,
       notes: notes,
     };
@@ -766,25 +746,6 @@ export function createPreset(host) {
     log.info('preset plan chain landing wait timeout. srcs=%d', srcs.length);
   }
 
-  function prepRepair(rows) {
-    var speed = null;
-    var speedMax = 0;
-    var healMax = 0;
-    for (var q = 0; q < rows.length; q++) {
-      if (rows[q].status !== 'use') continue;
-      if (rows[q].key === 'freeRepair') {
-        healMax = Number(rows[q].take) || 0;
-        continue;
-      }
-      if (speed === null && (rows[q].key === 'repairItem' || rows[q].key === 'repairGold')) {
-        speed = rows[q].key === 'repairItem' ? 'item' : 'gold';
-        speedMax = Number(rows[q].take) || 0;
-        healMax += Number(rows[q].healTake) || 0;
-      }
-    }
-    return { speed: speed, speedMax: speedMax, healMax: healMax };
-  }
-
   async function runPlanExec(plan, slots) {
     if (planExec) {
       if (view) view.toast('已有补员任务在执行，可先中断');
@@ -803,18 +764,10 @@ export function createPreset(host) {
     var fresh = await readFreshPlan(slot, slots);
     if (!fresh) return;
     var planNow = fresh.plan;
-    var cap = fresh.cap;
     if (!planHasExec(planNow)) {
       if (view) {
         view.setPlanExec(false);
         view.toast('当前计划没有可执行渠道');
-      }
-      return;
-    }
-    if (planNeedsRepair(planNow) && (!cap || !cap.ready() || typeof cap.execute !== 'function')) {
-      if (view) {
-        view.setPlanExec(false);
-        view.toast('维修能力未就绪，无法执行修复');
       }
       return;
     }
@@ -841,9 +794,15 @@ export function createPreset(host) {
       until: Date.now() + EXEC_RECONCILE_MS,
       abort: abort,
       need0: need0,
-      progress: { need: need0, done: 0, round: 0, stage: '准备执行' },
+      progress: { need: need0, done: 0, round: 0, stage: '准备执行', item: null, channels: [] },
     };
     if (view) view.setPlanExec(true, planExec.progress);
+    var relayRound = 0;
+    var curStage = '准备执行';
+    var anyAction = false;
+    var firstFail = '';
+    var stopReason = '';
+    var mergeUsed = Object.create(null);
     var agg = {
       healed: 0,
       repaired: 0,
@@ -855,44 +814,28 @@ export function createPreset(host) {
       short: false,
       cost: emptySpendTotal(),
       report: [],
+      channels: [],
     };
-    var relayRound = 0;
-    var curStage = '准备执行';
-    var anyAction = false;
-    var firstFail = '';
-    var relayStop = '';
-    var mergeUsed = Object.create(null);
+    var allLanes = agg.channels;
 
-    function pushProgress(stage, round, live) {
+    function pushProgress(stage, live) {
       if (!planExec) return;
       if (stage) curStage = stage;
-      var l = live || {};
       var done = Math.min(
         need0,
-        Math.max(
-          0,
-          agg.repaired +
-            agg.trained +
-            agg.placed +
-            agg.merged +
-            (Number(l.trained) || 0) +
-            (Number(l.placed) || 0) +
-            (Number(l.merged) || 0),
-        ),
+        Math.max(0, agg.repaired + agg.trained + agg.placed + agg.merged + (Number(live) || 0)),
       );
-      var prev = Number(planExec.progress && planExec.progress.done) || 0;
-      planExec.progress = {
-        need: need0,
-        done: Math.max(prev, done),
-        round: Number(round) || 0,
-        stage: curStage,
-      };
+      planExec.progress.stage = curStage;
+      planExec.progress.done = Math.max(Number(planExec.progress.done) || 0, done);
+      planExec.progress.round = relayRound;
+      planExec.progress.channels = allLanes;
       if (view) view.setPlanExec(true, planExec.progress);
     }
 
     function addExLines(prefix, armyId, lines) {
-      for (var li = 0; li < (lines || []).length; li++) {
-        var part = lines[li];
+      var arr = lines || [];
+      for (var li = 0; li < arr.length; li++) {
+        var part = arr[li];
         if (!part) continue;
         var copy = Object.assign({}, part);
         copy.key = String(part.key || 'other') + '#' + armyId;
@@ -901,215 +844,315 @@ export function createPreset(host) {
       }
     }
 
-    // 逐缺口兵种顺序执行：每项执行前重装即时计划，前一兵种消耗的资源/腾出的队列对后一兵种可见
+    /** 当前预设星账本里该兵种的缺口定义（缺口清零即视为本兵种完成） */
+    function defOfArmy(armyId) {
+      try {
+        var raw = presetMarch.get(slot.ref);
+        if (!raw) return null;
+        var st = statusNow(raw);
+        for (var di = 0; di < st.deficient.length; di++) {
+          if (st.deficient[di].armyId === armyId) return st.deficient[di];
+        }
+      } catch (e) {
+        log.debug('preset plan status read failed: %s', e && e.message);
+      }
+      return null;
+    }
+
+    async function readArmyFresh(def) {
+      var capInfo = await readCapSnap();
+      if (!ctxRef || !ctxRef.alive()) return null;
+      return { plan: planForArmy(slot, slots, def, capInfo.capSnap), cap: capInfo.cap };
+    }
+
+    /**
+     * 当前维修路由的单通道执行：只携带本路由计划额度，按配置顺序独立调用维修能力；
+     * 某条维修渠道被拒/未确认不连坐后续维修渠道。
+     * @param {{plan:object,cap:object|null}} fp 本兵种即时计划
+     * @param {string} prefix 报告前缀（兵种名）
+     * @param {number} armyId 兵种
+     * @param {string} route 当前维修路由 key
+     * @returns {Promise<{state:string,take:number,reason:string,actions:object|null,cost:object|null}>}
+     */
+    async function runRepairStep(fp, prefix, armyId, route) {
+      var rows =
+        fp && fp.plan && Array.isArray(fp.plan.channels)
+          ? rowsOfRoute(fp.plan.channels, route)
+          : [];
+      var hasUse = false;
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i] && rows[i].status === 'use' && CAP_REPAIR_KEYS[rows[i].key]) {
+          hasUse = true;
+          break;
+        }
+      }
+      if (!hasUse) {
+        var noUseWhy = firstChannelReason(rows, CAP_REPAIR_KEYS) || '无待修队列';
+        log.info(
+          'preset plan repair skipped. preset=%s;army=%s;route=%s;reason=%s;rows=%s',
+          slot.ref,
+          armyId,
+          route,
+          noUseWhy,
+          repairBrief(rows),
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: noUseWhy,
+          actions: null,
+          cost: null,
+        };
+      }
+      var cap = fp.cap;
+      if (!cap || !cap.ready() || typeof cap.execute !== 'function') {
+        log.info(
+          'preset plan repair not ready. preset=%s;army=%s;route=%s;rows=%s',
+          slot.ref,
+          armyId,
+          route,
+          repairBrief(rows),
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: '维修能力未就绪',
+          actions: null,
+          cost: null,
+        };
+      }
+      var rp = prepRepair(rows);
+      var res = null;
+      try {
+        res = await cap.execute({
+          armyId: armyId,
+          speed: rp.speed,
+          speedMax: rp.speedMax,
+          healMax: rp.healMax,
+        });
+      } catch (e) {
+        log.warn('preset plan repair exec failed: %s', e && e.message);
+      }
+      if (!res || !res.ok) {
+        var why = (res && res.reason) || '未知原因';
+        log.info(
+          'preset plan repair not confirmed. preset=%s;army=%s;route=%s;reason=%s',
+          slot.ref,
+          armyId,
+          route,
+          why,
+        );
+        return {
+          state: 'skip',
+          take: 0,
+          reason: '维修执行未确认：' + why,
+          actions: null,
+          cost: null,
+        };
+      }
+      var rep = res.report || null;
+      var repaired = rep
+        ? Math.max(0, Number(rep.repaired != null ? rep.repaired : rep.heal) || 0)
+        : 0;
+      var cost = null;
+      if (rep) {
+        agg.cost.goldEst += Number(rep.gold) || 0;
+        var ids = Object.keys(rep.items || {});
+        for (var ii = 0; ii < ids.length; ii++) {
+          agg.cost.items[ids[ii]] =
+            (Number(agg.cost.items[ids[ii]]) || 0) + (Number(rep.items[ids[ii]]) || 0);
+          var nm = (rep.itemNames || {})[ids[ii]];
+          if (nm && !agg.cost.itemNames[ids[ii]]) agg.cost.itemNames[ids[ii]] = nm;
+        }
+        var rids = Object.keys(rep.res || {});
+        for (var ri = 0; ri < rids.length; ri++) {
+          agg.cost.res[rids[ri]] =
+            (Number(agg.cost.res[rids[ri]]) || 0) + (Number(rep.res[rids[ri]]) || 0);
+        }
+        if (repaired > 0 || ids.length || rids.length || Number(rep.gold) > 0) {
+          cost = {
+            res: rep.res || {},
+            items: rep.items || {},
+            itemNames: rep.itemNames || {},
+            gold: 0,
+            goldEst: Number(rep.gold) || 0,
+          };
+        }
+      }
+      agg.repaired += repaired;
+      addReportLine(agg.report, {
+        key: 'repair#' + armyId,
+        label: prefix + ' · 维修修复',
+        repaired: repaired,
+        cost: cost,
+      });
+      if (!repaired && !cost) agg.report.pop();
+      return {
+        state: repaired > 0 ? 'done' : 'skip',
+        take: repaired,
+        reason: repaired > 0 ? '' : '未观测到修复回执',
+        actions: {
+          healed: 0,
+          repaired: repaired,
+          placed: 0,
+          trained: 0,
+          merged: 0,
+          chainSteps: 0,
+          mergePlanned: 0,
+        },
+        cost: cost,
+      };
+    }
+
+    // 逐兵种、逐通道推进：每个通道前重装本兵种即时计划，跑到业务边界再换下一个；
+    // 某通道被业务拒绝只收短该通道；用户中断/上下文失效才结束整次执行。
     for (var ii = 0; ii < planNow.items.length; ii++) {
       if (abort.aborted) break;
       if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
       var itemSeed = planNow.items[ii];
-      var rawNow;
-      try {
-        rawNow = presetMarch.get(slot.ref);
-      } catch (e) {
-        rawNow = null;
-      }
-      if (!rawNow) break;
-      var stNow = statusNow(rawNow);
-      var defNow = null;
-      for (var di = 0; di < stNow.deficient.length; di++) {
-        if (stNow.deficient[di].armyId === itemSeed.armyId) {
-          defNow = stNow.deficient[di];
-          break;
-        }
-      }
-      if (!defNow || !(defNow.gap > 0)) continue;
-      var capInfoNow = await readCapSnap();
+      var defSeed = defOfArmy(itemSeed.armyId);
+      if (!defSeed || !(defSeed.gap > 0)) continue;
+      var firstFresh = await readArmyFresh(defSeed);
       if (!ctxRef || !ctxRef.alive()) return;
-      var itemPlanNow = planForArmy(slot, slots, defNow, capInfoNow.capSnap);
-      var item = { armyId: defNow.armyId, name: defNow.name, plan: itemPlanNow };
-      var rows = itemPlanNow.channels || [];
-      var execRoundBase = relayRound;
-      var prefix = defNow.name;
-
-      if (itemHasRepair(item)) {
-        var rp = prepRepair(rows);
-        pushProgress(prefix + ' · 修复中', relayRound + 1);
-        var res = null;
-        try {
-          res = await capInfoNow.cap.execute({
-            armyId: defNow.armyId,
-            speed: rp.speed,
-            speedMax: rp.speedMax,
-            healMax: rp.healMax,
-          });
-        } catch (e) {
-          log.warn('preset plan repair exec failed: %s', e && e.message);
-        }
+      if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
+      if (!firstFresh) continue;
+      var routes = Array.isArray(firstFresh.plan.routes) ? firstFresh.plan.routes : [];
+      if (!routes.length) continue;
+      var prefix = defSeed.name || String(itemSeed.armyId);
+      var itemLanes = [];
+      for (var lr0 = 0; lr0 < routes.length; lr0++) {
+        itemLanes.push({
+          armyId: itemSeed.armyId,
+          name: prefix,
+          key: routes[lr0].key,
+          label: routes[lr0].label,
+          state: 'wait',
+          take: 0,
+          reason: '',
+          actions: null,
+          cost: null,
+        });
+      }
+      for (var le = 0; le < itemLanes.length; le++) allLanes.push(itemLanes[le]);
+      planExec.progress.item = { armyId: itemSeed.armyId, name: prefix };
+      curStage = prefix + ' · 准备执行';
+      pushProgress(null);
+      for (var li = 0; li < routes.length; li++) {
+        if (abort.aborted) break;
         if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-        if (!res || !res.ok) {
-          var reason0 = (res && res.reason) || '未知原因';
-          if (!firstFail) firstFail = '修复执行未确认：' + reason0;
-          log.info(
-            'preset plan repair not confirmed. preset=%s;army=%s;reason=%s',
-            slot.ref,
-            defNow.armyId,
-            reason0,
-          );
-        } else {
-          var repairReport = res.report || null;
-          if (repairReport) {
-            var repRepaired =
-              repairReport.repaired != null ? repairReport.repaired : repairReport.heal;
-            var repVal = Math.max(0, Number(repRepaired) || 0);
-            agg.repaired += repVal;
-            agg.cost.goldEst += Number(repairReport.gold) || 0;
-            var repIds = Object.keys(repairReport.items || {});
-            for (var ri = 0; ri < repIds.length; ri++) {
-              agg.cost.items[repIds[ri]] =
-                (Number(agg.cost.items[repIds[ri]]) || 0) +
-                (Number(repairReport.items[repIds[ri]]) || 0);
-              var repName = (repairReport.itemNames || {})[repIds[ri]];
-              if (repName && !agg.cost.itemNames[repIds[ri]]) {
-                agg.cost.itemNames[repIds[ri]] = repName;
-              }
-            }
-            var repResIds = Object.keys(repairReport.res || {});
-            for (var rr = 0; rr < repResIds.length; rr++) {
-              agg.cost.res[repResIds[rr]] =
-                (Number(agg.cost.res[repResIds[rr]]) || 0) +
-                (Number(repairReport.res[repResIds[rr]]) || 0);
-            }
-            var line = {
-              key: 'repair#' + defNow.armyId,
-              label: prefix + ' · 维修修复',
-              repaired: repVal,
-              cost: {
-                res: repairReport.res,
-                items: repairReport.items,
-                itemNames: repairReport.itemNames,
-                goldEst: repairReport.gold,
-              },
-            };
-            if (
-              !(repVal > 0) &&
-              !Object.keys(line.cost.res || {}).length &&
-              !Object.keys(line.cost.items).length &&
-              !(Number(repairReport.gold) > 0)
-            ) {
-              // 没有实际动作不记流水
-            } else {
-              addReportLine(agg.report, line);
-              anyAction = true;
-            }
-          }
+        var rt = routes[li];
+        var lane = itemLanes[li];
+        var defNow = defOfArmy(itemSeed.armyId);
+        if (!defNow || !(defNow.gap > 0)) break;
+        var fp = li === 0 ? firstFresh : await readArmyFresh(defNow);
+        if (!ctxRef || !ctxRef.alive()) return;
+        if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
+        if (!fp) break;
+        lane.state = 'run';
+        curStage = prefix + ' · ' + rt.label + ' · 执行中';
+        pushProgress(null);
+        if (CAP_REPAIR_KEYS[rt.group]) {
+          relayRound++;
+          var rr = await runRepairStep(fp, prefix, itemSeed.armyId, rt.route);
+          if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
+          lane.state = rr.state;
+          lane.take = rr.take;
+          lane.reason = rr.reason || '';
+          lane.actions = rr.actions || null;
+          lane.cost = rr.cost || null;
+          if (rr.take > 0) anyAction = true;
+          else if (!firstFail) firstFail = rr.reason || '';
+          pushProgress(prefix + ' · ' + rt.label + (rr.take > 0 ? ' · 完成' : ' · 跳过'));
+          if (abort.aborted) break;
+          continue;
         }
-      }
-
-      if (!hasRelayExec(itemPlanNow)) {
-        // 本兵种只走修复渠道：修复已执行或失败后无需接力
-        if (relayRound === 0 && firstFail && !anyAction) {
-          // 留给全部项跑完后再决定是否 toast
-        }
-        continue;
-      }
-      var planRun = itemPlanNow;
-      var ex;
-      while (true) {
-        relayRound++;
-        ex = await executePlan(ctxRef.net, planRun, {
-          campApi: camp,
-          armyApi: army,
-          now: mecha.serverNow(),
-          log: log,
-          wait: waitMs,
-          mergeUsed: mergeUsed,
-          abort: abort,
-          onPhase: function (key) {
-            pushProgress(prefix + ' · ' + (PHASE_TEXT[key] || '执行中'), relayRound);
+        var laneActions = emptyActions();
+        var laneCost = emptySpendTotal();
+        var lr = await runLane({
+          aborted: function () {
+            return abort.aborted;
           },
-          onProgress: function (live) {
-            pushProgress(null, relayRound, live);
+          gapDone: function (p) {
+            return !planHasGap(p);
+          },
+          readPlan: async function () {
+            var dn = defOfArmy(itemSeed.armyId);
+            if (!dn || !(dn.gap > 0)) return null;
+            var f = await readArmyFresh(dn);
+            if (!planExec || String(planExec.slotId) !== String(slot.id)) return null;
+            return f ? f.plan : null;
+          },
+          rowsOf: function (p) {
+            return rowsOfRoute(p.channels, rt.route);
+          },
+          exec: async function (execRows) {
+            relayRound++;
+            return executePlan(
+              ctxRef.net,
+              { channels: execRows },
+              {
+                campApi: camp,
+                armyApi: army,
+                now: mecha.serverNow(),
+                log: log,
+                wait: waitMs,
+                mergeUsed: mergeUsed,
+                abort: abort,
+                onPhase: function (key) {
+                  pushProgress(prefix + ' · ' + rt.label + ' · ' + (PHASE_TEXT[key] || '执行中'));
+                },
+                onProgress: function (live) {
+                  pushProgress(
+                    null,
+                    (Number(live && live.healed) || 0) +
+                      (Number(live && live.trained) || 0) +
+                      (Number(live && live.placed) || 0) +
+                      (Number(live && live.merged) || 0),
+                  );
+                },
+              },
+            );
+          },
+          progressed: roundProgressed,
+          onPass: function (ex) {
+            agg.healed += Number(ex.healed) || 0;
+            agg.trained += Number(ex.trained) || 0;
+            agg.placed += Number(ex.placed) || 0;
+            agg.merged += Number(ex.merged) || 0;
+            agg.mergePlanned += Number(ex.mergePlanned) || 0;
+            agg.chainSteps += Number(ex.chainSteps) || 0;
+            if (ex.short) agg.short = true;
+            addSpendTotal(agg.cost, ex.cost);
+            addSpendTotal(laneCost, ex.cost);
+            addPassActions(laneActions, ex);
+            addExLines(prefix, itemSeed.armyId, ex.report);
+          },
+          afterPass: async function (ex) {
+            if (Number(ex.chainSteps) > 0) {
+              pushProgress(prefix + ' · 等待合兵落地');
+              await waitChainLanding(ex);
+            }
+            pushProgress(prefix + ' · 刷新计划');
           },
         });
         if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-        if (abort.aborted) break;
-        if (!ex || !ex.ok) {
-          if (relayRound === execRoundBase + 1) {
-            var reason1 = (ex && ex.reason) || 'unknown';
-            if (!firstFail) firstFail = '执行未完成：' + reason1;
-            log.info(
-              'preset plan exec refused. preset=%s;army=%s;reason=%s;code=%s',
-              slot.ref,
-              defNow.armyId,
-              reason1,
-              ex && ex.code,
-            );
-          } else {
-            relayStop = (ex && ex.reason) || 'unknown';
-          }
-          break;
+        lane.state = lr.state;
+        lane.take = lr.take;
+        lane.reason = lr.reason || '';
+        if (lr.take > 0) {
+          lane.actions = laneActions;
+          lane.cost = laneCost;
+          anyAction = true;
+        } else if (!firstFail) {
+          firstFail = lr.reason || '';
         }
-        agg.healed += Number(ex.healed) || 0;
-        agg.trained += Number(ex.trained) || 0;
-        agg.placed += Number(ex.placed) || 0;
-        agg.merged += Number(ex.merged) || 0;
-        agg.mergePlanned += Number(ex.mergePlanned) || 0;
-        agg.chainSteps += Number(ex.chainSteps) || 0;
-        if (ex.short) agg.short = true;
-        addSpendTotal(agg.cost, ex.cost);
-        addExLines(prefix, defNow.armyId, ex.report);
-        if (roundProgressed(ex)) anyAction = true;
-        var progressed = roundProgressed(ex);
-        log.info(
-          'preset plan exec pass. preset=%s;army=%s;pass=%d;trained=%s;placed=%s;merged=%s/%s;chain=%s;short=%s',
-          slot.ref,
-          defNow.armyId,
-          relayRound - execRoundBase,
-          ex.trained || 0,
-          ex.placed || 0,
-          ex.merged || 0,
-          ex.mergePlanned || 0,
-          ex.chainSteps || 0,
-          !!ex.short,
-        );
-        pushProgress(prefix + ' · 第 ' + (relayRound - execRoundBase) + ' 轮完成', relayRound);
-        if (!progressed) {
-          relayStop = '本轮无进展';
-          break;
-        }
-        if (Number(ex.chainSteps) > 0) {
-          pushProgress(prefix + ' · 等待合兵落地', relayRound);
-          await waitChainLanding(ex);
-        }
-        pushProgress(prefix + ' · 刷新计划', relayRound);
-        var defNext = null;
-        try {
-          var rawNext = presetMarch.get(slot.ref);
-          if (rawNext) {
-            var stNext = statusNow(rawNext);
-            for (var dn = 0; dn < stNext.deficient.length; dn++) {
-              if (stNext.deficient[dn].armyId === defNow.armyId) {
-                defNext = stNext.deficient[dn];
-                break;
-              }
-            }
-          }
-        } catch (e) {
-          defNext = null;
-        }
-        if (!planExec || String(planExec.slotId) !== String(slot.id)) return;
-        if (!defNext || !(defNext.gap > 0)) break;
-        var capNext = await readCapSnap();
-        if (!ctxRef || !ctxRef.alive()) return;
-        var freshNextPlan = planForArmy(slot, slots, defNext, capNext.capSnap);
-        if (!planHasGap(freshNextPlan)) break;
-        var prevNeed = Number(planRun.counters && planRun.counters.need) || 0;
-        var nextNeed = Number(freshNextPlan.counters && freshNextPlan.counters.need) || 0;
-        if (!(nextNeed < prevNeed) && !(Number(ex.healed) > 0) && !(Number(ex.chainSteps) > 0)) {
-          relayStop = '缺口快照未更新';
-          break;
-        }
-        if (!hasRelayExec(freshNextPlan)) break;
-        planRun = freshNextPlan;
+        pushProgress(prefix + ' · ' + rt.label + (lr.state === 'done' ? ' · 完成' : ' · 跳过'));
+      }
+      // 本兵种未轮到的通道如实标注（缺口已覆盖/被中断），不伪造贡献
+      for (var wi = 0; wi < itemLanes.length; wi++) {
+        if (itemLanes[wi].state !== 'wait') continue;
+        itemLanes[wi].state = abort.aborted ? 'aborted' : 'unreached';
+        itemLanes[wi].reason = abort.aborted ? '执行已中断' : '缺口已覆盖';
       }
     }
 
@@ -1133,33 +1176,24 @@ export function createPreset(host) {
       );
       return;
     }
-    if (!anyAction && firstFail) {
-      planExec = null;
-      if (view) {
-        view.setPlanExec(false);
-        view.toast(firstFail);
-      }
-      log.info('preset plan exec refused. preset=%s;reason=%s', slot.ref, firstFail);
-      return;
-    }
     if (!anyAction) {
       planExec = null;
       if (view) {
         view.setPlanExec(false);
-        view.toast('当前无可执行的补员动作');
+        view.toast(firstFail || '当前无可执行的补员动作');
       }
-      log.info('preset plan exec no-op. preset=%s', slot.ref);
+      log.info('preset plan exec no-op. preset=%s;reason=%s', slot.ref, firstFail || 'none');
       return;
     }
     planExec.state = 'reconciling';
     planExec.until = Date.now() + EXEC_RECONCILE_MS;
-    planExec.report = reportOf(agg, relayStop || 'done', false);
+    planExec.report = reportOf(agg, stopReason || 'done', false);
     if (view) {
       view.showPlanReport(planExec.report, plan.ref, 'presetQueue');
       view.setPlanExec(false);
     }
     log.info(
-      'preset plan exec submitted. preset=%s;gap=%s;pass=%d;healed=%s;repaired=%s;placed=%s;trained=%s;merged=%s/%s;short=%s;cost=%s;relay=%s',
+      'preset plan exec submitted. preset=%s;gap=%s;pass=%d;healed=%s;repaired=%s;placed=%s;trained=%s;merged=%s/%s;short=%s;cost=%s;stop=%s',
       slot.ref,
       planNow.counters.gap,
       relayRound,
@@ -1171,7 +1205,7 @@ export function createPreset(host) {
       agg.mergePlanned,
       !!agg.short,
       fmtCost(agg.cost),
-      relayStop || 'done',
+      stopReason || 'done',
     );
   }
 

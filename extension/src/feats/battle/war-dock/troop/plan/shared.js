@@ -21,10 +21,12 @@ export const CHANNEL_LABEL = {
   armyBox: '背包/兵卡',
   armyBoxMerge: '背包/兵卡',
   trainFree: '训练 · 道具加速',
+  // 下级训练链由 merge 试算出派生量，但练兵/加速属于训练渠道：
+  // 顺序执行时由训练渠道承接（合兵渠道只做既有同仓对，不再替玩家造完整缺口）
   trainLower: '训练 · 道具加速',
   trainLowerItem: '训练 · 道具加速',
-  trainLowerGold: '训练 · 钻石加速',
   trainLowerPaid: '训练 · 道具加速',
+  trainLowerGold: '训练 · 钻石加速',
   trainItem: '训练 · 道具加速',
   trainGold: '训练 · 钻石加速',
   merge: '同阶合兵',
@@ -45,17 +47,17 @@ export const CHANNEL_GROUP = {
   trainLower: 'trainItem',
   trainLowerItem: 'trainItem',
   trainLowerPaid: 'trainItem',
+  trainLowerGold: 'trainCoin',
   trainItem: 'trainItem',
   trainGold: 'trainCoin',
-  trainLowerGold: 'trainCoin',
   merge: 'merge',
   thor: 'thor',
   thorFree: 'thor',
   thorGold: 'thor',
 };
 
-/** @type {Object<string,string>} 设置路由 key → 展示渠道 key（决定展示行顺序） */
-const ROUTE_GROUP = {
+/** @type {Object<string,string>} 设置路由 key → 执行/展示渠道 key（顺序执行的取行口径） */
+export const ROUTE_GROUP = {
   freeRepair: 'freeRepair',
   healWounded: 'healWounded',
   hospitalItem: 'repairItem',
@@ -68,6 +70,38 @@ const ROUTE_GROUP = {
   thorFree: 'thor',
   thorGold: 'thor',
 };
+
+/** @type {Object<string,string>} 设置路由 key → 展示名（计划气泡只列启用通道，不做路径预测） */
+export const ROUTE_LABEL = {
+  freeRepair: '维修 · 免费额度',
+  healWounded: '重伤治疗',
+  hospitalItem: '维修 · 道具加速',
+  hospitalCoin: '维修 · 钻石加速',
+  armyCard: '背包/兵卡',
+  trainItem: '训练 · 道具加速',
+  trainCoin: '训练 · 钻石加速',
+  merge: '同阶合兵',
+  thor: '训练 · 雷神特训',
+};
+
+/**
+ * 取某条路由对应的渠道行（按 channel.group 归并派生行）。
+ * 顺序执行时每个通道只消费自己的行：合兵通道不会把训练下级的造兵/加速一起发出去。
+ * @param {object[]} channels 计划渠道行
+ * @param {string} route 设置路由 key
+ * @returns {object[]}
+ */
+export function rowsOfRoute(channels, route) {
+  var g = ROUTE_GROUP[route] || route;
+  var out = [];
+  var arr = Array.isArray(channels) ? channels : [];
+  for (var i = 0; i < arr.length; i++) {
+    var ch = arr[i];
+    if (!ch) continue;
+    if ((ch.group || CHANNEL_GROUP[ch.key] || ch.key) === g) out.push(ch);
+  }
+  return out;
+}
 
 /**
  * 空成本容器（汇总用）。itemNames=道具 id→展示名；itemEst=预估枚数（执行时按回执重算）。

@@ -81,7 +81,7 @@ function capacityOf(camps, maxTake) {
 const MERGE_BATCH = 50;
 
 /**
- * @param {object} ctx 计划上下文（merge 渠道已写入 mergeState）
+ * @param {object} ctx 计划上下文（merge 渠道已写入 mergeState，或由 plan/index.js 注入 pendingState）
  * @returns {object[]} 渠道行
  */
 export function evaluate(ctx) {
@@ -89,6 +89,12 @@ export function evaluate(ctx) {
   if (ctx.homeSpot === false) return [];
   var ms = ctx.mergeState;
   if (!ms) return [];
+  // 合兵尚未轮到时（pendingState）本渠道先补的对会吃掉既有同仓对：记入 mergeConsumed 让后序合兵只看剩余
+  var bookMerge = function (pairs) {
+    if (!(ms.pending && pairs > 0)) return;
+    var used = Math.min(Math.floor(pairs), Math.floor((Number(ms.pairable) || 0) / 2));
+    if (used > 0) ctx.mergeConsumed = (Number(ctx.mergeConsumed) || 0) + used;
+  };
   var directCamps = ctx.snap.camps;
   var directEmpty =
     !directCamps || !directCamps.ready || !directCamps.list || !directCamps.list.length;
@@ -209,6 +215,12 @@ export function evaluate(ctx) {
         : '已有可合源，等待合兵落地',
     );
     nc.take = mEst;
+    if (ms.pending) {
+      // 合兵尚未轮到时，既有同仓对留给后续合兵渠道执行并记账；
+      // 本跳过行只保留在产/落单部分的覆盖，避免提前占用 mergeConsumed 让合兵渠道反被跳过
+      var existingCap = Math.floor(Math.max(0, Number(ms.pairable) || 0) / 2);
+      nc.take = Math.max(0, mEst - Math.min(mEst, existingCap));
+    }
     ctx.covered += nc.take;
     return [nc];
   }
@@ -379,7 +391,10 @@ export function evaluate(ctx) {
     out.push(lc);
   }
   var coveredNow = mFree + mItem + mGold + (unknownMode ? Math.max(0, mEst - mExact) : 0);
-  if (coveredNow > 0) ctx.covered += coveredNow;
+  if (coveredNow > 0) {
+    ctx.covered += coveredNow;
+    bookMerge(coveredNow);
+  }
   // 已进入计划的训练消耗写回全局账本，后面的渠道（雷神等）只看剩余
   ctx.spent.coin = spent.coin;
   ctx.spent.oil = spent.oil;

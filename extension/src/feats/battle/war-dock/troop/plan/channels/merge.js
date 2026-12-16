@@ -193,6 +193,71 @@ function planChain(mg, ctx, remain) {
 }
 
 /**
+ * 现有下级源口径（直接段可合对数 + 可用实例/图上落单），扣掉前序渠道已消耗的仓内对。
+ * @param {object} ctx 计划上下文
+ * @param {object} mg 快照 merge 段
+ * @returns {{availSrc:number,pairs:number,consumed:number,availPairs:number,pairable:number,flexible:number}}
+ */
+function metrics(ctx, mg) {
+  var rawElig = Math.max(0, Number(mg.srcEligible == null ? mg.srcCombat : mg.srcEligible) || 0);
+  // 可配对实例与成对容量分开算：跨仓/图上落单实例仍算「可用兵」，但凑不成对
+  var availSrc = rawElig;
+  // 旧快照没有 srcPairs 时退回合计口径；新快照按同仓成对计
+  var rawPairs =
+    mg.srcPairs == null
+      ? Math.floor(rawElig / 2)
+      : Math.max(0, Math.floor(Number(mg.srcPairs) || 0));
+  var pairs = rawPairs;
+  if (typeof ctx.snap.protect === 'function') {
+    var avail = Math.max(0, ctx.snap.protect(mg.srcArmyId));
+    availSrc = Math.min(availSrc, avail);
+    pairs = Math.min(pairs, Math.floor(avail / 2));
+  }
+  // 前序渠道（兵卡/下级训练）已计划消耗的仓内下级对要扣掉，避免同一批实例被重复计覆盖
+  var consumed = Math.max(0, Number(ctx.mergeConsumed) || 0);
+  var availPairs = Math.max(0, pairs - consumed);
+  var srcWarehouse = Math.max(0, Number(mg.srcWarehouse) || 0);
+  var mapPairs =
+    mg.srcPairs == null
+      ? pairs
+      : Math.max(
+          0,
+          Math.floor(Number(mg.srcPairs) || 0) - Math.floor(Number(mg.srcStorePairs) || 0),
+        );
+  var flexible = Math.max(0, availSrc - srcWarehouse - 2 * mapPairs);
+  return {
+    availSrc: availSrc,
+    pairs: pairs,
+    consumed: consumed,
+    availPairs: availPairs,
+    pairable: availPairs * 2,
+    flexible: flexible,
+  };
+}
+
+/**
+ * 合兵尚未轮到时给下级训练渠道的占位状态：只暴露现有可用源（kMerge=0，不推进 covered）。
+ * @param {object} ctx 计划上下文
+ * @returns {object|null} 合兵不可用/未就绪返回 null
+ */
+export function pendingState(ctx) {
+  var mg = ctx.snap.merge;
+  if (!mg) return null;
+  if (mg.srcTier === 'thor' || mg.targetTier === 'thor') return null;
+  if (!(mg.srcMaxLevel > 0)) return null;
+  if (!(mg.srcLevel < mg.srcMaxLevel)) return null;
+  if (!(mg.srcArmyId > 0)) return null;
+  var m = metrics(ctx, mg);
+  return {
+    mg: mg,
+    pairable: m.pairable,
+    flexible: m.flexible,
+    kMerge: 0,
+    pending: true,
+  };
+}
+
+/**
  * @param {object} ctx 计划上下文（plan/index.js 持有）
  * @returns {object[]} 渠道行
  */
@@ -212,23 +277,9 @@ export function evaluate(ctx) {
   if (!(mg.srcArmyId > 0)) {
     return [channel(KEY, 'skip', 'exact', '无低一级规格')];
   }
-  var rawElig = Math.max(0, Number(mg.srcEligible == null ? mg.srcCombat : mg.srcEligible) || 0);
-  // 可配对实例与成对容量分开算：跨仓/图上落单实例仍算「可用兵」，但凑不成对
-  var availSrc = rawElig;
-  // 旧快照没有 srcPairs 时退回合计口径；新快照按同仓成对计
-  var rawPairs =
-    mg.srcPairs == null
-      ? Math.floor(rawElig / 2)
-      : Math.max(0, Math.floor(Number(mg.srcPairs) || 0));
-  var pairs = rawPairs;
-  if (typeof ctx.snap.protect === 'function') {
-    var avail = Math.max(0, ctx.snap.protect(mg.srcArmyId));
-    availSrc = Math.min(availSrc, avail);
-    pairs = Math.min(pairs, Math.floor(avail / 2));
-  }
-  // 兵卡行（前序）已计划消耗的仓内下级对要扣掉，避免同一批实例被两个渠道重复计覆盖
-  var consumed = Math.max(0, Number(ctx.mergeConsumed) || 0);
-  var availPairs = Math.max(0, pairs - consumed);
+  var m = metrics(ctx, mg);
+  var availPairs = m.availPairs;
+  var consumed = m.consumed;
   var remain = Math.max(0, ctx.need - ctx.covered);
   var kMerge = Math.min(remain, availPairs, MERGE_TICK_MAX);
   // 合成链：直接段不足且有更低级链时，按位置级联推演预计产出与本拍材料步
@@ -242,7 +293,7 @@ export function evaluate(ctx) {
     if (!(remain > 0)) why = '缺口已被前序渠道覆盖';
     else if (consumed > 0) why = '合兵源已被前序渠道使用';
     else if (chain && chain.outTarget > 0) why = '合成链材料暂不足一对，等待上浮';
-    else if (rawElig >= 2) why = '实例未同仓成对或已被跨槽目标保护';
+    else if (m.availSrc >= 2) why = '实例未同仓成对或已被跨槽目标保护';
     else why = '低一级可合实例不足 2';
   }
   var mc = channel(KEY, use ? 'use' : 'skip', outTarget > kMerge ? 'estimated' : 'exact', why);
@@ -253,26 +304,18 @@ export function evaluate(ctx) {
     if (kMerge > 0) mc.exec.merge = { srcArmyId: mg.srcArmyId, pairs: kMerge };
     if (steps.length) mc.exec.merges = steps;
     ctx.covered += outTarget;
+    // 本渠道已消耗的既有对记入共享账本：后序兵卡/下级训练只看剩余源
+    if (kMerge > 0) ctx.mergeConsumed = (Number(ctx.mergeConsumed) || 0) + kMerge;
   }
   // 供下级训练渠道折算的「可用源」口径：
   //   pairable = 已同仓成对的实例（跨仓零散件不算）；
   //   flexible = 图上落单实例，训练出的新兵落到图上后可与它 205 跨点成对。
   // 仓内落单件既凑不成 218 对、也无法与新兵同仓，直接排除。
-  var pairable = availPairs * 2;
-  var srcWarehouse = Math.max(0, Number(mg.srcWarehouse) || 0);
-  var mapPairs =
-    mg.srcPairs == null
-      ? pairs
-      : Math.max(
-          0,
-          Math.floor(Number(mg.srcPairs) || 0) - Math.floor(Number(mg.srcStorePairs) || 0),
-        );
-  var flexible = Math.max(0, availSrc - srcWarehouse - 2 * mapPairs);
   // 供下级训练渠道折算：pairable=已同仓成对实例，flexible=图上落单件（可与新兵 205 跨点成对）
   ctx.mergeState = {
     mg: mg,
-    pairable: pairable,
-    flexible: flexible,
+    pairable: m.pairable,
+    flexible: m.flexible,
     kMerge: kMerge,
   };
   return [mc];

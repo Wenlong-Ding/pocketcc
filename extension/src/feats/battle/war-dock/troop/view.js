@@ -2,9 +2,12 @@
 import { esc } from '../dock/format.js';
 import { fmtLargeNum } from '../../../../core/map.js';
 import { l10n } from '../../../../core/acl/l10n.js';
-import { addCost, emptyCost, groupChannels } from './plan/shared.js';
+import { addCost, emptyCost } from './plan/shared.js';
 
 const FOLD_END = '</div></details>';
+/** 执行前预留进度槽：空轨道 + 等高文案行，执行中填充后渠道行位置不变 */
+const PROG_IDLE =
+  '<div class="prog idle" aria-hidden="true"></div><div class="progtxt" aria-hidden="true"></div>';
 
 /**
  * 单兵种槽的渲染数据：环 = 可战/目标，缺口用文本胶囊角标。
@@ -126,12 +129,6 @@ const RES_LABEL = {
 };
 
 /**
- * 行数量口径：训练兵数（exec.train.byCamp 逐营求和）+ 同拍开修台数（healTake）。
- * 渠道 take 可能是合兵对数（训练行的 +take），与消耗对应的训练兵数分开显示。
- * @param {object} ch 渠道行
- * @returns {string} 如「训练 20 兵 · 开修 2 台」；无口径返回空串
- */
-/**
  * 执行中进度口径：pct=已完成/排产缺口（封顶 100），line=阶段 · 第N轮 · done/need。
  * pending 时百分比封顶 99：已排产但还在加速/等落地对账，100% 只留给真正收尾，
  * 避免「执行中 · 110/110 · 100%」这种停在满格不动的观感。
@@ -153,36 +150,48 @@ export function progView(progress, pending) {
   return { pct: pct, line: line };
 }
 
-/** 行/徽标共用的收尾闭合串（多处复用，集中定义避免重复字面量） */
-const SPAN_END = '</span></div>';
+/**
+ * 计划/报告共用的计数行（口径保持一致，避免切换页面时信息跳变）。
+ * @param {object} p 计划对象
+ * @returns {string}
+ */
+export function countsLine(p) {
+  var cnt = (p && p.counters) || {};
+  var target = Math.max(0, Number(p && p.target) || 0);
+  var gap = Math.max(0, Number(cnt.gap) || 0);
+  var need = Math.max(0, Number(cnt.need) || 0);
+  var combat = Math.max(0, Number(cnt.combat) || 0);
+  if (p && p.kind === 'presetQueue') {
+    return (
+      (p.marching ? '行军 ' : '可派 ') +
+      combat +
+      (target > 0 ? (p.marching ? ' / 出征 ' : ' / 目标 ') + target : ' / 未设目标') +
+      ' · 缺口 ' +
+      gap +
+      (need > 0 ? '（排产 ' + need + '）' : '')
+    );
+  }
+  var producing = Math.max(0, Number(cnt.producing) || 0);
+  return (
+    '可战 ' +
+    combat +
+    (target > 0 ? ' / 目标 ' + target : ' / 未设目标') +
+    (producing > 0 ? ' · 在产 ' + producing : '') +
+    ' · 缺口 ' +
+    gap +
+    (need > 0 ? '（排产 ' + need + '）' : '')
+  );
+}
 
 /**
  * 游戏图标占位：渲染时只留 data-ipath，由 dock/view 在插入 DOM 后经 LoadManager 换成 dataURL；
- * 路径不可得（表未就绪/符号缺失）时不出 img，徽标退回纯文字。alt 留空避免破图占位。
+ * 路径不可得（表未就绪/符号缺失）时不出 img，行内回退 ◆ 占位。alt 留空避免破图占位。
  * @param {string} path bundle 路径
  * @returns {string}
  */
 function iconHtml(path) {
   var p = String(path || '').trim();
   return p ? '<img class="ci" alt="" data-ipath="' + esc(p) + '" hidden>' : '';
-}
-
-/**
- * 成本徽标：图标+数字（名称明细收进 title，不占行宽）。
- * @param {string} path 图标 bundle 路径（''=无图标，只显示文字）
- * @param {string} text 数字文案
- * @param {string} [title] 悬浮明细
- * @returns {string}
- */
-function chip(path, text, title) {
-  return (
-    '<span class="c"' +
-    (title ? ' title="' + esc(title) + '"' : '') +
-    '>' +
-    iconHtml(path) +
-    esc(text) +
-    '</span>'
-  );
 }
 
 /**
@@ -199,86 +208,100 @@ function resMeta(k) {
 }
 
 /**
- * 资源徽标：有图标时只显示数字（名称进 title），无图标时「名称 + 数字」。
- * @param {object} meta resMeta 产物
- * @param {number} n 数量
- * @returns {string}
- */
-function resChip(meta, n) {
-  var num = fmtLargeNum(n, false, true);
-  return meta.icon
-    ? chip(meta.icon, num, meta.label + ' ' + num)
-    : chip('', meta.label + ' ' + num);
-}
-
-/**
- * 聚合消耗 → 徽标串：资源按 ResourceType 取游戏图标（金币/油/材料）；
- * 道具取 ITEM 行 icon 并按枚数合计（确定 ×N / 预估 ≈N，名称进 title）；钻石按 Gold(10) 图标。
+ * 材料消耗条目（查看消耗页）：资源按 ResourceType 取游戏图标与名称，道具逐项列出
+ * （确定 ×N / 预估 ≈N），钻石按 Gold(10) 图标；仅返回数量 > 0 的条目。
  * @param {object|null} cost {res, resNames, items, itemNames, itemEst, gold, goldEst}
- * @returns {string[]}
+ * @returns {{icon:string,label:string,num:string}[]}
  */
-function costChips(cost) {
+function costEntries(cost) {
   var out = [];
   if (!cost) return out;
   var res = cost.res || {};
   var resNames = cost.resNames || {};
   var coin = Math.max(Number(res.coin) || 0, Number(res[1]) || 0);
-  if (coin > 0) out.push(resChip(resMeta('coin'), coin));
+  if (coin > 0) pushResEntry(out, resMeta('coin'), coin, '');
   var oil = Math.max(Number(res.oil) || 0, Number(res[3]) || 0, Number(res[5]) || 0);
-  if (oil > 0) out.push(resChip(resMeta('oil'), oil));
+  if (oil > 0) pushResEntry(out, resMeta('oil'), oil, '');
   Object.keys(res).forEach(function (k) {
     var n = Number(res[k]) || 0;
     if (!(n > 0) || k === 'coin' || k === '1' || k === 'oil' || k === '3' || k === '5') return;
-    var meta = resMeta(k);
-    var label = resNames[k] || meta.label;
-    var num = fmtLargeNum(n, false, true);
-    out.push(meta.icon ? chip(meta.icon, num, label + ' ' + num) : chip('', label + ' ' + num));
+    pushResEntry(out, resMeta(k), n, resNames[k]);
   });
-  var items = cost.items || {};
   var names = cost.itemNames || {};
-  var itemIds = Object.keys(items).filter(function (id) {
-    return (Number(items[id]) || 0) > 0;
-  });
-  var itemSum = itemIds.reduce(function (a, id) {
-    return a + (Number(items[id]) || 0);
-  }, 0);
-  if (itemSum > 0) {
-    var itemTitle = itemIds
-      .map(function (id) {
-        return (names[id] || '道具#' + id) + ' ×' + items[id];
-      })
-      .join('、');
-    out.push(chip(l10n.itemIcon(itemIds[0]), '×' + itemSum, itemTitle));
-  }
-  var est = cost.itemEst || {};
-  var estIds = Object.keys(est).filter(function (id) {
-    return (Number(est[id]) || 0) > 0;
-  });
-  var estSum = estIds.reduce(function (a, id) {
-    return a + (Number(est[id]) || 0);
-  }, 0);
-  if (estSum > 0) {
-    var estTitle = estIds
-      .map(function (id) {
-        return (names[id] || '道具#' + id) + ' ≈' + est[id];
-      })
-      .join('、');
-    out.push(chip(l10n.itemIcon(estIds[0]), '≈' + estSum, estTitle));
-  }
+  pushItemEntries(out, cost.items, names, '×');
+  pushItemEntries(out, cost.itemEst, names, '≈');
   var gem = resMeta('10');
   var gold = Number(cost.gold) || 0;
-  if (gold > 0) out.push(resChip(gem, gold));
+  if (gold > 0) pushResEntry(out, gem, gold, '');
   var goldEst = Number(cost.goldEst) || 0;
   if (goldEst > 0) {
-    var estNum = fmtLargeNum(goldEst, false, true);
-    out.push(chip(gem.icon, '≈' + estNum, gem.label + '≈' + estNum));
+    out.push({ icon: gem.icon, label: gem.label, num: '≈' + fmtLargeNum(goldEst, false, true) });
   }
   return out;
 }
 
 /**
+ * 资源条目入列：优先使用成本自带的资源名，缺失回退 ResourceType 名称。
+ * @param {object[]} out costEntries 输出
+ * @param {{icon:string,label:string}} meta resMeta 产物
+ * @param {number} n 数量
+ * @param {string} label 覆盖名称（空串用 meta.label）
+ */
+function pushResEntry(out, meta, n, label) {
+  out.push({ icon: meta.icon, label: label || meta.label, num: fmtLargeNum(n, false, true) });
+}
+
+/**
+ * 道具条目入列：每个道具单独一行（名称 + 确定/预估枚数），不再合并成一枚汇总徽标。
+ * @param {object[]} out costEntries 输出
+ * @param {Object<string,number>|undefined} map items / itemEst
+ * @param {Object<string,string>} names 道具 id→展示名
+ * @param {string} prefix 数量前缀（× 确定 / ≈ 预估）
+ */
+function pushItemEntries(out, map, names, prefix) {
+  var obj = map || {};
+  Object.keys(obj).forEach(function (id) {
+    var n = Number(obj[id]) || 0;
+    if (!(n > 0)) return;
+    out.push({ icon: l10n.itemIcon(id), label: names[id] || '道具#' + id, num: prefix + n });
+  });
+}
+
+/**
+ * 材料消耗行：名称 + 数量（图标来自游戏 bundle，无图标保留 ◆ 占位）。
+ * @param {{icon:string,label:string,num:string}} e costEntries 条目
+ * @returns {string}
+ */
+function costRowHtml(e) {
+  return (
+    '<div class="ch costm"><span class="nm"><span class="ic" aria-hidden="true">' +
+    (e.icon ? iconHtml(e.icon) : '◆') +
+    '</span><span class="lb">' +
+    esc(e.label) +
+    '</span></span><span class="take">' +
+    esc(e.num) +
+    '</span></div>'
+  );
+}
+
+/**
+ * 查看消耗页：只按材料汇总（名称 + 数量），不列渠道归属/贡献；无消耗给兜底文案。
+ * @param {object|null} cost {res, resNames, items, itemNames, itemEst, gold, goldEst}
+ * @returns {string}
+ */
+function costViewHtml(cost) {
+  var entries = costEntries(cost);
+  var list = entries.length
+    ? '<div class="chs">' + entries.map(costRowHtml).join('') + '</div>'
+    : '<div class="auto">无消耗</div>';
+  return (
+    '<div class="costview">' + list + '<div class="note">按开修前后余额实测；钻石为约值</div></div>'
+  );
+}
+
+/**
  * 动作口径：治疗/开修/开箱/训练/合兵（顺序与执行摘要一致）。
- * withPlan 时合兵带计划分母（banner 合计用），明细行只记实际对数与材料步。
+ * withPlan 时合兵带计划分母（中断摘要合计用），明细行只记实际对数与材料步。
  * @param {object} o 报告行或 totals
  * @param {boolean} withPlan 是否带 mergePlanned 分母
  * @returns {string[]}
@@ -354,58 +377,278 @@ function mergeReportLines(lines) {
   return order;
 }
 
+/** 通道状态图标（执行中/报告共用） */
+const LANE_ICON = {
+  done: '✓',
+  skip: '✓',
+  run: '▶',
+  aborted: '✕',
+  wait: '○',
+  unreached: '○',
+};
+
+/**
+ * 通道状态签名：dock/view 用它判断是否需要整块重绘通道行（只在通道边界变化，不逐帧重建）。
+ * @param {object[]} chs progress.channels
+ * @returns {string}
+ */
+export function laneSig(chs) {
+  var arr = chs || [];
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var c = arr[i] || {};
+    out.push(
+      [c.armyId || '', c.key || '', c.state || '', Number(c.take) || 0, c.reason || ''].join(':'),
+    );
+  }
+  return out.join('|');
+}
+
+/** 预执行通道行：只列启用通道（编号 + 名称），不做数量预测。 */
+export function routeRowsHtml(routes) {
+  var arr = routes || [];
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var r = arr[i] || {};
+    out.push(
+      '<div class="ch"><span class="nm"><span class="ic">' +
+        (i + 1) +
+        '</span><span class="lb">' +
+        esc(r.label || r.key || '') +
+        '</span></span></div>',
+    );
+  }
+  return out.join('');
+}
+
+/**
+ * 单条通道行：✓完成 +N / ✓跳过（原因）/ ▶当前 / ○未轮到 / ✕中断。
+ * 图标与文案分包（.ic/.lb），窄气泡里图标不随文案折行；报告态可带动作明细次行。
+ * @param {object} c 通道进度/报告行
+ * @returns {string}
+ */
+function laneRowHtml(c) {
+  var st = c.state || 'wait';
+  var take = Math.max(0, Number(c.take) || 0);
+  if (!take && c.actions) take = landedCount(c.actions);
+  var icon = LANE_ICON[st] || '○';
+  var cls =
+    st === 'run'
+      ? 'ch cur'
+      : st === 'wait' || st === 'unreached' || st === 'aborted'
+        ? 'ch next'
+        : 'ch';
+  var tail = '';
+  if ((st === 'done' || st === 'run') && take > 0) {
+    tail = '<span class="take">' + (st === 'run' ? '已补 +' : '+') + take + '</span>';
+  } else if (c.reason) {
+    tail = '<span class="take done">' + esc(c.reason) + '</span>';
+  } else if (st === 'skip') {
+    tail = '<span class="take done">跳过</span>';
+  }
+  var sub = '';
+  if (st === 'done' && c.actions) {
+    var parts = actionParts(c.actions, false);
+    if (parts.length) sub = '<span class="subx">' + esc(parts.join(' · ')) + '</span>';
+  }
+  return (
+    '<div class="' +
+    cls +
+    '" data-ch="' +
+    esc(String(c.armyId || '') + ':' + String(c.key || '')) +
+    '"><span class="nm"><span class="ic" aria-hidden="true">' +
+    icon +
+    '</span><span class="lb">' +
+    esc(c.label || c.key || '') +
+    '</span></span>' +
+    tail +
+    sub +
+    '</div>'
+  );
+}
+
+/** 平铺通道行（兵种计划）。 */
+export function laneRowsHtml(chs) {
+  var arr = chs || [];
+  var out = [];
+  for (var i = 0; i < arr.length; i++) out.push(laneRowHtml(arr[i] || {}));
+  return out.join('');
+}
+
+/**
+ * 跨兵种聚合通道行：同一渠道（key）在预设队列会按兵种重复出现，
+ * 进度与报告只看汇总，按首次出现顺序合并贡献、动作、消耗与去留原因，不再区分兵种。
+ * @param {object[]} chs 通道行（执行进度/报告）
+ * @returns {object[]}
+ */
+export function mergeLanes(chs) {
+  var arr = Array.isArray(chs) ? chs : [];
+  var order = [];
+  var map = Object.create(null);
+  for (var i = 0; i < arr.length; i++) {
+    var c = arr[i];
+    if (!c) continue;
+    var k = String(c.key || c.label || 'other');
+    var m = map[k];
+    if (!m) {
+      m = {
+        key: k,
+        label: c.label || c.key || '',
+        take: 0,
+        actions: null,
+        cost: null,
+        flags: {
+          run: false,
+          skip: false,
+          done: false,
+          aborted: false,
+          unreached: false,
+          wait: false,
+        },
+        reasonsRun: [],
+        reasonsWait: [],
+      };
+      map[k] = m;
+      order.push(m);
+    }
+    var take = Math.max(0, Number(c.take) || 0);
+    if (!take && c.actions) take = landedCount(c.actions);
+    m.take += take;
+    var st = c.state || 'wait';
+    if (st === 'run') m.flags.run = true;
+    else if (st === 'skip') m.flags.skip = true;
+    else if (st === 'done') m.flags.done = true;
+    else if (st === 'aborted') m.flags.aborted = true;
+    else if (st === 'unreached') m.flags.unreached = true;
+    else m.flags.wait = true;
+    if (c.actions) {
+      if (!m.actions) {
+        m.actions = {
+          healed: 0,
+          repaired: 0,
+          placed: 0,
+          trained: 0,
+          merged: 0,
+          mergePlanned: 0,
+          chainSteps: 0,
+        };
+      }
+      m.actions.healed += Number(c.actions.healed) || 0;
+      m.actions.repaired += Number(c.actions.repaired) || 0;
+      m.actions.placed += Number(c.actions.placed) || 0;
+      m.actions.trained += Number(c.actions.trained) || 0;
+      m.actions.merged += Number(c.actions.merged) || 0;
+      m.actions.mergePlanned += Number(c.actions.mergePlanned) || 0;
+      m.actions.chainSteps += Number(c.actions.chainSteps) || 0;
+    }
+    if (c.cost) {
+      if (!m.cost) m.cost = emptyCost();
+      addCost(m.cost, c.cost);
+    }
+    if (c.reason) {
+      var bucket = st === 'wait' || st === 'unreached' ? m.reasonsWait : m.reasonsRun;
+      if (bucket.indexOf(c.reason) < 0) bucket.push(c.reason);
+    }
+  }
+  var out = [];
+  for (var j = 0; j < order.length; j++) {
+    var o = order[j];
+    var f = o.flags;
+    var state;
+    if (f.run) state = 'run';
+    else if (o.take > 0) state = 'done';
+    else if (f.skip) state = 'skip';
+    else if (f.aborted) state = 'aborted';
+    else if (f.done) state = 'done';
+    else if (f.unreached && !f.wait) state = 'unreached';
+    else state = 'wait';
+    var reasons = o.reasonsRun.length ? o.reasonsRun : o.reasonsWait;
+    out.push({
+      key: o.key,
+      label: o.label,
+      state: state,
+      take: o.take,
+      reason: reasons.join('；'),
+      actions: o.actions,
+      cost: o.cost,
+    });
+  }
+  return out;
+}
+
+/**
+ * 报告行转通道行：动作/数量/去留与计划执行中共用同一套 .ch 视觉。
+ * @param {object[]} channels 执行通道快照
+ * @param {object[]} lines 回执行（无通道快照时兜底）
+ * @returns {{rows:object[]}|null}
+ */
+function reportLaneRows(channels, lines) {
+  if (Array.isArray(channels) && channels.length) {
+    return {
+      rows: channels.map(function (ch) {
+        return Object.assign({}, ch, { state: ch.state || 'done' });
+      }),
+    };
+  }
+  var merged = mergeReportLines(lines || []);
+  if (!merged.length) return null;
+  return {
+    rows: merged.map(function (ln) {
+      return {
+        state: 'done',
+        key: ln.key,
+        label: ln.label || ln.key || '',
+        actions: ln,
+        cost: ln.cost,
+      };
+    }),
+  };
+}
+
 /**
  * 补员报告 HTML（执行完成/中断后原地替换计划气泡；事件绑定留在 dock/view）。
- * 结论先行：banner 给覆盖/中断前动作 + 消耗徽标，逐渠道流水收进默认折叠明细。
- * @param {object} planPop {plan, exec:{report:{lines,totals,cost,stop,aborted,settled}}}
+ * 渠道去留/贡献默认展示（跨兵种按渠道聚合）；底部「查看消耗」切换为按材料汇总页（仅名称+数量），
+ * 固定高度内换版面，整个对话框高度不变。
+ * @param {object} planPop {plan, exec:{report:{lines,channels,totals,cost,stop,aborted,settled}, showReport}}
  * @returns {string}
  */
 export function renderReportHtml(planPop) {
   var p = (planPop && planPop.plan) || {};
-  var rep = (planPop && planPop.exec && planPop.exec.report) || {};
-  var lines = mergeReportLines(rep.lines || []);
+  var exec = (planPop && planPop.exec) || {};
+  var rep = exec.report || {};
+  var showReport = !!exec.showReport;
   var totals = rep.totals || {};
   var cnt = p.counters || {};
   var gap = Math.max(0, Number(cnt.gap) || 0);
-  var chips = costChips(rep.cost);
-  var costRow =
-    '<div class="costrow">' +
-    (chips.length ? chips.join('') : '<span class="c">无消耗</span>') +
-    '</div>';
+
+  var rowInfo = reportLaneRows(rep.channels, rep.lines);
+  var rows = rowInfo ? mergeLanes(rowInfo.rows) : [];
+  var detailHtml =
+    rowInfo && rows.length
+      ? '<div class="chs">' + laneRowsHtml(rows) + '</div>'
+      : '<div class="auto">本次没有收到落地的动作回执</div>';
+
+  // 回执口径（已发成功）+ 结算口径（实际可战增量）取大：结算只上调、不抹掉已证实的动作，
+  // 避免执行包的消费回执与槽内实际落地在并发出征时互相打架。
+  var acks = landedCount(totals);
+  var actual =
+    rep.settled === 'landed' && rep.landed != null ? Math.max(0, Number(rep.landed) || 0) : 0;
+  var total = Math.max(acks, actual);
+  var covered = gap > 0 ? Math.min(total, gap) : total;
+  var pct =
+    gap > 0 ? Math.max(0, Math.min(100, Math.round((covered / gap) * 100))) : total > 0 ? 100 : 0;
+  var summaryLine;
+  if (rep.aborted) {
+    summaryLine = '中断前已发 · ' + (actionParts(totals, true).join(' · ') || '中断前无可确认动作');
+  } else if (gap > 0) {
+    summaryLine = '已补 +' + total + ' 兵 · 覆盖 ' + covered + ' / 缺口 ' + gap + ' · ' + pct + '%';
+  } else {
+    summaryLine = '本次实际落地 +' + total + ' 兵';
+  }
+
   var warn = totals.short
     ? '<div class="warnline">部分渠道资源不足/被拒，已按实际收短记录</div>'
     : '';
-
-  var banner;
-  if (rep.aborted) {
-    var acted = actionParts(totals, true).join(' · ') || '中断前无可确认动作';
-    banner =
-      '<div class="banner"><div class="bigrow"><span class="hl">' +
-      esc(acted) +
-      '</span><span class="bigsub">中断前已发</span></div>' +
-      costRow +
-      warn +
-      '</div>';
-  } else {
-    // 回执口径（已发成功）+ 结算口径（实际可战增量）取大：结算只上调、不抹掉已证实的动作，
-    // 避免执行包的消费回执与槽内实际落地在并发出征时互相打架。
-    var acks = landedCount(totals);
-    var actual =
-      rep.settled === 'landed' && rep.landed != null ? Math.max(0, Number(rep.landed) || 0) : 0;
-    var total = Math.max(acks, actual);
-    var covered = gap > 0 ? Math.min(total, gap) : total;
-    var pct = gap > 0 ? Math.max(0, Math.min(100, Math.round((covered / gap) * 100))) : 0;
-    banner =
-      '<div class="banner"><div class="bigrow"><span class="big">+' +
-      covered +
-      '</span><span class="bigunit">兵</span><span class="bigsub">' +
-      (gap > 0 ? '覆盖 ' + covered + ' / 缺口 ' + gap : '本次实际落地') +
-      SPAN_END +
-      (gap > 0 ? '<div class="barrow"><i style="width:' + pct + '%"></i></div>' : '') +
-      costRow +
-      warn +
-      '</div>';
-  }
 
   var sub = rep.aborted
     ? '中断原因：' + (rep.stop || '用户中断')
@@ -419,22 +662,6 @@ export function renderReportHtml(planPop) {
     else sub += ' · 等待落地对账…';
   }
 
-  var rows = lines
-    .map(function (ln) {
-      var qty = actionParts(ln, false).join(' · ');
-      var chips = costChips(ln.cost);
-      return (
-        '<div class="row"><div class="nm">' +
-        esc(ln.label || ln.key || '') +
-        '</div><div class="meta"><span class="qty">' +
-        esc(qty || '—') +
-        '</span>' +
-        (chips.length ? '<span class="cost">' + chips.join('') + '</span>' : '') +
-        '</div></div>'
-      );
-    })
-    .join('');
-
   return (
     '<div class="hd"><span class="tt">补员报告 · ' +
     esc(p.name || '') +
@@ -442,60 +669,55 @@ export function renderReportHtml(planPop) {
     (rep.aborted ? 'warn' : 'ok') +
     '">' +
     (rep.aborted ? '已中断' : '已执行') +
-    SPAN_END +
+    '</span></div>' +
     '<div class="sub">' +
     esc(sub) +
     '</div>' +
-    '<div class="bd">' +
-    banner +
-    '<details class="det"' +
-    (rep.aborted ? ' open' : '') +
-    '><summary>明细 · ' +
-    lines.length +
-    ' 个渠道</summary>' +
-    '<div class="rows">' +
-    (rows || '<div class="auto">本次没有收到落地的动作回执</div>') +
-    FOLD_END +
-    '<div class="note">材料按开修前后资源余额实测（应答不披露明细）；钻石为约值</div>' +
+    '<div class="cntline">' +
+    esc(countsLine(p)) +
     '</div>' +
-    '<div class="acts"><button type="button" class="close">关闭</button></div>'
+    '<div class="prog done' +
+    (rep.aborted ? ' aborted' : '') +
+    '" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+    pct +
+    '"><i style="width:' +
+    pct +
+    '%"></i></div>' +
+    '<div class="progtxt">' +
+    esc(summaryLine) +
+    '</div>' +
+    '<div class="bd">' +
+    warn +
+    (showReport ? costViewHtml(rep.cost) : detailHtml) +
+    '</div>' +
+    '<div class="acts"><button type="button" class="link" data-report="1" aria-expanded="' +
+    (showReport ? 'true' : 'false') +
+    '">' +
+    (showReport ? '收起消耗' : '查看消耗') +
+    '</button><button type="button" class="close">关闭</button></div>'
   );
 }
 
 /**
  * 补员计划气泡 HTML（事件绑定留在 dock/view）。
- * 单行渠道 + 固定底栏：每个渠道只占一行（内部派生动作并回渠道，不再展示动作细节），
- * 未采用/说明默认折叠，正文独立成可滚动区，执行/关闭按钮不随滚动消失；
- * 无可执行渠道时只留标题 + 计数 + 一行状态。
+ * 执行前预留空进度槽并只列启用的补员通道（不做数量预测）；执行中逐通道给状态与已补数量；
+ * 结束后的去留与贡献见 renderReportHtml。
  * @param {object} planPop {plan, exec}
  * @returns {string}
  */
 export function renderPlanHtml(planPop) {
   var p = planPop.plan;
-  var groups = p.groups || groupChannels(p.channels || [], null);
-  var used = groups.used || [];
-  var missed = groups.missed || [];
-  var deferred = groups.deferred || [];
   var cnt = p.counters || {};
   var target = Math.max(0, Number(p.target) || 0);
   var gap = Math.max(0, Number(cnt.gap) || 0);
-  var need = Math.max(0, Number(cnt.need) || 0);
-  var producing = Math.max(0, Number(cnt.producing) || 0);
-  var cntline =
-    '可战 ' +
-    (cnt.combat || 0) +
-    (target > 0 ? ' / 目标 ' + target : ' / 未设目标') +
-    (producing > 0 ? ' · 在产 ' + producing : '') +
-    ' · 缺口 ' +
-    gap +
-    (need > 0 ? '（排产 ' + need + '）' : '');
-  var sum = p.summary || { covered: 0, stillGap: 0 };
+  var routes = Array.isArray(p.routes) ? p.routes : [];
+  var cntline = countsLine(p);
   var exec = planPop.exec || {};
   var subText;
-  if (exec.pending) subText = '执行中（可中断）';
+  if (exec.pending) subText = '按渠道顺序逐个执行，可随时中断';
   else if (!(target > 0)) subText = '未设保有量目标，先在坞槽配置里设置目标';
-  else if (exec.canExec) subText = '按渠道顺序逐轮执行 · 自动接力';
-  else subText = gap > 0 ? '当前无可执行补员渠道' : '已满足保有量目标';
+  else if (exec.canExec) subText = '按渠道顺序逐个执行 · 执行时自动接力';
+  else subText = gap > 0 ? '当前无可启用补员渠道' : '已满足保有量目标';
   var execBtn = exec.pending
     ? '<button type="button" class="stop" data-stop="1">中断<kbd class="kbd">Y</kbd></button>'
     : exec.canExec && target > 0
@@ -507,57 +729,17 @@ export function renderPlanHtml(planPop) {
     // 关闭是默认按钮，Y/Enter 都能触发，但不显示键帽提示
     '<button type="button" class="close">关闭</button></div>';
   var head =
-    '<div class="tt">补员计划 · ' +
+    '<div class="hd"><span class="tt">补员计划 · ' +
     esc(p.name || '') +
-    '</div>' +
+    '</span></div>' +
     '<div class="sub">' +
     esc(subText) +
     '</div>' +
     '<div class="cntline">' +
-    cntline +
+    esc(cntline) +
     '</div>';
-  // 无可执行渠道：不展示汇总/说明/未采用，避免空态堆一屏无关信息
-  if (!used.length) return head + foot;
 
-  var rows = used
-    .map(function (ch) {
-      // 逐轮独占：本轮补完仍有缺口时，数量是本轮额度而不是总量（后续接力轮继续）
-      var perRound = Math.max(0, Number(sum.stillGap) || 0) > 0 ? '/轮' : '';
-      return (
-        '<div class="ch"><span class="nm">' +
-        esc(ch.label) +
-        '</span><span class="take">+' +
-        ch.take +
-        perRound +
-        '</span></div>'
-      );
-    })
-    .join('');
-  var miss = missed
-    .map(function (ch) {
-      return (
-        '<div class="m"><span>' +
-        esc(ch.label) +
-        '</span><span class="r">' +
-        esc(ch.reason || ch.status) +
-        SPAN_END
-      );
-    })
-    .join('');
-  var deferRows = deferred
-    .map(function (ch) {
-      return (
-        '<div class="m"><span>' +
-        esc(ch.label) +
-        '</span><span class="r">' +
-        esc(ch.reason || '顺序接力') +
-        SPAN_END
-      );
-    })
-    .join('');
-  var notes = p.notes || [];
-  // 执行中进度条：估算进度（分母=排产缺口），等待推送时由 CSS 流动条纹提示仍在进行
-  var progHtml = '';
+  var progHtml = PROG_IDLE;
   if (exec.pending) {
     var pv = progView(exec.progress, true);
     progHtml =
@@ -570,27 +752,27 @@ export function renderPlanHtml(planPop) {
       esc(pv.line) +
       '</div>';
   }
+
+  var body;
+  if (exec.pending) {
+    var chs = exec.progress && exec.progress.channels;
+    body =
+      chs && chs.length
+        ? '<div class="chs">' + laneRowsHtml(mergeLanes(chs)) + '</div>'
+        : routes.length
+          ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
+          : '';
+  } else if (routes.length) {
+    body = '<div class="chs">' + routeRowsHtml(routes) + '</div>';
+  } else {
+    return head + progHtml + foot;
+  }
+  var notes = p.notes || [];
   return (
     head +
     progHtml +
     '<div class="bd">' +
-    '<div class="chs">' +
-    rows +
-    '</div>' +
-    (deferred.length
-      ? '<details class="fold"><summary>让位 ' +
-        deferred.length +
-        ' 项（顺序接力）</summary><div class="miss">' +
-        deferRows +
-        FOLD_END
-      : '') +
-    (missed.length
-      ? '<details class="fold"><summary>未采用 ' +
-        missed.length +
-        ' 项</summary><div class="miss">' +
-        miss +
-        FOLD_END
-      : '') +
+    body +
     (notes.length
       ? '<details class="fold"><summary>说明 ' +
         notes.length +
@@ -602,11 +784,6 @@ export function renderPlanHtml(planPop) {
           .join('') +
         FOLD_END
       : '') +
-    '<div class="sum">预计补齐 <b>+' +
-    (sum.covered || 0) +
-    '</b> · 仍缺 ' +
-    (sum.stillGap || 0) +
-    '</div>' +
     '</div>' +
     foot
   );

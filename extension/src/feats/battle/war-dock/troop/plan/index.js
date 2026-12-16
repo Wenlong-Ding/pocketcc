@@ -10,14 +10,13 @@
  *   skip    —— 不适用/被关闭/无资源
  *   limited —— 可展示但证据/数据不足，不执行、不参与汇总
  *   blocked —— 缺关键证据，不参与汇总
- *   defer   —— 本轮让位：前序渠道仍能推进，留到后续接力轮再试算
  *
- * 逐轮独占：一轮计划只让「渠道顺序里第一个能实质推进」的渠道独占（含其派生合兵链），
- * 后续渠道本轮不试算、记 defer；执行完由接力重装快照，顺序自然推进。
- *
+ * 顺序执行：计划只负责回答「当前启用了哪些补员通道」（routes），以及各通道在共享资源下的
+ * 可行性试算；不再做「本轮谁独占、其余让位」的路径预测。真正执行由 exec 侧逐通道重装快照、
+ * 一个通道跑到业务边界再换下一个通道，某通道被业务拒绝不影响后续通道。
  * 未知不装懂：任何输入未就绪都给出原因码并把渠道放进「未采用」，绝不把未知当 0。
  */
-import { addCost, channel, emptyCost, groupChannels } from './shared.js';
+import { addCost, channel, emptyCost, groupChannels, ROUTE_GROUP, ROUTE_LABEL } from './shared.js';
 import * as freeRepair from './channels/free-repair.js';
 import * as healWounded from './channels/heal-wounded.js';
 import * as hospitalItem from './channels/hospital-item.js';
@@ -58,7 +57,7 @@ const MODULES = {
 /** @type {string} 主城选点源缺失时的计划提示（训练单没有落兵点，执行必拒） */
 export const NO_HOME_NOTE = '主城占位数据未就绪：训练渠道暂不参与（登录数据到位后自动恢复）';
 
-/** @type {string[]} 默认渠道顺序（面板 unitRoutes 缺失时兜底；免费修复固定首位，治疗紧随其后） */
+/** @type {string[]} 默认渠道顺序（面板 unitRoutes 缺失时兜底；顺序以玩家设置为准） */
 const DEFAULT_ORDER = [
   'freeRepair',
   'healWounded',
@@ -158,6 +157,7 @@ export function buildPlan(slot, snap) {
     base.summary.stillGap = 0;
     base.summary.confidence = 'exact';
     base.groups = { used: [], missed: [], deferred: [] };
+    base.routes = [];
     return base;
   }
 
@@ -185,19 +185,35 @@ export function buildPlan(slot, snap) {
         (extra > 0 ? '（含其它规格 ' + extra + ' 个）' : ''),
     );
   }
-  // 免费修复固定第一、重伤治疗固定第二：治疗必须在合兵/开箱之前，顺序被写乱也不放行
-  order = order.filter(function (k) {
-    return k !== 'freeRepair' && k !== 'healWounded';
-  });
-  order.unshift('healWounded');
-  order.unshift('freeRepair');
-  // 免费立即完成挂在 trainItem 行：道具渠道必须先于金币，避免同一免费额度在两轮试算里漂移
-  var ti = order.indexOf('trainItem');
-  var tc = order.indexOf('trainCoin');
-  if (ti >= 0 && tc >= 0 && tc < ti) {
-    order.splice(tc, 1);
-    order.splice(order.indexOf('trainItem') + 1, 0, 'trainCoin');
+  // 启用通道清单：计划气泡只列这里（顺序即执行顺序），不做任何数量/路径预测。
+  // 关闭与场景不适用的通道不列出；主城落点缺失时训练通道整条排除。
+  base.routes = [];
+  var mergeOn = false;
+  for (var pr = 0; pr < order.length; pr++) {
+    var pRoute = order[pr];
+    var pKey = ROUTE_CHANNEL[pRoute];
+    if (!pKey) continue;
+    if (sceneOff && sceneOff[pRoute]) continue;
+    if (noHomeSpot && (pRoute === 'trainItem' || pRoute === 'trainCoin')) continue;
+    if (off[pRoute]) continue;
+    if (pRoute === 'merge') mergeOn = true;
+    base.routes.push({
+      route: pRoute,
+      key: pKey,
+      group: ROUTE_GROUP[pRoute] || pRoute,
+      label: ROUTE_LABEL[pRoute] || pKey,
+    });
   }
+  // 下级训练链只在训练渠道启用时试算：合兵渠道不再替玩家造兵（20261216 交互回归）
+  var lowerTrainOn = false;
+  for (var tr = 0; tr < base.routes.length; tr++) {
+    var trRoute = base.routes[tr].route;
+    if (trRoute === 'trainItem' || trRoute === 'trainCoin') {
+      lowerTrainOn = true;
+      break;
+    }
+  }
+  var lowerTrainRan = false;
 
   var ctx = {
     slot: slot,
@@ -244,9 +260,8 @@ export function buildPlan(slot, snap) {
     notes: base.notes,
   };
 
-  // 逐轮独占：第一个能实质推进的渠道截断本轮，后续渠道只记让位不试算
-  var stopAt = -1;
-  var stopLabel = '';
+  // 顺序试算全部启用通道：共享账本（covered/医院池/资源）让后序通道只看剩余，
+  // 与顺序执行时的真实接力口径一致；不再截断本轮、也不产生让位行。
   for (var i = 0; i < order.length; i++) {
     var route = order[i];
     var key = ROUTE_CHANNEL[route];
@@ -260,37 +275,26 @@ export function buildPlan(slot, snap) {
     }
     var mod = MODULES[route];
     if (!mod) continue;
-    var markPos = base.channels.length;
     var rows = mod.evaluate(ctx);
     for (var r = 0; r < rows.length; r++) base.channels.push(rows[r]);
-    if (route === 'merge') {
-      var lower = lowerTrain.evaluate(ctx);
-      for (var l = 0; l < lower.length; l++) base.channels.push(lower[l]);
-    }
-    for (var h = markPos; h < base.channels.length; h++) {
-      var hit = base.channels[h];
-      if (hit && hit.status === 'use' && Math.max(0, Number(hit.take) || 0) > 0) {
-        stopAt = i;
-        stopLabel = hit.label || key;
-        break;
+    // 下级训练链由合兵试算派生（需要 mergeState），但练兵/加速属于训练渠道：
+    // 跟随训练路由首次出现的位置试算；合兵尚未轮到时用 pendingState（不消费既有对）折算，
+    // 已补的对数记入 mergeConsumed，后续合兵渠道只看剩余源，避免重复计覆盖
+    if (
+      (route === 'trainItem' || route === 'trainCoin') &&
+      lowerTrainOn &&
+      mergeOn &&
+      !lowerTrainRan
+    ) {
+      lowerTrainRan = true;
+      if (!ctx.mergeState) {
+        var pendingState = merge.pendingState(ctx);
+        if (pendingState) ctx.mergeState = pendingState;
       }
-    }
-    if (stopAt >= 0) break;
-  }
-  // 未执行的后续渠道记让位（关闭的渠道仍按“未采用”展示）；缺口已被独占渠道吃满则无需让位
-  if (stopAt >= 0 && Math.max(0, need - ctx.covered) > 0) {
-    var deferWhy = '本轮让位：' + stopLabel + ' 仍在推进，按顺序后续接力';
-    for (var di = stopAt + 1; di < order.length; di++) {
-      var dRoute = order[di];
-      var dKey = ROUTE_CHANNEL[dRoute];
-      if (!dKey) continue;
-      if (sceneOff && sceneOff[dRoute]) continue;
-      if (noHomeSpot && (dRoute === 'trainItem' || dRoute === 'trainCoin')) continue;
-      if (off[dRoute]) {
-        base.channels.push(channel(dKey, 'skip', 'exact', '渠道已关闭'));
-        continue;
+      if (ctx.mergeState) {
+        var lower = lowerTrain.evaluate(ctx);
+        for (var l = 0; l < lower.length; l++) base.channels.push(lower[l]);
       }
-      base.channels.push(channel(dKey, 'defer', 'exact', deferWhy));
     }
   }
 

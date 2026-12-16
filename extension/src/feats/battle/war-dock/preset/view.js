@@ -2,7 +2,7 @@
  * 预设队列槽的环/行军队列角标/队列选择与补员计划渲染（dock/view 只做 DOM 与事件装配）。
  */
 import { esc } from '../dock/format.js';
-import { progView } from '../troop/view.js';
+import { progView, laneRowsHtml, mergeLanes, routeRowsHtml, countsLine } from '../troop/view.js';
 
 const MARCH_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 11.2 21 3l-8.2 18-2.2-7.6L3 11.2z"/></svg>';
@@ -10,6 +10,9 @@ const MARCH_SVG =
 export const MAX_FAN = 3;
 
 const CLOSE_SPAN_DIV = '</span></div>';
+/** 执行前预留进度槽：空轨道 + 等高文案行，执行中填充后渠道行位置不变 */
+const PROG_IDLE =
+  '<div class="prog idle" aria-hidden="true"></div><div class="progtxt" aria-hidden="true"></div>';
 
 function marchLabel(m) {
   var st = Number(m && m.st) || 0;
@@ -144,7 +147,7 @@ export function marchBadgesHtml(m) {
   return html;
 }
 
-/** 多队列选择列表 HTML（点击项跳转对应队列）。 */
+/** 多队列选择列表 HTML（点击项跳转对应队列；统一弹层骨架，列表在 .bd 内独立滚动）。 */
 export function renderMarchChoiceHtml(m) {
   var list = Array.isArray(m && m.marches) ? m.marches : [];
   var rows = list
@@ -171,21 +174,40 @@ export function renderMarchChoiceHtml(m) {
     list.length +
     ' 支</span></div>' +
     '<div class="sub">选择要定位的队列</div>' +
-    '<div class="mlist">' +
+    '<div class="bd"><div class="mlist">' +
     rows +
-    '</div>' +
+    '</div></div>' +
     '<div class="acts"><button type="button" class="close">关闭</button></div>'
   );
 }
 
-function iconHtml(path) {
-  var p = String(path || '').trim();
-  return p ? '<img class="ci" alt="" data-ipath="' + esc(p) + '" hidden>' : '';
+/**
+ * 跨兵种汇总启用的补员渠道：同一渠道只列一次，按首次出现顺序保留；
+ * 补员计划不按兵种/单位区分，渠道清单全局共用一份。
+ * @param {object[]} items 预设计划项
+ * @returns {object[]}
+ */
+function itemRoutes(items) {
+  var arr = Array.isArray(items) ? items : [];
+  var out = [];
+  var seen = Object.create(null);
+  for (var i = 0; i < arr.length; i++) {
+    var routes = (arr[i] && arr[i].plan && arr[i].plan.routes) || [];
+    for (var j = 0; j < routes.length; j++) {
+      var r = routes[j] || {};
+      var k = String(r.key || r.route || r.label || '');
+      if (!k || seen[k]) continue;
+      seen[k] = 1;
+      out.push(r);
+    }
+  }
+  return out;
 }
 
 /**
  * 预设队列补员计划气泡 HTML（事件绑定留在 dock/view）。
- * 每个缺口兵种一节，列出该兵种计划采用的渠道；未采用与说明折叠。
+ * 不按兵种/单位区分：渠道汇总成一份清单（不预测数量），执行前预留空进度槽，
+ * 执行中按渠道汇总状态与已补数量；结束后的去留与贡献、最终材料见 troop/view.renderReportHtml。
  * @param {object} planPop {plan, exec}
  * @returns {string}
  */
@@ -193,16 +215,13 @@ export function renderPlanHtml(planPop) {
   var p = planPop.plan || {};
   var items = Array.isArray(p.items) ? p.items : [];
   var cnt = p.counters || {};
-  var target = Math.max(0, Number(p.target) || 0);
   var gap = Math.max(0, Number(cnt.gap) || 0);
-  var need = Math.max(0, Number(cnt.need) || 0);
-  var covered = Math.max(0, Number(cnt.combat) || 0);
   var exec = planPop.exec || {};
   var heroN = Math.max(0, Number(p.heroMissing) || 0);
   var subText;
-  if (exec.pending) subText = '执行中（可中断）';
-  else if (exec.canExec) subText = '按渠道顺序逐轮执行 · 自动接力';
-  else if (gap > 0) subText = '当前无可执行补员渠道';
+  if (exec.pending) subText = '按渠道顺序逐个执行，可随时中断';
+  else if (exec.canExec) subText = '按渠道顺序逐个执行 · 执行时自动接力';
+  else if (gap > 0) subText = '当前无可启用补员渠道';
   else subText = heroN > 0 ? '兵员已齐 · 待英雄归队' : '已满足编队需求';
   var execBtn = exec.pending
     ? '<button type="button" class="stop" data-stop="1">中断<kbd class="kbd">Y</kbd></button>'
@@ -211,13 +230,6 @@ export function renderPlanHtml(planPop) {
       : '';
   var foot =
     '<div class="acts">' + execBtn + '<button type="button" class="close">关闭</button></div>';
-  var cntline =
-    (p.marching ? '行军 ' : '可派 ') +
-    covered +
-    (target > 0 ? (p.marching ? ' / 出征 ' : ' / 目标 ') + target : ' / 未设目标') +
-    ' · 缺口 ' +
-    gap +
-    (need > 0 ? '（排产 ' + need + '）' : '');
   var head =
     '<div class="hd"><span class="tt">补员计划 · ' +
     esc(p.name || '') +
@@ -226,13 +238,12 @@ export function renderPlanHtml(planPop) {
     esc(subText) +
     '</div>' +
     '<div class="cntline">' +
-    esc(cntline) +
+    esc(countsLine(p)) +
     '</div>' +
     (heroN > 0
       ? '<div class="herowarn">英雄不齐 · ' + heroN + ' 名不在可派名单（出征前需全部归队）</div>'
       : '');
-  // 执行中进度条（与兵种计划同契约：dock/view 原位刷新 .prog/.progtxt，不重建面板）
-  var progHtml = '';
+  var progHtml = PROG_IDLE;
   if (exec.pending) {
     var pv = progView(exec.progress, true);
     progHtml =
@@ -247,84 +258,21 @@ export function renderPlanHtml(planPop) {
   }
   if (!items.length) return head + progHtml + foot;
 
-  var blocks = items
-    .map(function (it) {
-      var pl = it.plan || {};
-      var chs = Array.isArray(pl.channels) ? pl.channels : [];
-      // 逐轮独占：该兵种本轮补完仍有缺口时，数量是本轮额度而不是总量（后续接力轮继续）
-      var perRound = Math.max(0, Number(pl.summary && pl.summary.stillGap) || 0) > 0 ? '/轮' : '';
-      var used = chs.filter(function (ch) {
-        return ch && ch.status === 'use';
-      });
-      var deferred = chs.filter(function (ch) {
-        return ch && ch.status === 'defer';
-      });
-      var missed = chs.filter(function (ch) {
-        return ch && ch.status !== 'use' && ch.status !== 'defer';
-      });
-      var rows = used
-        .map(function (ch) {
-          return (
-            '<div class="ch"><span class="nm">' +
-            esc(ch.label || ch.key || '') +
-            '</span><span class="take">+' +
-            (Number(ch.take) || 0) +
-            perRound +
-            CLOSE_SPAN_DIV
-          );
-        })
-        .join('');
-      var miss = missed
-        .map(function (ch) {
-          return (
-            '<div class="m"><span>' +
-            esc(ch.label || ch.key || '') +
-            '</span><span class="r">' +
-            esc(ch.reason || ch.status || '') +
-            CLOSE_SPAN_DIV
-          );
-        })
-        .join('');
-      var deferRows = deferred
-        .map(function (ch) {
-          return (
-            '<div class="m"><span>' +
-            esc(ch.label || ch.key || '') +
-            '</span><span class="r">' +
-            esc(ch.reason || '顺序接力') +
-            CLOSE_SPAN_DIV
-          );
-        })
-        .join('');
-      return (
-        '<div class="pitem">' +
-        '<div class="phead"><span class="pname">' +
-        iconHtml(it.iconPath) +
-        esc(it.name || '兵种') +
-        '</span><span class="pgap">缺 ' +
-        (Number(it.gap) || 0) +
-        CLOSE_SPAN_DIV +
-        (rows
-          ? '<div class="chs">' + rows + '</div>'
-          : '<div class="note">暂无可执行补员渠道</div>') +
-        (deferred.length
-          ? '<details class="fold"><summary>让位 ' +
-            deferred.length +
-            ' 项（顺序接力）</summary><div class="miss">' +
-            deferRows +
-            '</div></details>'
-          : '') +
-        (missed.length
-          ? '<details class="fold"><summary>未采用 ' +
-            missed.length +
-            ' 项</summary><div class="miss">' +
-            miss +
-            '</div></details>'
-          : '') +
-        '</div>'
-      );
-    })
-    .join('');
+  var routes = itemRoutes(items);
+  var blocks;
+  if (exec.pending) {
+    var chs = exec.progress && exec.progress.channels;
+    blocks =
+      chs && chs.length
+        ? '<div class="chs">' + laneRowsHtml(mergeLanes(chs)) + '</div>'
+        : routes.length
+          ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
+          : '';
+  } else {
+    blocks = routes.length
+      ? '<div class="chs">' + routeRowsHtml(routes) + '</div>'
+      : '<div class="note">当前无启用的补员渠道</div>';
+  }
   var notes = Array.isArray(p.notes) ? p.notes : [];
   return (
     head +

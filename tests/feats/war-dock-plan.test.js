@@ -72,7 +72,7 @@ function snap(over) {
 
 const byKey = (plan, key) => plan.channels.find((c) => c.key === key);
 
-test('plan：逐轮独占——免费链本轮收工，道具链/兵卡让位到后续接力轮', () => {
+test('plan：免费链与道具链同一计划内依次试算，共享缺口记账不重复覆盖', () => {
   const base = {
     counters: { combat: 100, hurt: 20, hospital: 10, producing: 0, recast: 0, boxed: 5 },
     itemPool: { itemId: 510002, amount: 10, usable: 10, secPerUse: 28800, useMax: 0 },
@@ -89,21 +89,27 @@ test('plan：逐轮独占——免费链本轮收工，道具链/兵卡让位到
   assert.equal(byKey(plan, 'freeRepair').take, 10);
   assert.deepEqual(byKey(plan, 'freeRepair').exec.repair, { free: 10, material: 0 });
   assert.equal(byKey(plan, 'freeRepair').confidence, 'exact');
-  // 逐轮独占：道具链与兵卡本轮只记让位，不试算、不抢缺口
-  assert.equal(byKey(plan, 'repairItem').status, 'defer');
-  assert.equal(byKey(plan, 'armyBox').status, 'defer');
-  assert.equal(plan.summary.covered, 10);
-  assert.equal(plan.summary.stillGap, 20);
+  // 顺序执行：后续渠道按剩余缺口继续试算，不再产生「让位」行
+  assert.equal(byKey(plan, 'repairItem').status, 'use');
+  assert.equal(byKey(plan, 'repairItem').take, 10);
+  assert.equal(byKey(plan, 'repairGold').status, 'skip');
+  assert.equal(byKey(plan, 'repairGold').reason, '伤兵不足');
+  assert.equal(byKey(plan, 'armyBox').status, 'use');
+  assert.equal(byKey(plan, 'armyBox').take, 5);
+  assert.equal(plan.summary.covered, 25);
+  assert.equal(plan.summary.stillGap, 5);
   assert.ok(!plan.notes.some((n) => n.indexOf('材料修理段') >= 0));
 
-  // 下一轮：免费额度耗尽后道具链独占，在修队列全部加速；兵卡继续让位
+  // 下一轮：免费额度耗尽后道具链与兵卡照常依次试算
   const next = buildPlan(slot(130), snap(Object.assign({ quota: { commonFreeLeft: 0 } }, base)));
+  assert.equal(byKey(next, 'freeRepair').status, 'skip');
   assert.equal(byKey(next, 'repairItem').status, 'use');
   assert.equal(byKey(next, 'repairItem').take, 10);
   assert.equal(byKey(next, 'repairItem').healTake, 0);
-  assert.equal(byKey(next, 'armyBox').status, 'defer');
-  assert.equal(next.summary.covered, 10);
-  assert.equal(next.summary.stillGap, 20);
+  assert.equal(byKey(next, 'armyBox').status, 'use');
+  assert.equal(byKey(next, 'armyBox').take, 5);
+  assert.equal(next.summary.covered, 15);
+  assert.equal(next.summary.stillGap, 15);
 });
 
 test('plan：道具池多类型时按累计秒数选型——5min 枚数不够自动切 8h，不再把长队列推给钻石', () => {
@@ -135,8 +141,9 @@ test('plan：道具池多类型时按累计秒数选型——5min 枚数不够�
   // 144×27,520s：5min 需 13,210 枚 > 2,767 → 选 8h×138
   assert.equal(item.cost.items['510002'], Math.ceil((144 * 27520) / 28800));
   assert.equal(item.cost.items['510000'], undefined);
-  // 道具已覆盖全部缺口 → 本轮至此独占收工，钻石渠道不再出现（连让位行都省掉）
-  assert.equal(byKey(plan, 'repairGold'), undefined);
+  // 道具已覆盖全部缺口：钻石渠道按剩余缺口判为 skip，不再进入统计
+  assert.equal(byKey(plan, 'repairGold').status, 'skip');
+  assert.equal(byKey(plan, 'repairGold').reason, '伤兵不足');
   assert.equal(plan.summary.covered, 144);
   assert.equal(plan.summary.stillGap, 0);
 });
@@ -177,8 +184,9 @@ test('plan：在修队列已够排产缺口时，剩余待修不再落到钻石�
   assert.equal(item.status, 'use');
   assert.equal(item.take, 151);
   assert.equal(item.healTake, 0);
-  // 缺口已被道具链吃满：钻石渠道不再试算，也没有让位行
-  assert.equal(byKey(plan, 'repairGold'), undefined);
+  // 缺口已被道具链吃满：钻石渠道按剩余缺口判为 skip
+  assert.equal(byKey(plan, 'repairGold').status, 'skip');
+  assert.equal(byKey(plan, 'repairGold').reason, '伤兵不足');
   assert.equal(plan.summary.covered, 151);
   assert.equal(plan.summary.stillGap, 0);
   assert.equal(plan.summary.cost.gold, 0);
@@ -695,7 +703,7 @@ test('plan：目标不可直接训练时，训练下级 1 个 + 合兵补齐缺�
     slot(102),
     snap({
       counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 10100,
@@ -723,6 +731,121 @@ test('plan：目标不可直接训练时，训练下级 1 个 + 合兵补齐缺�
   assert.equal(lower.timeSec, 0);
   assert.equal(lower.cost.res.coin, 100);
   assert.equal(plan.summary.covered, 2);
+  assert.equal(plan.summary.stillGap, 0);
+});
+
+test('plan：渠道顺序严格按配置试算，关闭/场景排除后保持相对顺序', () => {
+  const plan = buildPlan(
+    slot(101),
+    snap({
+      counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+      routes: ['armyCard', 'freeRepair', 'merge', 'hospitalItem'],
+    }),
+  );
+  assert.deepEqual(
+    plan.routes.map((r) => r.route),
+    ['armyCard', 'freeRepair', 'merge', 'hospitalItem'],
+  );
+  assert.deepEqual(
+    plan.channels.map((c) => c.key),
+    ['armyBox', 'freeRepair', 'merge', 'repairItem'],
+  );
+
+  const cut = buildPlan(
+    slot(101),
+    snap({
+      counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+      routes: ['armyCard', 'freeRepair', 'merge', 'hospitalItem'],
+      routesOff: { merge: true },
+    }),
+  );
+  assert.deepEqual(
+    cut.routes.map((r) => r.route),
+    ['armyCard', 'freeRepair', 'hospitalItem'],
+  );
+});
+
+test('plan：免费/道具/钻石维修均 use 时按配置顺序保留三条维修行，不互相吞并', () => {
+  const plan = buildPlan(
+    slot(150),
+    snap({
+      counters: { combat: 100, hurt: 0, hospital: 50, producing: 0, recast: 0, boxed: 0 },
+      routes: ['freeRepair', 'hospitalItem', 'hospitalCoin'],
+      quota: { commonFreeLeft: 10 },
+      hospital: {
+        wait: 50,
+        repairing: 0,
+        leftList: [],
+        waitList: new Array(50).fill(60),
+      },
+      itemPool: { itemId: 510000, amount: 2, usable: 2, secPerUse: 300, useMax: 10000 },
+      gold: 1e6,
+      ready: Object.assign(snap({}).ready, { items: true }),
+    }),
+  );
+  assert.equal(byKey(plan, 'freeRepair').status, 'use');
+  assert.equal(byKey(plan, 'repairItem').status, 'use');
+  assert.equal(byKey(plan, 'repairGold').status, 'use');
+  assert.deepEqual(
+    plan.channels.map((c) => c.key),
+    ['freeRepair', 'repairItem', 'repairGold'],
+  );
+  assert.equal(byKey(plan, 'freeRepair').take, 10);
+  assert.equal(byKey(plan, 'repairItem').take, 10);
+  assert.equal(byKey(plan, 'repairGold').take, 10);
+  assert.equal(plan.summary.covered, 30);
+});
+
+test('plan：训练渠道排在合兵之前且既有同仓对够用时，合兵不被下级派生跳过', () => {
+  const plan = buildPlan(
+    slot(101),
+    snap({
+      counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+      routes: ['trainItem', 'merge'],
+      merge: {
+        srcMaxLevel: 110,
+        srcArmyId: 10100,
+        srcLevel: 100,
+        srcTier: 'normal',
+        targetLevel: 101,
+        targetTier: 'normal',
+        srcCombat: 2,
+      },
+      protect: () => 2,
+      camps: null,
+      lowerCamps: {
+        ready: true,
+        list: [
+          {
+            id: 'b1',
+            pos: 1,
+            prodArmyId: 10100,
+            queueIds: [],
+            produceCoin: 100,
+            produceOil: 0,
+            cur: 0,
+            max: 4,
+            totalTime: 60,
+            productTime: 0,
+          },
+        ],
+        coin: 1000,
+        oil: 0,
+        freeBuild: 0,
+        gold: 1000,
+        speedItem: { itemId: 5, amount: 10, secPerUse: 30, useMax: 500000 },
+        cooldownPriceRaw: '10|5|2',
+      },
+    }),
+  );
+  const lower = byKey(plan, 'trainLower');
+  assert.equal(lower.status, 'skip');
+  assert.equal(lower.take, 0);
+  const merge = byKey(plan, 'merge');
+  assert.equal(merge.status, 'use');
+  assert.equal(merge.take, 1);
+  assert.equal(merge.exec.merge.pairs, 1);
+  assert.equal(plan.summary.covered, 1);
   assert.equal(plan.summary.stillGap, 0);
 });
 
@@ -831,51 +954,63 @@ test('plan：付费队列单兵时长未知 → 不估算、不进入汇总', ()
   assert.equal(plan.summary.covered, 2);
 });
 
-test('plan：训练下级 · 道具加速 → 合兵链（付费段计入道具成本）', () => {
-  const plan = buildPlan(
-    slot(102),
-    snap({
-      counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
-      merge: {
-        srcMaxLevel: 110,
-        srcArmyId: 10100,
-        srcLevel: 100,
-        srcTier: 'normal',
-        targetLevel: 101,
-        targetTier: 'normal',
-        srcCombat: 2,
-      },
-      protect: () => 2,
-      camps: null,
-      lowerCamps: {
-        ready: true,
-        list: [
-          {
-            id: 'b1',
-            pos: 1,
-            prodArmyId: 10100,
-            queueIds: [],
-            produceCoin: 100,
-            produceOil: 0,
-            cur: 0,
-            max: 4,
-            totalTime: 60,
-            productTime: 0,
-          },
-        ],
-        coin: 1000,
-        oil: 0,
-        freeBuild: 0,
-        gold: 1000,
-        speedItem: { itemId: 5, amount: 10, secPerUse: 30, useMax: 500000 },
-        cooldownPriceRaw: '10|5|2',
-      },
-    }),
-  );
+test('plan：训练下级链归训练渠道——合兵只做既有对，训练渠道启用时才派生练兵', () => {
+  const build = (routes) =>
+    buildPlan(
+      slot(102),
+      snap({
+        counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+        routes: routes,
+        merge: {
+          srcMaxLevel: 110,
+          srcArmyId: 10100,
+          srcLevel: 100,
+          srcTier: 'normal',
+          targetLevel: 101,
+          targetTier: 'normal',
+          srcCombat: 2,
+        },
+        protect: () => 2,
+        camps: null,
+        lowerCamps: {
+          ready: true,
+          list: [
+            {
+              id: 'b1',
+              pos: 1,
+              prodArmyId: 10100,
+              queueIds: [],
+              produceCoin: 100,
+              produceOil: 0,
+              cur: 0,
+              max: 4,
+              totalTime: 60,
+              productTime: 0,
+            },
+          ],
+          coin: 1000,
+          oil: 0,
+          freeBuild: 0,
+          gold: 1000,
+          speedItem: { itemId: 5, amount: 10, secPerUse: 30, useMax: 500000 },
+          cooldownPriceRaw: '10|5|2',
+        },
+      }),
+    );
+
+  // 只开合兵：只合既有同仓对，不再替玩家派生练兵链
+  const mergeOnly = build(['merge']);
+  assert.equal(byKey(mergeOnly, 'merge').take, 1);
+  assert.equal(byKey(mergeOnly, 'trainLowerItem'), undefined);
+  assert.equal(mergeOnly.summary.covered, 1);
+  assert.equal(mergeOnly.summary.stillGap, 1);
+
+  // 启用训练：下级训练派生行归训练渠道，付费段计入道具成本
+  const plan = build(['merge', 'trainItem']);
   assert.equal(byKey(plan, 'merge').take, 1);
   const lower = byKey(plan, 'trainLowerItem');
   assert.equal(lower.status, 'use');
+  assert.equal(lower.label, '训练 · 道具加速');
   assert.equal(lower.take, 1);
   assert.equal(lower.timeSec, 0);
   assert.equal(lower.accelSec, 120);
@@ -884,17 +1019,82 @@ test('plan：训练下级 · 道具加速 → 合兵链（付费段计入道具�
   assert.equal(lower.exec.merge.srcArmyId, 10100);
   assert.equal(plan.summary.covered, 2);
   assert.equal(plan.summary.stillGap, 0);
-  // 展示聚合：训练下级的动作并回「训练 · 道具加速」，不再单列派生渠道
+  // 展示聚合：既有合兵与训练派生分别归各自渠道，派生动作不再并回合兵
   assert.deepEqual(
-    plan.groups.used.map((g) => [g.label, g.take]),
+    plan.groups.used.map((g) => [g.key, g.label, g.take]),
     [
-      ['同阶合兵', 1],
-      ['训练 · 道具加速', 1],
+      ['merge', '同阶合兵', 1],
+      ['trainItem', '训练 · 道具加速', 1],
     ],
   );
+});
+
+test('plan：合兵无既有对时不自造下级兵；训练渠道启用后才由训练渠道派生', () => {
+  const build = (routes) =>
+    buildPlan(
+      slot(2),
+      snap({
+        counters: { combat: 0, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
+        routes: routes,
+        merge: {
+          srcMaxLevel: 110,
+          srcArmyId: 10100,
+          srcLevel: 100,
+          srcTier: 'normal',
+          targetLevel: 101,
+          targetTier: 'normal',
+          srcCombat: 1,
+        },
+        protect: (n) => n,
+        camps: null,
+        lowerCamps: {
+          ready: true,
+          list: [
+            {
+              id: 'b1',
+              pos: 1,
+              prodArmyId: 10100,
+              queueIds: [],
+              produceCoin: 100,
+              produceOil: 0,
+              cur: 0,
+              max: 4,
+              totalTime: 60,
+              productTime: 0,
+            },
+          ],
+          coin: 1000,
+          oil: 0,
+          freeBuild: 0,
+          gold: 1000,
+          speedItem: { itemId: 5, amount: 10, secPerUse: 30, useMax: 500000 },
+          cooldownPriceRaw: '10|5|2',
+        },
+      }),
+    );
+
+  // 只开合兵：没有既有对就跳过，不替玩家练下级兵
+  const mergeOnly = build(['merge']);
+  const mergeRow = byKey(mergeOnly, 'merge');
+  assert.equal(mergeRow.status, 'skip');
+  assert.equal(mergeRow.reason, '低一级可合实例不足 2');
+  assert.equal(byKey(mergeOnly, 'trainLowerItem'), undefined);
+  assert.equal(mergeOnly.summary.covered, 0);
+  assert.equal(mergeOnly.summary.stillGap, 2);
+
+  // 启用训练：派生链由训练渠道承接
+  const plan = build(['merge', 'trainItem']);
+  assert.equal(byKey(plan, 'merge').status, 'skip');
+  const lower = byKey(plan, 'trainLowerItem');
+  assert.equal(lower.status, 'use');
+  assert.equal(lower.take, 2);
+  assert.deepEqual(
+    plan.groups.used.map((g) => [g.key, g.label, g.take]),
+    [['trainItem', '训练 · 道具加速', 2]],
+  );
   assert.equal(
-    plan.groups.used.some((g) => /训练下级|→/.test(g.label)),
-    false,
+    plan.groups.missed.some((g) => g.key === 'merge'),
+    true,
   );
 });
 
@@ -928,7 +1128,7 @@ test('plan：训练下级可下单但无法整批加速 → limited 展示，不
     slot(105),
     snap({
       counters: { combat: 100, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 10100,
@@ -980,7 +1180,7 @@ test('plan：下级营地空队列（单兵时长未就绪）→ 升级为可执
     slot(226),
     snap({
       counters: { combat: 205, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1038,7 +1238,7 @@ test('plan：已学单兵时长 → 预估加速道具名称与枚数', () => {
     slot(226),
     snap({
       counters: { combat: 205, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1099,7 +1299,7 @@ test('plan：下级营地队列已满且无免费额度 → 明示无法再排�
     slot(226),
     snap({
       counters: { combat: 205, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1144,7 +1344,7 @@ test('plan：下级在产队列计入供给（不重复造兵），旧营地进 
     slot(226),
     snap({
       counters: { combat: 207, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1191,12 +1391,12 @@ test('plan：下级在产队列计入供给（不重复造兵），旧营地进 
 });
 
 test('plan：训练下级跟随「训练·道具/钻石加速」开关（钻石关闭不再排钻石段）', () => {
-  const mk = (routesOff) =>
+  const mk = (routes, routesOff) =>
     buildPlan(
       slot(226),
       snap({
         counters: { combat: 207, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-        routes: ['merge'],
+        routes: routes,
         routesOff: routesOff,
         merge: {
           srcMaxLevel: 110,
@@ -1235,16 +1435,14 @@ test('plan：训练下级跟随「训练·道具/钻石加速」开关（钻石�
       }),
     );
   // 钻石开关关闭：道具段仍可用，但不许再排钻石段（真机越权消耗回归）
-  const noGold = mk({ trainCoin: true });
+  const noGold = mk(['merge', 'trainItem'], { trainCoin: true });
   assert.equal(byKey(noGold, 'trainLowerGold'), undefined);
+  assert.equal(byKey(noGold, 'trainLowerItem').status, 'use');
   assert.equal(noGold.summary.cost.gold, 0);
 
-  // 两个开关都关闭：训练下级整条不练，只给原因行，不再承诺训练/合兵
-  const offAll = mk({ trainItem: true, trainCoin: true });
-  const lower = byKey(offAll, 'trainLower');
-  assert.equal(lower.status, 'skip');
-  assert.match(lower.reason, /训练加速渠道已关闭/);
-  for (const k of ['trainLowerItem', 'trainLowerGold', 'trainLowerPaid']) {
+  // 训练渠道关闭：不再派生下级训练链，合兵只做既有同仓对
+  const offAll = mk(['merge'], { trainItem: true, trainCoin: true });
+  for (const k of ['trainLower', 'trainLowerItem', 'trainLowerGold', 'trainLowerPaid']) {
     assert.equal(byKey(offAll, k), undefined, k + ' 不应生成渠道行');
   }
 });
@@ -1254,7 +1452,7 @@ test('plan：下级在产已够缺口 → 只展示在产、不再下单', () =>
     slot(226),
     snap({
       counters: { combat: 207, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1349,7 +1547,7 @@ test('exec 对账：可战上升、伤兵+医院下降 → 已落地；仅内部
   assert.equal(repairLanded(base, null), false);
 });
 
-test('plan：道具渠道本轮独占，钻石渠道让位到下一轮补齐剩余缺口', () => {
+test('plan：训练道具与钻石同一计划内依次试算，各自按剩余缺口计覆盖', () => {
   const camps = {
     ready: true,
     list: [
@@ -1386,11 +1584,13 @@ test('plan：道具渠道本轮独占，钻石渠道让位到下一轮补齐剩�
   assert.equal(item.status, 'use');
   assert.equal(item.take, 2);
   assert.equal(item.cost.items['5'], 4);
-  assert.equal(gold.status, 'defer');
-  assert.equal(plan.summary.covered, 2);
-  assert.equal(plan.summary.stillGap, 2);
+  assert.equal(gold.status, 'use');
+  assert.equal(gold.take, 2);
+  assert.equal(gold.cost.gold, 20);
+  assert.equal(plan.summary.covered, 4);
+  assert.equal(plan.summary.stillGap, 0);
 
-  // 下一轮：道具耗尽、在产 2 兵计入排产，钻石渠道独占把剩余 2 兵补齐
+  // 下一轮：道具耗尽、在产 2 兵计入排产，钻石渠道把剩余 2 兵补齐
   const next = buildPlan(
     slot(104),
     snap({
@@ -1402,10 +1602,13 @@ test('plan：道具渠道本轮独占，钻石渠道让位到下一轮补齐剩�
       ready: Object.assign(snap({}).ready, { camps: true }),
     }),
   );
+  const itemNext = byKey(next, 'trainItem');
   const goldNext = byKey(next, 'trainGold');
+  assert.equal(itemNext.status, 'limited');
   assert.equal(goldNext.status, 'use');
   assert.equal(goldNext.take, 2);
   assert.equal(goldNext.cost.gold, 20);
+  assert.equal(next.summary.covered, 2);
   assert.equal(next.summary.stillGap, 0);
 });
 
@@ -1489,9 +1692,10 @@ test('plan：无双场景只保留维修渠道，训练/合兵/雷神/兵卡即�
     }),
   );
   const use = plan.channels.filter((c) => c.status === 'use').map((c) => c.key);
-  assert.deepEqual(use, ['freeRepair']);
-  // 维修链后续渠道仍未采用/让位，都不会和执行中的免费链抢同一轮缺口
-  assert.equal(byKey(plan, 'repairItem').status, 'defer');
+  assert.deepEqual(use, ['freeRepair', 'repairItem']);
+  // 维修链按剩余缺口依次试算：免费额度之后道具链接着补，不再产生让位行
+  assert.equal(byKey(plan, 'repairItem').status, 'use');
+  assert.equal(byKey(plan, 'repairItem').take, 3);
   for (const k of [
     'armyBox',
     'trainItem',
@@ -1506,9 +1710,9 @@ test('plan：无双场景只保留维修渠道，训练/合兵/雷神/兵卡即�
   ]) {
     assert.equal(byKey(plan, k), undefined, k + ' 不应生成渠道行');
   }
-  // 免费 10 额度本轮独占；待修 10 条（无时长预估）留给下一轮道具链
-  assert.equal(plan.summary.covered, 10);
-  assert.equal(plan.summary.stillGap, 20);
+  // 免费 10 + 道具 3 计入覆盖；待修 10 条（无时长预估）留给下一轮
+  assert.equal(plan.summary.covered, 13);
+  assert.equal(plan.summary.stillGap, 17);
   assert.ok(plan.notes.indexOf(WUSHUANG_NOTE) >= 0);
 });
 
@@ -1570,8 +1774,8 @@ test('plan：下级兵卡开箱合兵，排在训练之前并按对数计覆盖'
     plan.groups.used.some((g) => /开箱|合兵升级/.test(g.label)),
     false,
   );
-  // 雷神渠道本轮让位（普通槽位恒为不适用），不再进入「未采用」
-  assert.ok(plan.groups.deferred.some((g) => g.label === '训练 · 雷神特训'));
+  // 雷神渠道本轮不适用（普通槽位），进入「未采用」
+  assert.ok(plan.groups.missed.some((g) => g.label === '训练 · 雷神特训'));
 });
 
 test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合兵渠道重复计）', () => {
@@ -1602,8 +1806,9 @@ test('plan：兵卡行先合仓内下级对，再开箱补剩余对（不从合�
     card: { armyId: 101000, num: 0, merge: { srcArmyId: 101000, pairs: 2, existing: 2 } },
   });
   const mg = byKey(plan, 'merge');
-  assert.equal(mg.status, 'defer');
-  assert.match(mg.reason, /本轮让位/);
+  assert.equal(mg.status, 'skip');
+  assert.equal(mg.reason, '合兵源已被前序渠道使用');
+  assert.equal(plan.summary.covered, 2);
 });
 
 test('plan：合兵对数按同仓成对计，跨仓零散实例不虚估成对数', () => {
@@ -1663,7 +1868,7 @@ test('plan：跨仓各 1 件不成对时，训练渠道按真实可成对量补 
     slot(226),
     snap({
       counters: { combat: 225, hurt: 0, hospital: 0, producing: 0, recast: 0, boxed: 0 },
-      routes: ['merge'],
+      routes: ['merge', 'trainItem'],
       merge: {
         srcMaxLevel: 110,
         srcArmyId: 30100,
@@ -1825,7 +2030,7 @@ const healOf = (over) =>
     over || {},
   );
 
-test('plan：逐轮独占——治疗本轮先推进，兵卡/开箱/合兵让位到后续接力轮', () => {
+test('plan：治疗先于兵卡开箱；治疗只做自己的量，后续渠道照常试算', () => {
   const plan = buildPlan(
     slot(130),
     snap({
@@ -1853,11 +2058,12 @@ test('plan：逐轮独占——治疗本轮先推进，兵卡/开箱/合兵让�
   assert.equal(h.status, 'use');
   assert.equal(h.take, 10);
   assert.deepEqual(h.exec, { heal: { armyType: 101, ref: 101001 } });
-  // 兵卡/合兵本轮只记让位，不同治疗抢同一轮缺口
-  assert.equal(byKey(plan, 'armyBox').status, 'defer');
-  assert.equal(byKey(plan, 'merge').status, 'defer');
-  assert.equal(plan.summary.covered, 10);
-  assert.equal(plan.summary.stillGap, 20);
+  // 兵卡按剩余缺口接着开箱；合兵没有既有对则跳过（不替玩家派生练兵）
+  assert.equal(byKey(plan, 'armyBox').status, 'use');
+  assert.equal(byKey(plan, 'armyBox').take, 4);
+  assert.equal(byKey(plan, 'merge').status, 'skip');
+  assert.equal(plan.summary.covered, 14);
+  assert.equal(plan.summary.stillGap, 16);
   assert.ok(
     plan.notes.some((n) => n.indexOf('含其它规格 5 个') >= 0),
     '军种全量作用面要在 notes 里说明',
@@ -1932,7 +2138,7 @@ test('plan：免费维修只吃医院待修队列，不把重伤数当可修数'
   assert.equal(plan.summary.covered, 5);
 });
 
-test('plan：兵卡本轮 50 对之外仍有库存时，合兵/下级训练让位到后续接力轮', () => {
+test('plan：兵卡本轮 50 对之外仍有库存时，合兵按剩余源跳过、不下级造兵', () => {
   const plan = buildPlan(
     slot(200),
     snap({
@@ -1973,9 +2179,9 @@ test('plan：兵卡本轮 50 对之外仍有库存时，合兵/下级训练让�
   );
   assert.equal(byKey(plan, 'armyBoxMerge').take, 50);
   const mg = byKey(plan, 'merge');
-  assert.equal(mg.status, 'defer');
-  assert.match(mg.reason, /本轮让位/);
-  // 让位路由不试算派生链：下级训练行不出现
+  assert.equal(mg.status, 'skip');
+  assert.equal(mg.reason, '低一级可合实例不足 2');
+  // 训练渠道未启用：不派生下级训练链
   assert.equal(byKey(plan, 'trainLower'), undefined);
   assert.equal(byKey(plan, 'trainLowerItem'), undefined);
   assert.equal(plan.summary.covered, 50);

@@ -957,7 +957,7 @@ reactor.register({
       resolve: function (kind) {
         return [{ id: kind, name: UNIT_ROUTE_LABELS[kind] || String(kind) }];
       },
-      hint: '维修 · 免费额度固定优先；勾选 = 参与兵种补员（点击坞槽确认后按此顺序试算；执行时只修本规格队列）。',
+      hint: '勾选 = 参与兵种补员（按此顺序试算与执行；执行时只修本规格队列）。',
     },
   ],
   toModuleCfg: function (c) {

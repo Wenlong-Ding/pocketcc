@@ -1503,6 +1503,13 @@ export function createView(opts) {
         stop.textContent = '中断中…';
         onPlanStop(planPop.plan);
       });
+    var reportBtn = popEl.querySelector('[data-report]');
+    if (reportBtn)
+      reportBtn.addEventListener('click', function () {
+        if (!planPop || !planPop.exec) return;
+        planPop.exec.showReport = !planPop.exec.showReport;
+        renderPlan();
+      });
     positionPop();
   }
 
@@ -1510,11 +1517,14 @@ export function createView(opts) {
    * 打开补员计划气泡（与维修确认互斥）。P5a 起可带执行状态：
    * exec={canExec:boolean,pending:boolean,progress?:object,report?:object}；无执行能力的计划仍只有「关闭」。
    * 对账期（已提交、尚未观测到落地）重开槽位时带 report：直接展示已执行报告，不再显示「执行中/99%/中断」。
+   * showReport 为「查看消耗」材料汇总页的展开态（默认显示渠道去重，展开后正文换成按材料汇总的数量清单），
+   * 由气泡内「查看消耗/收起消耗」切换。
    * @param {object} planObj buildPlan 产物
    * @param {{canExec:boolean,pending:boolean,progress?:object,report?:object}} [exec] 执行能力/在途状态/已提交回执
    */
   function openPlan(planObj, exec) {
     if (!planObj) return;
+    closePop();
     planPop = {
       plan: planObj,
       exec: {
@@ -1522,10 +1532,9 @@ export function createView(opts) {
         pending: !!(exec && exec.pending),
         progress: (exec && exec.progress) || null,
         report: (exec && exec.report) || null,
+        showReport: false,
       },
     };
-    confirm = null;
-    popSubEl = null;
     popEl.hidden = false;
     renderPlan();
     positionPop();
@@ -1547,11 +1556,18 @@ export function createView(opts) {
     else if (planPop.exec.pending) updatePlanProgress(planPop.exec.progress);
   }
 
-  /** 原位刷新进度条/文案（不重建 DOM） */
+  /** 原位刷新进度条/文案（通道状态变化时才整块重绘通道行，避免逐帧重建中断按钮） */
   function updatePlanProgress(progress) {
     if (!popEl || !planPop || !planPop.exec.pending) return;
     var bar = popEl.querySelector('.prog');
     var txt = popEl.querySelector('.progtxt');
+    var chs = progress && progress.channels;
+    var sig = chs ? troopView.laneSig(chs) : '';
+    if (chs && sig !== planPop.exec.laneSig) {
+      planPop.exec.laneSig = sig;
+      renderPlan();
+      return;
+    }
     if (!bar && !txt) {
       renderPlan();
       return;
@@ -1577,6 +1593,7 @@ export function createView(opts) {
     if (kind && planPop.plan && planPop.plan.kind !== kind) return;
     if (ref != null && Number(planPop.plan && planPop.plan.ref) !== Number(ref)) return;
     planPop.exec.report = report;
+    planPop.exec.showReport = false;
     renderPlan();
     positionPop();
   }
@@ -1606,7 +1623,7 @@ export function createView(opts) {
    * @param {number} nowSec 服务器秒
    */
   function openPop(mechaArg, nowSec) {
-    if (planPop) closePop();
+    closePop();
     var options = mechaView.buildOptions(repairers);
     if (!options.length) {
       toast('暂无可用维修手段');

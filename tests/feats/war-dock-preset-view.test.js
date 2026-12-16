@@ -9,6 +9,7 @@ import {
   renderMarchChoiceHtml,
   renderPlanHtml,
 } from '../../extension/src/feats/battle/war-dock/preset/view.js';
+import { renderReportHtml } from '../../extension/src/feats/battle/war-dock/troop/view.js';
 
 test('ringView：未就绪/空编队/占比档位与缺口角标', () => {
   assert.equal(ringView({ ready: false }).title, '预设编队数据同步中');
@@ -128,17 +129,18 @@ test('renderMarchChoiceHtml：列出行军队列按钮与关闭', () => {
       { id: 'm2', st: 3, tx: 30, ty: 40 },
     ],
   });
+  assert.match(html, /<div class="sub">选择要定位的队列<\/div><div class="bd"><div class="mlist">/);
   assert.match(html, /编队2 · 出行队列/);
   assert.match(html, /2 支/);
   assert.match(html, /data-march-id="m1"/);
   assert.match(html, /队列 1<\/span><span class="ms">前往 \(10, 20\)/);
   assert.match(html, /队列 2<\/span><span class="ms">返回 \(30, 40\)/);
-  assert.match(html, /class="close">关闭<\/button>/);
+  assert.match(html, /class="close">关闭<\/button><\/div>$/);
   assert.equal(html.includes('<kbd'), false);
   assert.equal(html.includes('Esc'), false);
 });
 
-test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按钮切换', () => {
+test('renderPlanHtml：跨兵种汇总启用补员渠道（编号行），不按兵种分节', () => {
   const plan = {
     kind: 'presetQueue',
     name: '编队1',
@@ -151,46 +153,36 @@ test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按
         iconPath: 'p10',
         gap: 40,
         plan: {
-          channels: [
-            { key: 'train', label: '训练', status: 'use', take: 40 },
-            { key: 'merge', label: '合兵', status: 'skip', reason: '无库存' },
+          routes: [
+            { route: 'trainItem', key: 'trainItem', label: '训练 · 道具加速' },
+            { route: 'merge', key: 'merge', label: '同阶合兵' },
           ],
         },
       },
+      { armyId: 11, name: '步兵', gap: 8, plan: { routes: [] } },
     ],
     notes: ['说明一'],
   };
   const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
   assert.match(idle, /补员计划 · 编队1/);
   assert.match(idle, /可派 60 \/ 目标 100 · 缺口 40（排产 40）/);
-  assert.match(idle, /坦克/);
-  assert.match(idle, /缺 40/);
-  assert.match(idle, /训练<\/span><span class="take">\+40</);
-  // 该兵种本轮补完仍有缺口：数量标注 /轮（逐轮独占，后续接力继续）
-  const relay = renderPlanHtml({
-    plan: {
-      kind: 'presetQueue',
-      name: '编队1',
-      target: 294,
-      counters: { combat: 273, gap: 21, need: 21, producing: 0 },
-      items: [
-        {
-          armyId: 10,
-          name: '坦克',
-          gap: 21,
-          plan: {
-            channels: [{ key: 'train', label: '训练', status: 'use', take: 2 }],
-            summary: { covered: 2, stillGap: 19 },
-          },
-        },
-      ],
-      notes: [],
-    },
-    exec: { canExec: true, pending: false },
-  });
-  assert.match(relay, /训练<\/span><span class="take">\+2\/轮</);
-  assert.match(idle, /未采用 1 项/);
-  assert.match(idle, /无库存/);
+  // 恢复原来的逐条渠道行，但全局汇总：跨兵种去重、不出现兵种名/分节
+  assert.match(
+    idle,
+    /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">训练 · 道具加速<\/span><\/span><\/div>/,
+  );
+  assert.match(
+    idle,
+    /<div class="ch"><span class="nm"><span class="ic">2<\/span><span class="lb">同阶合兵<\/span><\/span><\/div>/,
+  );
+  assert.equal((idle.match(/class="chs"/g) || []).length, 1);
+  assert.equal((idle.match(/class="ch"/g) || []).length, 2);
+  assert.equal(idle.includes('坦克'), false);
+  assert.equal(idle.includes('步兵'), false);
+  assert.equal(idle.includes('pitem'), false);
+  assert.equal(idle.includes('class="take"'), false);
+  assert.equal(idle.includes('未采用'), false);
+  assert.match(idle, /按渠道顺序逐个执行 · 执行时自动接力/);
   assert.match(idle, /data-exec="1">执行补员<kbd class="kbd">Y<\/kbd></);
   assert.equal(idle.includes('data-stop'), false);
   assert.equal(idle.includes('Esc'), false);
@@ -202,8 +194,48 @@ test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按
   });
   assert.match(marchIdle, /行军 60 \/ 出征 100 · 缺口 40（排产 40）/);
 
-  const pending = renderPlanHtml({ plan, exec: { canExec: false, pending: true } });
-  assert.match(pending, /执行中（可中断）/);
+  const pending = renderPlanHtml({
+    plan,
+    exec: {
+      canExec: false,
+      pending: true,
+      progress: {
+        need: 40,
+        done: 12,
+        round: 1,
+        stage: '训练中',
+        channels: [
+          {
+            armyId: 10,
+            name: '坦克',
+            key: 'trainItem',
+            label: '训练 · 道具加速',
+            state: 'done',
+            take: 10,
+          },
+          {
+            armyId: 10,
+            name: '坦克',
+            key: 'merge',
+            label: '同阶合兵',
+            state: 'skip',
+            take: 0,
+            reason: '无库存',
+          },
+        ],
+      },
+    },
+  });
+  assert.match(pending, /按渠道顺序逐个执行，可随时中断/);
+  assert.equal(pending.includes('坦克'), false);
+  assert.match(
+    pending,
+    /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">训练 · 道具加速<\/span><\/span><span class="take">\+10<\/span>/,
+  );
+  assert.match(
+    pending,
+    /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">同阶合兵<\/span><\/span><span class="take done">无库存<\/span>/,
+  );
   assert.match(pending, /data-stop="1">中断<kbd class="kbd">Y<\/kbd></);
   assert.equal(pending.includes('Esc'), false);
   assert.equal(pending.includes('data-exec'), false);
@@ -211,13 +243,13 @@ test('renderPlanHtml：按兵种列采用渠道、未采用折叠，执行态按
   const noExec = renderPlanHtml({ plan, exec: { canExec: false, pending: false } });
   assert.equal(noExec.includes('data-exec'), false);
   assert.equal(noExec.includes('data-stop'), false);
-  assert.match(noExec, /当前无可执行补员渠道/);
+  assert.match(noExec, /当前无可启用补员渠道/);
   assert.match(noExec, /class="close">关闭<\/button>/);
   assert.equal(noExec.includes('<kbd'), false);
   assert.equal(noExec.includes('Esc'), false);
 });
 
-test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新）', () => {
+test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新），执行前预留空进度槽', () => {
   const plan = {
     kind: 'presetQueue',
     name: '编队1',
@@ -228,7 +260,7 @@ test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 
         armyId: 10,
         name: '坦克',
         gap: 40,
-        plan: { channels: [{ key: 'train', label: '训练', status: 'use', take: 40 }] },
+        plan: { routes: [{ route: 'trainItem', key: 'trainItem', label: '训练 · 道具加速' }] },
       },
     ],
   };
@@ -237,17 +269,333 @@ test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 
     exec: {
       canExec: false,
       pending: true,
-      progress: { need: 40, done: 20, round: 1, stage: '训练中' },
+      progress: {
+        need: 40,
+        done: 20,
+        round: 1,
+        stage: '训练中',
+        channels: [
+          {
+            armyId: 10,
+            name: '坦克',
+            key: 'trainItem',
+            label: '训练 · 道具加速',
+            state: 'run',
+            take: 20,
+          },
+        ],
+      },
     },
   });
   assert.match(html, /class="prog" role="progressbar"[^>]*aria-valuenow="50"/);
   assert.match(html, /<div class="progtxt">训练中 · 20\/40 · 50%<\/div>/);
+  assert.equal(html.includes('prog idle'), false);
   assert.match(html, /data-stop="1">中断/);
-  assert.match(html, /执行中（可中断）/);
+  assert.match(html, /按渠道顺序逐个执行，可随时中断/);
+  assert.match(
+    html,
+    /<span class="ic" aria-hidden="true">▶<\/span><span class="lb">训练 · 道具加速<\/span><\/span><span class="take">已补 \+20<\/span>/,
+  );
+  // 执行中不再回落到执行前的「编号通道清单」
+  assert.equal(html.includes('1　训练 · 道具加速'), false);
 
   const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
   assert.equal(idle.includes('role="progressbar"'), false);
-  assert.equal(idle.includes('progtxt'), false);
+  assert.match(
+    idle,
+    /<div class="prog idle" aria-hidden="true"><\/div><div class="progtxt" aria-hidden="true"><\/div>/,
+  );
+  assert.match(
+    idle,
+    /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">训练 · 道具加速<\/span><\/span><\/div>/,
+  );
+});
+
+test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵种', () => {
+  const routes = [
+    { route: 'healWounded', key: 'healWounded', label: '重伤治疗' },
+    { route: 'merge', key: 'merge', label: '同阶合兵' },
+    { route: 'freeRepair', key: 'freeRepair', label: '维修 · 免费额度' },
+  ];
+  const plan = {
+    kind: 'presetQueue',
+    name: '编队5',
+    target: 94,
+    counters: { combat: 0, gap: 94, need: 94, producing: 0 },
+    items: [
+      { armyId: 1, name: '冰山级航空母舰', gap: 63, plan: { routes } },
+      { armyId: 2, name: '裂隙反坦克车', gap: 31, plan: { routes } },
+    ],
+  };
+  const html = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
+  assert.equal((html.match(/class="chs"/g) || []).length, 1);
+  assert.equal((html.match(/class="ch"/g) || []).length, 3);
+  assert.match(
+    html,
+    /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">重伤治疗<\/span><\/span><\/div>/,
+  );
+  assert.match(
+    html,
+    /<div class="ch"><span class="nm"><span class="ic">3<\/span><span class="lb">维修 · 免费额度<\/span><\/span><\/div>/,
+  );
+  assert.equal(html.includes('冰山级航空母舰'), false);
+  assert.equal(html.includes('裂隙反坦克车'), false);
+  assert.equal(html.includes('pitem'), false);
+  assert.equal(html.includes('各兵种一致'), false);
+  assert.equal(html.includes('class="rts"'), false);
+  assert.equal((html.match(/重伤治疗/g) || []).length, 1);
+
+  // 各兵种启用渠道不同：按首次出现顺序合并去重，仍是一份全局清单
+  const diff = renderPlanHtml({
+    plan: {
+      kind: 'presetQueue',
+      name: '编队5',
+      target: 10,
+      counters: { combat: 0, gap: 10, need: 10, producing: 0 },
+      items: [
+        {
+          armyId: 1,
+          name: '甲',
+          gap: 6,
+          plan: { routes: [{ route: 'trainItem', key: 'trainItem', label: '训练 · 道具加速' }] },
+        },
+        {
+          armyId: 2,
+          name: '乙',
+          gap: 4,
+          plan: {
+            routes: [
+              { route: 'merge', key: 'merge', label: '同阶合兵' },
+              { route: 'trainItem', key: 'trainItem', label: '训练 · 道具加速' },
+            ],
+          },
+        },
+      ],
+    },
+    exec: { canExec: true, pending: false },
+  });
+  assert.equal((diff.match(/class="ch"/g) || []).length, 2);
+  assert.match(
+    diff,
+    /<div class="ch"><span class="nm"><span class="ic">1<\/span><span class="lb">训练 · 道具加速<\/span><\/span><\/div>/,
+  );
+  assert.match(
+    diff,
+    /<div class="ch"><span class="nm"><span class="ic">2<\/span><span class="lb">同阶合兵<\/span><\/span><\/div>/,
+  );
+  assert.equal(diff.includes('甲'), false);
+  assert.equal(diff.includes('乙'), false);
+});
+
+test('renderReportHtml：预设计划默认跨兵种聚合渠道，「查看消耗」只按材料汇总', () => {
+  const plan = {
+    kind: 'presetQueue',
+    name: '编队1',
+    target: 100,
+    counters: { combat: 60, producing: 0, gap: 40, need: 40 },
+  };
+  const report = {
+    lines: [
+      {
+        key: 'repair#10',
+        label: '坦克 · 维修修复',
+        repaired: 10,
+        cost: {
+          res: {},
+          items: { 510002: 1 },
+          itemNames: { 510002: '修理加速8小时' },
+        },
+      },
+    ],
+    totals: {
+      healed: 0,
+      repaired: 10,
+      trained: 0,
+      placed: 0,
+      merged: 0,
+      mergePlanned: 0,
+      chainSteps: 0,
+    },
+    cost: {
+      res: {},
+      items: { 510002: 1 },
+      itemNames: { 510002: '修理加速8小时' },
+    },
+    channels: [
+      {
+        armyId: 10,
+        name: '坦克',
+        key: 'freeRepair',
+        label: '维修 · 免费额度',
+        state: 'done',
+        take: 10,
+        reason: '',
+      },
+      {
+        armyId: 10,
+        name: '坦克',
+        key: 'trainItem',
+        label: '训练 · 道具加速',
+        state: 'skip',
+        take: 0,
+        reason: '营地队列已满',
+      },
+      {
+        armyId: 11,
+        name: '步兵',
+        key: 'freeRepair',
+        label: '维修 · 免费额度',
+        state: 'done',
+        take: 5,
+        reason: '',
+      },
+    ],
+    stop: 'done',
+    aborted: false,
+    settled: 'landed',
+    landed: 15,
+  };
+  const closed = renderReportHtml({ plan, exec: { report } });
+  assert.match(closed, /补员报告 · 编队1/);
+  assert.match(closed, /data-report="1" aria-expanded="false">查看消耗<\/button>/);
+  assert.match(closed, /class="chs"/);
+  assert.equal((closed.match(/class="ch"/g) || []).length, 2);
+  assert.match(
+    closed,
+    /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">维修 · 免费额度<\/span><\/span><span class="take">\+15<\/span>/,
+  );
+  assert.match(
+    closed,
+    /<span class="ic" aria-hidden="true">✓<\/span><span class="lb">训练 · 道具加速<\/span><\/span><span class="take done">营地队列已满<\/span>/,
+  );
+  assert.equal(closed.includes('class="costview"'), false);
+  assert.equal(closed.includes('总消耗'), false);
+  assert.equal(closed.includes('修理加速8小时'), false);
+  assert.equal(closed.includes('坦克'), false);
+  assert.equal(closed.includes('步兵'), false);
+  assert.equal(closed.includes('data-exec'), false);
+
+  const opened = renderReportHtml({ plan, exec: { report, showReport: true } });
+  assert.match(opened, /data-report="1" aria-expanded="true">收起消耗<\/button>/);
+  assert.match(opened, /class="costview"/);
+  assert.match(
+    opened,
+    /<span class="lb">修理加速8小时<\/span><\/span><span class="take">×1<\/span>/,
+  );
+  assert.equal((opened.match(/class="ch costm"/g) || []).length, 1);
+  assert.match(opened, /按开修前后余额实测；钻石为约值/);
+  // 查看消耗只留材料数量，不展示渠道去留/贡献
+  assert.equal(opened.includes('data-ch='), false);
+  assert.equal(opened.includes('维修 · 免费额度'), false);
+  assert.equal(opened.includes('训练 · 道具加速'), false);
+  assert.equal(opened.includes('坦克'), false);
+  assert.equal(opened.includes('步兵'), false);
+});
+
+test('renderReportHtml：跨兵种同渠道合并贡献与原因（跳过原因优先于未轮到）', () => {
+  const plan = {
+    kind: 'presetQueue',
+    name: '编队5',
+    target: 94,
+    counters: { combat: 0, producing: 0, gap: 94, need: 94 },
+  };
+  const report = {
+    channels: [
+      {
+        armyId: 1,
+        name: '甲',
+        key: 'healWounded',
+        label: '重伤治疗',
+        state: 'skip',
+        take: 0,
+        reason: '目标规格重伤不足',
+      },
+      {
+        armyId: 1,
+        name: '甲',
+        key: 'trainItem',
+        label: '训练 · 道具加速',
+        state: 'done',
+        take: 60,
+        actions: { trained: 60 },
+      },
+      {
+        armyId: 2,
+        name: '乙',
+        key: 'healWounded',
+        label: '重伤治疗',
+        state: 'unreached',
+        take: 0,
+        reason: '缺口已覆盖',
+      },
+      {
+        armyId: 2,
+        name: '乙',
+        key: 'trainItem',
+        label: '训练 · 道具加速',
+        state: 'done',
+        take: 37,
+        actions: { trained: 37 },
+      },
+      {
+        armyId: 2,
+        name: '乙',
+        key: 'armyBox',
+        label: '背包/兵卡',
+        state: 'unreached',
+        take: 0,
+        reason: '缺口已覆盖',
+      },
+    ],
+    totals: {
+      healed: 0,
+      repaired: 0,
+      trained: 97,
+      placed: 0,
+      merged: 0,
+      mergePlanned: 0,
+      chainSteps: 0,
+    },
+    cost: null,
+    stop: '缺口已覆盖',
+    aborted: false,
+    settled: 'landed',
+    landed: 97,
+  };
+  const base = renderReportHtml({ plan, exec: { report } });
+  assert.equal((base.match(/data-ch=/g) || []).length, 3);
+  assert.match(
+    base,
+    /<span class="lb">重伤治疗<\/span><\/span><span class="take done">目标规格重伤不足<\/span>/,
+  );
+  assert.equal(base.includes('目标规格重伤不足；缺口已覆盖'), false);
+  assert.match(
+    base,
+    /<span class="lb">训练 · 道具加速<\/span><\/span><span class="take">\+97<\/span><span class="subx">训练 97<\/span>/,
+  );
+  assert.match(
+    base,
+    /<span class="lb">背包\/兵卡<\/span><\/span><span class="take done">缺口已覆盖<\/span>/,
+  );
+  assert.equal((base.match(/重伤治疗/g) || []).length, 1);
+  assert.equal((base.match(/训练 · 道具加速/g) || []).length, 1);
+  assert.equal((base.match(/缺口已覆盖/g) || []).length, 1);
+  assert.equal(base.includes('class="costview"'), false);
+  assert.equal(base.includes('总消耗'), false);
+  assert.equal(base.includes('甲'), false);
+  assert.equal(base.includes('乙'), false);
+
+  const opened = renderReportHtml({ plan, exec: { report, showReport: true } });
+  assert.match(opened, /class="costview"/);
+  assert.match(opened, /class="auto">无消耗<\/div>/);
+  assert.match(opened, /按开修前后余额实测；钻石为约值/);
+  // 消耗页不混入渠道汇总
+  assert.equal(opened.includes('data-ch='), false);
+  assert.equal(opened.includes('重伤治疗'), false);
+  assert.equal(opened.includes('训练 · 道具加速'), false);
+  assert.equal(opened.includes('背包/兵卡'), false);
+  assert.equal(opened.includes('甲'), false);
+  assert.equal(opened.includes('乙'), false);
 });
 
 test('renderPlanHtml：英雄不齐提示行（有缺口随计划、无缺口改为待英雄归队）', () => {

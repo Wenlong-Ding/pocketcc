@@ -44,10 +44,13 @@ export function evaluate(ctx) {
   // 1) 先合仓内已有的同仓下级对：腾格且立刻计入覆盖；图上的实例留给 merge 渠道
   if (mg && Number(mg.srcArmyId) > 0) {
     var srcBoxed = Math.max(0, Number(mg.srcBoxed) || 0);
-    var pairsExisting =
+    var basePairs =
       mg.srcStorePairs != null
         ? Math.max(0, Math.floor(Number(mg.srcStorePairs) || 0))
         : Math.floor(Math.max(0, Number(mg.srcWarehouse) || 0) / 2);
+    // 前序合兵/训练下级已计划消耗的仓内对扣掉，避免同一批实例被两个渠道重复计覆盖
+    var consumed = Math.max(0, Number(ctx.mergeConsumed) || 0);
+    var pairsExisting = Math.max(0, basePairs - consumed);
     var pairsCards = Math.floor(srcBoxed / 2);
     var remain = Math.max(0, ctx.need - ctx.covered);
     var why = mergeGate(mg, ctx.tier);
