@@ -395,6 +395,8 @@ slotGroups: [
 
 新增 kind 时还需同步 `core/ui/field-types/dockslots.js` 的 `KIND_LABEL`（配置页类型中文）与 `index.js` 的 `SLOT_KIND_LABEL`（快捷键标签）。字段模块只用 `kind:ref[:src]` 做去重，不感知业务。
 
+城皮技能候选口径（对齐原生 `PlayerSkillPanel.addSkillData` / `PlayerSkillCastleItem.refreshItem`）：只收已拥有皮，**冷却中仍展示**（仅 `meta` 标冷却）；同一互斥组 `SKIN.city_skill_exclude` 内按「已拥有优先、`skill_table_group_rank` 更小者当选」选行，不再按表顺序先到先得；行内 `function_id_list` 取最后一个已拥有别名皮，并用该皮 `city_skill_id` 解析 `City_Skill`（名称/图标/排除类型/冷却都跟最终皮走）。自身释放分支只排除 `skill_type 6/7/9` 与 `object_type 2/3`；`skill_type=8`（如星环力场）走默认 1753 `{skinId}` 保留在候选中，本坞不附发游戏内联盟坐标聊天链接。
+
 ---
 
 ## 7. 动作标准（执行层）
@@ -578,3 +580,4 @@ slotGroups: [
 - **2026-12-13 预设队列槽**：`core/acl/preset-march` 只读面、`preset/model` 匹配、复用 troop 计划/执行引擎、多队列选择与定位。
 - **2026-12-15 道具三槽**：城皮技能（1752/1753）、阿米药剂（815）、护盾（910 + 4169/4170）、`gear/` 共用气泡；分组/拖动/快捷键/小屏抽屉定稿；槽位数量上限移除（读盘不截断）。
 - **2026-12-16 文档重写**：以代码为准合并为单一权威文档；新增交互标准（§5）、槽内容契约（§6）、动作标准（§7）、加槽规范（§8）与 Skill `war-dock-slot-authoring`。
+- **2026-12-16 城皮技能候选修复**：候选不再按互斥组先到先得丢弃后续已拥有行，改为对齐原生 `PlayerSkillPanel.addSkillData`（拥有优先 + `skill_table_group_rank`）选行、`PlayerSkillCastleItem` 取最后已拥有别名皮并用其 `city_skill_id` 解析配置；冷却中技能仍进入候选（修复玩家拥有非首行皮肤/别名皮时看不到对应技能）。随后将 `skill_type=8`（星环力场等，`onUseSkillClick` 走默认 1753 分支）移出排除表，只排除 `skill_type 6/7/9` 与 `object_type 2/3`。

@@ -3,12 +3,16 @@
  *
  * 口径全部对齐游戏（PlayerSkillPanel / PlayerSkillCastleItem / CommonTools.checkCitySkillCdAndTimesEnable）：
  *   - 技能清单 = skill_table 行 type==1；SKIN 行经 city_skill_id 指向 City_Skill（name/skill_type/times_perday/object_type）。
+ *   - 候选选行：只收已拥有皮（冷却不参与过滤）；互斥组 SKIN.city_skill_exclude 按游戏 PlayerSkillPanel.addSkillData
+ *     选行（已拥有优先，其次 skill_table_group_rank 更小）；多皮按 PlayerSkillCastleItem 取 function_id_list
+ *     最后一个已拥有别名皮，并用该皮 city_skill_id 解析 City_Skill。
  *   - 拥有 = UserData.MyCastleFace[skinId]（endTime===-1 或 >ServerTime）。
  *   - 可用 = 已拥有 && CDTime<=ServerTime && !(times_perday>0 && Count>=times_perday)。
  *   - 状态呈现三阶段（玩家视角）：效果生效中（BuffPool 城皮状态未到期）→ 效果持续倒计时；
  *     冷却中 → 冷却倒计时，每日次数用尽时游戏把冷却抬到次日 0 点（SystemZeroTime+86400）→ 倒计时到 0 点；否则可释放。
- *   - 自身释放 = 游戏默认分支 USE_CITY_SKILL(1753) 只发 {skinId}；skill_type 7/9 有独立 UI、
- *     8 附带聊天链接、6 无城按钮；object_type 2/3 是交互他人城市——都排除在本坞之外（只收自身主动技能）。
+ *   - 自身释放 = 游戏默认分支 USE_CITY_SKILL(1753) 只发 {skinId}；skill_type 7 送礼、9 兑换有独立分支，
+ *     6 无城按钮，object_type 2/3 是交互他人城市——都排除在本坞之外（只收自身主动技能）。
+ *     skill_type 8（星环力场等）走默认 1753 分支，仅客户端额外发联盟聊天链接；本坞保留释放但不发聊天链接。
  *   - 冷却/次数优先 1752 拉取（TTL 30s），缺失回落内存 UserData.getCitySkillDataById（游戏同款语义：无记录=从未用过）。
  *
  * 不自动释放（用户定稿：只做手动确认）。
@@ -23,8 +27,8 @@ const log = createLog('MECHA_DOCK');
 /** @type {number} 1752 拉取最小间隔（毫秒）：冷却逐秒走本地时钟，跨槽共享一次拉取 */
 const PULL_TTL_MS = 30000;
 
-/** @type {Object<number, boolean>} 不属于「自身城市主动技能」的 skill_type（6 无按钮 / 7 送礼 / 8 附带聊天 / 9 兑换） */
-const EXCLUDED_SKILL_TYPES = { 6: 1, 7: 1, 8: 1, 9: 1 };
+/** @type {Object<number, boolean>} 不走默认 1753 自身释放分支的 skill_type（6 无城按钮 / 7 送礼 / 9 兑换） */
+const EXCLUDED_SKILL_TYPES = { 6: 1, 7: 1, 9: 1 };
 
 /**
  * @param {{refresh:function, toast:function}} options 上层刷新/提示
@@ -50,49 +54,83 @@ export function createCitySkill(options) {
   }
 
   /**
-   * 同技能多皮：默认用 function_id，若 function_id_list 别名里有已拥有的则用别名（游戏 PlayerSkillCastleItem 同款）。
+   * 同技能多皮：对齐游戏 PlayerSkillCastleItem.refreshItem——遍历 function_id_list，取最后一个已拥有别名皮
+   * （别名即基础皮时保持基础皮）。
    * @returns {number}
    */
   function pickOwnedSkin(row, baseSkinId, owned) {
     var list = row.function_id_list ? String(row.function_id_list).split(',') : [];
+    var picked = 0;
     for (var i = 0; i < list.length; i++) {
       var id = Number(list[i]) || 0;
-      if (id > 0 && owned[id]) return id;
+      if (id > 0 && owned[id]) picked = id;
     }
-    return baseSkinId;
+    return picked > 0 && picked !== baseSkinId ? picked : baseSkinId;
   }
 
   /**
-   * 技能定义（type==1、排除非自身技能、按 city_skill_exclude||id 去重）。
+   * 技能定义（type==1；只收已拥有皮对应的技能，冷却中仍保留）。
+   *
+   * 同互斥组（SKIN.city_skill_exclude）按游戏 PlayerSkillPanel.addSkillData 选行：已拥有优先，
+   * 其次 skill_table_group_rank 更小者替换；展示/使用皮按 PlayerSkillCastleItem 取最后一个已拥有别名皮，
+   * 并用该皮 city_skill_id 解析 City_Skill（名称/图标/类型过滤/冷却都跟最终皮走）。
    * @returns {Array<{baseSkinId:number, skinId:number, skin:object, cfg:object}>}
    */
   function skillDefs() {
     var rows = l10n.tableRows('skill_table');
     var owned = ownedSet();
-    var out = [];
-    var seen = Object.create(null);
+    var groups = Object.create(null);
+    var keys = [];
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
-      if (!row || Number(row.type) !== 1) continue;
+      if (!row) continue;
+      if (Number(row.type) !== 1) continue;
       var baseSkinId = Number(row.function_id) || 0;
       if (!(baseSkinId > 0)) continue;
-      var skin = l10n.tableRow('SKIN', baseSkinId);
-      if (!skin) continue;
-      var cfg = l10n.tableRow('City_Skill', Number(skin.city_skill_id) || 0);
+      var baseSkin = l10n.tableRow('SKIN', baseSkinId);
+      if (!baseSkin) continue;
+      var skinId = pickOwnedSkin(row, baseSkinId, owned);
+      if (!owned[skinId]) continue; // 只收已拥有皮；冷却仅影响 meta，不参与过滤
+      var skin = l10n.tableRow('SKIN', skinId) || baseSkin;
+      var cfg =
+        l10n.tableRow('City_Skill', Number(skin.city_skill_id) || 0) ||
+        l10n.tableRow('City_Skill', Number(baseSkin.city_skill_id) || 0);
       if (!cfg) continue;
       if (EXCLUDED_SKILL_TYPES[Number(cfg.skill_type) | 0]) continue;
       var ot = Number(cfg.object_type) | 0;
       if (ot === 2 || ot === 3) continue; // 交互他人城市：本坞只收自身技能
-      var key = String(skin.city_skill_exclude || baseSkinId);
-      if (seen[key]) continue;
-      seen[key] = 1;
-      var skinId = pickOwnedSkin(row, baseSkinId, owned);
-      out.push({
-        baseSkinId: baseSkinId,
-        skinId: skinId,
-        skin: l10n.tableRow('SKIN', skinId) || skin,
-        cfg: cfg,
-      });
+      var key = String(baseSkin.city_skill_exclude || baseSkinId);
+      var baseOwned = !!owned[baseSkinId];
+      var rank = Number(row.skill_table_group_rank) || 0;
+      var cur = groups[key];
+      if (!cur) {
+        keys.push(key);
+        groups[key] = {
+          baseSkinId: baseSkinId,
+          skinId: skinId,
+          skin: skin,
+          cfg: cfg,
+          ownedBase: baseOwned,
+          rank: rank,
+        };
+        continue;
+      }
+      var wins = cur.ownedBase ? baseOwned && rank < cur.rank : baseOwned || rank < cur.rank;
+      if (wins) {
+        groups[key] = {
+          baseSkinId: baseSkinId,
+          skinId: skinId,
+          skin: skin,
+          cfg: cfg,
+          ownedBase: baseOwned,
+          rank: rank,
+        };
+      }
+    }
+    var out = [];
+    for (var k = 0; k < keys.length; k++) {
+      var d = groups[keys[k]];
+      out.push({ baseSkinId: d.baseSkinId, skinId: d.skinId, skin: d.skin, cfg: d.cfg });
     }
     return out;
   }
