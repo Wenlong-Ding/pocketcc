@@ -670,6 +670,11 @@ export default [
       'push {pointInfos[],iceList[]}（315 宝箱行+310 巨熊宝藏行；玩家城 p.cityReward 挂 pointType=1；m.state 口径 PabFightStageState；iceList[].initSid）',
     usages: [
       {
+        name: 'PUSH_TILEINFO',
+        feat: 'auto-hunt',
+        file: 'feats/player/auto-hunt/constants.js',
+      },
+      {
         name: 'PUSH_TILE',
         feat: 'feast',
         file: 'feats/cq26/feast/constants.js',
