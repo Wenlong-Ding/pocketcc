@@ -197,6 +197,19 @@ export const PANEL_CSS = `
     /* 字段行 / 子项行 */
     .pc-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:7px 0;}
     .pc-row > span{flex:1;min-width:0;}
+    /* 紧凑字段行（fd.hint，城市技能）：技能名 + 弱化说明同排，行高 31px、行间 1px 细分隔线；
+       UID 胶囊在行内弹性收缩（92–150px），320 视口也不换行、不横向溢出 */
+    .pc-row.pc-frow{margin:0;min-height:31px;padding:0 2px;gap:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);}
+    /* uid 行外层包了 .pc-uidwrap，首行判定要照顾包裹层（否则分隔线出现在第一行上方） */
+    .pc-uidwrap:first-child > .pc-row.pc-frow,
+    .pc-sec-body > .pc-row.pc-frow:first-child{box-shadow:none;}
+    .pc-flab{display:flex;align-items:baseline;gap:6px;min-width:0;flex:1 1 auto;}
+    .pc-flab .pc-fname{white-space:nowrap;}
+    .pc-flab .pc-fhint{font-style:normal;font-size:var(--pc-fs-s2);color:#9fb4cc;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .pc-uidwrap .pc-row.pc-frow > .pc-flab{flex:1 1 auto;}
+    .pc-row.pc-frow .pc-udisp,.pc-row.pc-frow input[type=text].pc-uinput{
+      flex:1 1 auto;width:auto;min-width:92px;max-width:150px;}
     .pc-row input[type=number]{width:96px;flex:0 0 auto;padding:3px 6px;border-radius:6px;box-sizing:border-box;
       border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.06);color:#e8eef7;font:inherit;
       font-variant-numeric:tabular-nums;}
