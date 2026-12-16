@@ -179,7 +179,8 @@ export function statusLine(m, nowSec) {
 }
 
 /**
- * 气泡正文（标题 + 状态 + 效果 + 说明 + 按钮；事件绑定在 dock/view）。
+ * 气泡正文（统一弹层骨架：固定头部标题/状态 + 唯一可滚动正文 .bd + 固定底栏 .acts；
+ * 事件绑定在 dock/view）。底栏顺序统一为主按钮在前、关闭最右；在途只改按钮文案不改外高。
  * @param {object} m 投影
  * @param {number} nowSec 服务器秒
  * @param {boolean} pending 请求在途（按钮置灰）
@@ -200,18 +201,21 @@ export function renderGearHtml(m, nowSec, pending) {
       '</button>'
     : '';
   return (
-    '<div class="tt">' +
+    '<div class="hd"><span class="tt">' +
     esc(title) +
-    '</div>' +
+    '</span></div>' +
     '<div class="sub">' +
     esc(statusLine(m, nowSec)) +
     '</div>' +
+    '<div class="bd">' +
     effect +
     note +
     '<div class="note">手动确认后使用，不会自动释放。</div>' +
+    '</div>' +
     // 关闭是默认按钮，Y/Enter 都能触发，但不显示键帽提示
-    '<div class="acts"><button type="button" class="cancel">关闭</button>' +
+    '<div class="acts">' +
     btn +
+    '<button type="button" class="close">关闭</button>' +
     '</div>'
   );
 }

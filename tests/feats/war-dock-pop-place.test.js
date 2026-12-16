@@ -6,6 +6,7 @@ import {
   placePop,
   POP_GAP,
   POP_MARGIN,
+  POP_WIDTH,
 } from '../../extension/src/feats/battle/war-dock/dock/place.js';
 
 const rect = (left, top, width, height) => ({
@@ -15,8 +16,12 @@ const rect = (left, top, width, height) => ({
   bottom: top + height,
 });
 
-const POP_W = 224;
-const POP_H = 300;
+const POP_W = POP_WIDTH;
+const POP_H = 430;
+
+test('POP_WIDTH 与统一弹层 CSS 同步为 300', () => {
+  assert.equal(POP_WIDTH, 300);
+});
 
 test('坞在左侧：优先放右侧，且纵向以被点图标居中', () => {
   const dock = rect(0, 400, 120, 56);

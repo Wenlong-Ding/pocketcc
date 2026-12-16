@@ -49,7 +49,7 @@ test('机甲损坏：环按维修冷却倒计时递减，可修/无手段切换�
   );
 });
 
-test('维修确认：主按钮提示 Y（Enter 也可触发），取消不提示 Esc', () => {
+test('维修确认：标准弹层骨架，主按钮提示 Y（Enter 也可触发），取消不提示 Esc', () => {
   const html = renderConfirmHtml(
     {
       mecha: { name: '机甲', cureCd: 1200 },
@@ -59,8 +59,10 @@ test('维修确认：主按钮提示 Y（Enter 也可触发），取消不提示
     },
     1000,
   );
-  assert.match(html, /确认维修<kbd class="kbd">Y<\/kbd></);
-  assert.match(html, /class="cancel">取消</);
+  assert.match(html, /^<div class="hd"><span class="tt">维修「机甲」<\/span><\/div>/);
+  assert.match(html, /<div class="bd"><div class="auto">/);
+  assert.match(html, /确认维修<kbd class="kbd">Y<\/kbd><\/button>/);
+  assert.match(html, /class="close">取消<\/button><\/div>$/);
   assert.equal(html.includes('Esc'), false);
   assert.equal(html.includes('Enter'), false);
 });

@@ -188,17 +188,21 @@ const STYLE = `
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
 .hkey:empty { display: none; }
+/* 战备坞统一弹层标准：300×430 固定窗（小屏四向放不下改底部抽屉，上限 68vh）。
+   所有槽气泡共用同一骨架：固定头部 + 唯一可滚动正文 .bd + 固定底栏 .acts；
+   状态切换只换正文，外框/标题/底栏位置不动 */
 .pop {
-  position: fixed; z-index: 1; width: 236px; max-height: calc(100vh - 16px); overflow: auto;
+  position: fixed; z-index: 1; width: 300px; height: 430px; max-height: calc(100vh - 16px);
+  display: flex; flex-direction: column; overflow: hidden;
   background: rgba(10, 24, 40, .95); color: #eaf2fb;
   border: 1px solid rgba(255, 255, 255, .16); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .5); padding: 10px 12px 12px;
 }
 .pop[hidden] { display: none; }
-/* 维修确认底栏是「手动选择 + 取消 + 确认 Y」三件套，按下界 300 单行排开不挤换行 */
-.pop.wide { width: 300px; }
 /* 小屏四向都放不下：改底部抽屉，不再跟随图标 */
-.pop.sheet { left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; max-height: 60vh; }
+.pop.sheet { left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; max-height: 68vh; }
+.pop .hd, .pop .sub, .pop .cntline, .pop .herowarn, .pop .prog, .pop .progtxt, .pop .acts { flex: none; }
+.pop .bd { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .pop-arrow {
   position: fixed; z-index: 0; width: 10px; height: 10px; pointer-events: none;
   background: rgba(10, 24, 40, .95);
@@ -210,7 +214,7 @@ const STYLE = `
 .pop .auto { font-size: 12px; color: #d8e7f7; background: rgba(255, 255, 255, .06);
   border: 1px solid rgba(255, 255, 255, .12); border-radius: 7px; padding: 7px 9px; margin-bottom: 2px; }
 .pop .auto b { color: #ffd166; font-weight: 600; }
-.pop .opts { display: grid; gap: 6px; max-height: 46vh; overflow: auto; }
+.pop .opts { display: grid; gap: 6px; }
 /* 补员计划（P4）：计数行 + 执行进度 + 渠道行 + 未采用折叠 + 汇总 */
 .pop .cntline { font-size: 11px; color: #9fb9d2; margin-bottom: 6px; }
 /* 补员计划的英雄闸提示行：琥珀色，与计数行并列（兵员齐但英雄未归队时唯一动作提示） */
@@ -232,34 +236,34 @@ const STYLE = `
 .pop .progtxt { font-size: 10px; color: #9fb9d2; margin-bottom: 6px; }
 @keyframes pc-flow { from { background-position: 0 0; } to { background-position: 32px 0; } }
 @media (prefers-reduced-motion: reduce) { .pop .prog i { animation: none; } }
-.pop .chs { display: grid; gap: 5px; max-height: 34vh; overflow: auto; }
+.pop .prog.done i { animation: none; background: linear-gradient(90deg, #e8a93c, #ffd166); }
+.pop .prog.done.aborted i { background: linear-gradient(90deg, #c76a53, #ffb08f); }
+.pop .chs { display: grid; gap: 4px; }
 .pop .ch {
-  display: grid; grid-template-columns: 1fr auto; gap: 1px 8px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 8px;
   background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 7px; padding: 6px 8px;
+  border-radius: 7px; padding: 4px 8px;
 }
-.pop .ch .nm { font-size: 12px; color: #dce9f7; }
-.pop .ch .take { font-size: 12px; font-weight: 600; color: #ffd166; white-space: nowrap; }
-.pop .ch .cost { grid-column: 1 / -1; font-size: 10px; color: #8fa8c0; }
+.pop .ch .nm { display: flex; align-items: flex-start; gap: 4px; flex: 1 1 auto; min-width: 0; font-size: 12px; color: #dce9f7; }
+.pop .ch .nm .ic { flex: none; width: 1em; text-align: center; line-height: 1.45; font-size: 11px; color: #9fc0e0; }
+.pop .ch.cur .nm .ic { color: #ffd166; }
+.pop .ch.next .nm .ic { color: #7f95aa; }
+.pop .ch .nm .lb { min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.pop .ch .take { flex: 0 0 auto; margin-left: auto; font-size: 12px; font-weight: 600; color: #ffd166; white-space: nowrap; text-align: right; line-height: 1.45; }
+/* 原因文本放宽到 12em（约 12 个汉字），一整句常见原因单行显示；仍放不下时由 flex-wrap 整块换到次行，不挤压渠道名 */
+.pop .ch .take.done { flex: 0 1 auto; font-weight: 400; color: #9fb9d2; white-space: normal; max-width: 12em; overflow-wrap: anywhere; }
+.pop .ch .subx { flex: 1 1 100%; padding-left: calc(1em + 4px); font-size: 10px; color: #8fa8c0; line-height: 1.4; overflow-wrap: anywhere; }
+.pop .ch .cost { flex: 1 1 100%; font-size: 10px; color: #8fa8c0; }
 .pop .fold { margin-top: 7px; font-size: 11px; color: #9fb3c8; }
 .pop .fold summary { cursor: pointer; color: #7fb8e6; }
-.pop .miss { margin-top: 4px; display: grid; gap: 3px; max-height: 24vh; overflow: auto; }
+.pop .miss { margin-top: 4px; display: grid; gap: 3px; }
 .pop .miss .m { display: flex; justify-content: space-between; gap: 8px; }
 .pop .miss .m .r { color: #8399ad; text-align: right; }
 .pop .sum { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .12); font-size: 11px; color: #cfe0f0; }
 .pop .sum b { color: #ffd166; }
 .pop .note { margin-top: 5px; font-size: 10px; color: #8399ad; line-height: 1.45; }
-/* 预设队列补员计划：每缺口兵种一键块 */
-.pop .pitem {
-  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 8px; padding: 7px 9px; margin-bottom: 7px;
-}
-.pop .phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.pop .pname { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: #e8f2ff; }
-.pop .pname img.ci { width: 18px; height: 18px; object-fit: contain; border-radius: 3px; flex: none; }
-.pop .pgap { font-size: 11px; color: #ffb08f; white-space: nowrap; }
 /* 多队列选择列表 */
-.pop .mlist { display: grid; gap: 5px; max-height: 46vh; overflow: auto; }
+.pop .mlist { display: grid; gap: 5px; }
 .pop .mrow {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   background: rgba(255, 255, 255, .06); color: #dce9f7; border: 1px solid rgba(255, 255, 255, .12);
@@ -268,15 +272,19 @@ const STYLE = `
 .pop .mrow:hover { background: rgba(255, 255, 255, .12); }
 .pop .mrow .mt { font-size: 12px; }
 .pop .mrow .ms { font-size: 10px; color: #9fb9d2; white-space: nowrap; }
-/* 补员计划/报告：正文独立滚动 + 固定底栏（手机上「执行/中断/关闭」不随内容滚出屏幕） */
-.pop.plan { display: flex; flex-direction: column; overflow: hidden; }
-/* 特异性兜底：.pop.plan 与 .pop[hidden] 同为 0-2-0，后者书写在前会被 display:flex 盖过，
-   关闭气泡后（innerHTML 已清空）会残留一条 224px 空壳黑条 */
-.pop.plan[hidden] { display: none; }
-.pop.plan .bd { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.pop.plan .chs, .pop.plan .rows, .pop.plan .miss { max-height: none; overflow: visible; }
-.pop.plan .notes { display: grid; gap: 3px; margin-top: 4px; font-size: 10px; color: #8399ad; line-height: 1.45; }
-/* 补员报告（结论先行）：状态胶囊 + banner 覆盖/消耗徽标 + 默认折叠明细 */
+/* 计划页预留进度槽：.prog/.progtxt 未执行时也占位（空轨道 + 等高文案行），执行中填充后行位置不变 */
+.pop .progtxt { line-height: 14px; min-height: 14px; }
+.pop .notes { display: grid; gap: 3px; margin-top: 4px; font-size: 10px; color: #8399ad; line-height: 1.45; }
+/* 补员报告：渠道去留默认展示，「查看消耗」正文切材料汇总页；正文 flex 列内列表独立滚动 */
+.pop.report .bd { display: flex; flex-direction: column; overflow: hidden; }
+.pop.report .warnline, .pop.report .auto { flex: none; }
+.pop.report .chs { flex: 1 1 auto; min-height: 0; overflow: auto; align-content: start; }
+/* 查看消耗页：只按材料汇总（名称+数量），不列渠道归属；列表起点与渠道页一致 */
+.pop .costview { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.pop .costview .note { flex: none; margin-top: 6px; }
+.pop .ch.costm .nm .ic { width: 14px; }
+.pop .ch.costm .nm .ic img.ci { width: 13px; height: 13px; object-fit: contain; border-radius: 2px; vertical-align: -2px; }
+.pop .ch.costm .take { color: #ffd166; }
 .pop .hd { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .pop .hd .tt { margin-bottom: 0; }
 .pop .pill {
@@ -285,37 +293,7 @@ const STYLE = `
 }
 .pop .pill.ok { color: #a5e06a; background: rgba(143, 209, 79, .16); border-color: rgba(143, 209, 79, .4); }
 .pop .pill.warn { color: #ffb08f; background: rgba(200, 80, 63, .2); border-color: rgba(255, 160, 140, .4); }
-.pop .banner {
-  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 8px; padding: 8px 9px 7px;
-}
-.pop .bigrow { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; }
-.pop .big { font-size: 21px; font-weight: 700; color: #ffd166; line-height: 1.1; letter-spacing: .02em; }
-.pop .bigunit { font-size: 11px; color: #d7c391; }
-.pop .bigsub { font-size: 10px; color: #8fa8c0; margin-left: auto; }
-.pop .hl { font-size: 13px; font-weight: 600; color: #eaf2fb; }
-.pop .barrow { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .1); margin: 6px 0 1px; overflow: hidden; }
-.pop .barrow i { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #e8a93c, #ffd166); }
-.pop .costrow { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11px; color: #cfe0f0; }
-.pop .c { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.pop .c img.ci { width: 13px; height: 13px; object-fit: contain; flex: none; border-radius: 2px; }
 .pop .warnline { margin-top: 6px; font-size: 10px; color: #e39a7b; line-height: 1.4; }
-.pop .det { margin-top: 6px; }
-.pop .det summary { list-style: none; cursor: pointer; font-size: 11px; color: #7fb8e6; padding: 3px 0; user-select: none; }
-.pop .det summary::-webkit-details-marker { display: none; }
-.pop .det summary::before { content: "▸ "; color: #5f9ccb; }
-.pop .det[open] summary::before { content: "▾ "; }
-.pop .rows { display: grid; gap: 0; max-height: 30vh; overflow: auto; }
-/* 明细行两段式：渠道名整行可换行，动作与消耗在次行左右分置（窄气泡里不再截断名称） */
-.pop .row {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px;
-  padding: 6px 1px; border-bottom: 1px dashed rgba(255, 255, 255, .08);
-}
-.pop .row:last-child { border-bottom: 0; }
-.pop .row .nm { font-size: 11px; color: #dce9f7; line-height: 1.45; overflow-wrap: anywhere; }
-.pop .row .meta { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 3px 8px; }
-.pop .row .qty { font-size: 10px; color: #9fb9d2; white-space: nowrap; }
-.pop .row .cost { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 8px; font-size: 10px; color: #8fa8c0; min-width: 0; }
 .pop .acts .close { background: rgba(255, 255, 255, .08); color: #e8f2ff; }
 .opt {
   display: flex; justify-content: space-between; gap: 8px; align-items: center;
@@ -807,7 +785,7 @@ export function createView(opts) {
     dockEl.style.left = Math.round(left) + 'px';
     dockEl.style.top = Math.round(top) + 'px';
     dockEl.style.transform = 'translate(-50%, -50%)';
-    if (confirm || planPop || gearPop) positionPop();
+    if (confirm || planPop || gearPop || marchPop) positionPop();
   }
 
   /**
@@ -907,6 +885,8 @@ export function createView(opts) {
     var vp = viewport();
     var dr = dockEl.getBoundingClientRect();
     var ar = popAnchor && popAnchor.isConnected ? popAnchor.getBoundingClientRect() : dr;
+    // 先清掉上一气泡留下的内联宽度，让 offsetWidth 回到当前类的 CSS 宽（300 / sheet auto）
+    popEl.style.width = '';
     var pw = popEl.offsetWidth || POP_WIDTH;
     var ph = popEl.offsetHeight;
     var keep = popKeep && popKeep.anchor === popAnchor ? popKeep : null;
@@ -1405,8 +1385,8 @@ export function createView(opts) {
    */
   function renderPop(nowSec) {
     if (!popEl || !confirm) return;
-    popEl.classList.remove('plan');
-    popEl.classList.add('wide');
+    popEl.classList.remove('report');
+    popEl.setAttribute('aria-label', '维修确认');
     popEl.innerHTML = mechaView.renderConfirmHtml(confirm, nowSec);
     popSubEl = popEl.querySelector('.sub');
     popEl.querySelectorAll('.opt').forEach(function (btn) {
@@ -1428,7 +1408,7 @@ export function createView(opts) {
         renderPop(nowSec);
       });
     }
-    var cancel = popEl.querySelector('.cancel');
+    var cancel = popEl.querySelector('.close');
     if (cancel) cancel.addEventListener('click', closePop);
     var ok = popEl.querySelector('.ok');
     if (ok) {
@@ -1473,9 +1453,9 @@ export function createView(opts) {
   /** 渲染补员计划/报告气泡（内容在 troop/preset/view，容器只装配关闭/执行/中断事件） */
   function renderPlan() {
     if (!popEl || !planPop) return;
-    popEl.classList.remove('wide');
-    popEl.classList.add('plan');
     var report = planPop.exec && planPop.exec.report;
+    popEl.classList.toggle('report', !!report);
+    popEl.setAttribute('aria-label', report ? '补员报告' : '补员计划');
     var kind = planPop.plan && planPop.plan.kind;
     popEl.innerHTML = report
       ? troopView.renderReportHtml(planPop)
@@ -1643,10 +1623,11 @@ export function createView(opts) {
    */
   function renderGear(nowSec) {
     if (!popEl || !gearPop) return;
-    popEl.classList.remove('plan');
+    popEl.classList.remove('report');
+    popEl.setAttribute('aria-label', '道具使用确认');
     popEl.innerHTML = gearView.renderGearHtml(gearPop.m, nowSec, gearPop.pending);
     popSubEl = popEl.querySelector('.sub');
-    var cancel = popEl.querySelector('.cancel');
+    var cancel = popEl.querySelector('.close');
     if (cancel) cancel.addEventListener('click', closePop);
     var useBtn = popEl.querySelector('[data-gear-use]');
     if (useBtn)
@@ -1693,7 +1674,8 @@ export function createView(opts) {
   /** 渲染预设队列多队列选择气泡（点击项跳转对应队列） */
   function renderMarchChoice() {
     if (!popEl || !marchPop) return;
-    popEl.classList.remove('plan', 'wide');
+    popEl.classList.remove('report');
+    popEl.setAttribute('aria-label', '选择出行队列');
     popEl.innerHTML = presetView.renderMarchChoiceHtml(marchPop.m);
     popSubEl = null;
     popEl.querySelectorAll('.mrow').forEach(function (btn) {
@@ -1735,7 +1717,7 @@ export function createView(opts) {
     if (popEl) {
       popEl.hidden = true;
       popEl.innerHTML = '';
-      popEl.classList.remove('plan', 'sheet', 'wide');
+      popEl.classList.remove('sheet', 'report');
     }
   }
 
@@ -1766,7 +1748,7 @@ export function createView(opts) {
     } else if (gearPop) {
       var useBtn = popEl.querySelector('[data-gear-use]');
       // 在途置灰的「发送中」仍占主键（不误关）；压根没有使用键（不可用态）才回落关闭
-      btn = useBtn ? (useBtn.disabled ? null : useBtn) : popEl.querySelector('.cancel');
+      btn = useBtn ? (useBtn.disabled ? null : useBtn) : popEl.querySelector('.close');
     } else if (planPop) {
       if (planPop.exec && planPop.exec.pending) {
         var stop = popEl.querySelector('[data-stop]');
@@ -1820,7 +1802,7 @@ export function createView(opts) {
       '</style>' +
       '<div class="dock" role="toolbar" aria-label="战备坞"></div>' +
       '<div class="pop-arrow" hidden></div>' +
-      '<div class="pop" role="dialog" aria-label="维修确认" hidden></div>' +
+      '<div class="pop" role="dialog" aria-label="战备坞操作" hidden></div>' +
       '<div class="toast" role="status" aria-live="polite"></div>';
     dockEl = root.querySelector('.dock');
     popEl = root.querySelector('.pop');

@@ -10,8 +10,8 @@ export const POP_GAP = 12;
 /** @type {number} 距视口边缘留白（px） */
 export const POP_MARGIN = 8;
 
-/** @type {number} 气泡固定宽（px，与 CSS .pop width 同步） */
-export const POP_WIDTH = 224;
+/** @type {number} 气泡固定宽（px，与 CSS .pop width 同步：战备坞统一弹层 300×430） */
+export const POP_WIDTH = 300;
 
 /** @type {number} 低于此视口宽时，四向都放不下改用底部抽屉（px） */
 export const SHEET_MAX_W = 420;

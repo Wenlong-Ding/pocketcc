@@ -198,13 +198,18 @@ test('能量罩未解锁：角标锁，说明解锁条件', () => {
   assert.match(m.note, /秘密武器未解锁/);
 });
 
-test('道具气泡：使用键提示 Y，关闭不显示键帽；不可用时不再渲染多余按钮', () => {
+test('道具气泡：标准弹层骨架，使用键提示 Y，关闭不显示键帽；不可用时不再渲染多余按钮', () => {
   const usable = renderGearHtml(
     { kind: 'potion', name: '加速', usable: true, stock: 1, actionLabel: '使用' },
     1000,
     false,
   );
-  assert.match(usable, /使用<kbd class="kbd">Y<\/kbd></);
+  assert.match(usable, /^<div class="hd"><span class="tt">加速<\/span><\/div>/);
+  assert.match(usable, /<div class="bd">/);
+  assert.match(
+    usable,
+    /使用<kbd class="kbd">Y<\/kbd><\/button><button type="button" class="close">关闭<\/button><\/div>$/,
+  );
   assert.equal(usable.includes('Esc'), false);
   assert.equal(usable.includes('关闭<kbd class="kbd">'), false);
 
@@ -213,7 +218,7 @@ test('道具气泡：使用键提示 Y，关闭不显示键帽；不可用时不
     1000,
     false,
   );
-  assert.match(off, /class="cancel">关闭<\/button>/);
+  assert.match(off, /class="close">关闭<\/button><\/div>$/);
   assert.equal(off.includes('data-gear-use'), false);
   assert.equal(off.includes('不可用</button>'), false);
   assert.equal(off.includes('<kbd'), false);

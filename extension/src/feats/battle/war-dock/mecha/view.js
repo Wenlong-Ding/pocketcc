@@ -142,7 +142,9 @@ export function pickAutoOption(options, order, off) {
 }
 
 /**
- * 确认气泡 HTML（事件绑定留在 dock/view）。
+ * 确认气泡 HTML（事件绑定留在 dock/view）。与其余槽共用统一弹层骨架：
+ * 固定头部（标题/副标题）+ 唯一可滚动正文 .bd + 固定底栏 .acts（左辅助链接、主按钮、最右关闭）。
+ * 自动/手工切换只换 .bd 内容，外框高度与底栏位置不变。
  * @param {object} confirm {mecha, selected, manual, options}
  * @param {number} nowSec 服务器秒
  * @returns {string}
@@ -183,24 +185,26 @@ export function renderConfirmHtml(confirm, nowSec) {
       '</div>';
   }
   return (
-    '<div class="tt">维修「' +
+    '<div class="hd"><span class="tt">维修「' +
     esc(m.name) +
-    '」</div>' +
+    '」</span></div>' +
     '<div class="sub">剩余 ' +
     fmtRemain(remain) +
     ' · ' +
     (confirm.manual ? '手动选择，不自动换手段' : '自动择优，被拒自动换下一种') +
     '</div>' +
+    '<div class="bd">' +
     body +
+    '</div>' +
     '<div class="acts">' +
     '<button type="button" class="link">' +
     (confirm.manual ? '收起列表' : '手动选择') +
     '</button>' +
-    '<button type="button" class="cancel">取消</button>' +
     '<button type="button" class="ok"' +
     (sel ? '' : ' disabled') +
     '>确认维修' +
     (sel ? '<kbd class="kbd">Y</kbd>' : '') +
-    '</button></div>'
+    '</button>' +
+    '<button type="button" class="close">取消</button></div>'
   );
 }

@@ -19,14 +19,14 @@
 
 ## 2. itemKey / 投影 key
 
-| kind | key / itemKey |
-| --- | --- |
-| mecha | `m<mechaId>` |
-| troop | `t<armyId>` |
-| presetQueue | `q<编队序号>` |
-| citySkill | `c<skinId>` |
-| potion | `p<itemId>` |
-| shield 道具 | `sh<itemId>` |
+| kind        | key / itemKey   |
+| ----------- | --------------- |
+| mecha       | `m<mechaId>`    |
+| troop       | `t<armyId>`     |
+| presetQueue | `q<编队序号>`   |
+| citySkill   | `c<skinId>`     |
+| potion      | `p<itemId>`     |
+| shield 道具 | `sh<itemId>`    |
 | shield 技能 | `sk<cdSkillId>` |
 
 三处必须一致：控制器投影的 `key`、`index.js` 的 `itemKeyOf(slot)`、快捷键 `view.fireSlot(itemKey)`。
@@ -83,27 +83,27 @@ A 类必需接口之外追加：
 
 ## 7. 配置描述符（`index.js` → `dockslots`）
 
-| 项 | 约定 |
-| --- | --- |
-| `groups()` | `[{key,label,items,subs?}]`；item 至少 `{ref,name,iconPath}`，可带 `kind/src/level/meta/type/combat/owned`；`kind` 缺省按类别 key 推断 |
-| `groupsKey` | `slotGroups` |
-| `groupList(c)` | `normSlotGroups(c.slotGroups)` |
-| `hotkeyConflicts(code)` | `conflictsOf(code, ['NWorldMap'])` |
-| `metaOf(slot)` / `ringOf(slot)` | 按 kind 分派；未知 kind 返回空/灰环 |
-| `mechaList/troopList` | 旧描述符兼容，新类别不要依赖 |
+| 项                              | 约定                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `groups()`                      | `[{key,label,items,subs?}]`；item 至少 `{ref,name,iconPath}`，可带 `kind/src/level/meta/type/combat/owned`；`kind` 缺省按类别 key 推断 |
+| `groupsKey`                     | `slotGroups`                                                                                                                           |
+| `groupList(c)`                  | `normSlotGroups(c.slotGroups)`                                                                                                         |
+| `hotkeyConflicts(code)`         | `conflictsOf(code, ['NWorldMap'])`                                                                                                     |
+| `metaOf(slot)` / `ringOf(slot)` | 按 kind 分派；未知 kind 返回空/灰环                                                                                                    |
+| `mechaList/troopList`           | 旧描述符兼容，新类别不要依赖                                                                                                           |
 
 字段模块不 import ACL/feat；候选、详情、环全部由描述符注入。
 新增 kind 同步两处标签：`index.js` `SLOT_KIND_LABEL`、`dockslots.js` `KIND_LABEL`。
 
 ## 8. 生命周期挂点（`war-dock/index.js`）
 
-| 时机 | 要做什么（B 类） | A 类 |
-| --- | --- | --- |
-| `refresh()` | 投影分派；`mi.hk = formatHotkey` | 投影分派 |
-| `tick()` | `checkExec()` | 需要时 `pullIfDue(need)` |
-| `run(ctx)` | `setCtx(ctx)`、`setView(view)` | `setCtx(ctx)` |
-| `pause()` | `reset()` | `reset()` |
-| `configure(cfg)` | `setRoutes(...)`（如涉及渠道） | 无 |
+| 时机             | 要做什么（B 类）                 | A 类                     |
+| ---------------- | -------------------------------- | ------------------------ |
+| `refresh()`      | 投影分派；`mi.hk = formatHotkey` | 投影分派                 |
+| `tick()`         | `checkExec()`                    | 需要时 `pullIfDue(need)` |
+| `run(ctx)`       | `setCtx(ctx)`、`setView(view)`   | `setCtx(ctx)`            |
+| `pause()`        | `reset()`                        | `reset()`                |
+| `configure(cfg)` | `setRoutes(...)`（如涉及渠道）   | 无                       |
 
 推送/应答订阅在 `run` 中 `ctx.on.push/ctx.on.resp`，收到即 `refresh`；暂停由 reactor 自动摘除。
 
@@ -111,7 +111,18 @@ A 类必需接口之外追加：
 
 1. 点击 = 开气泡；执行 = 主按钮 / `Y`。
 2. 执行前重装即时计划（不用旧快照），重验「成本可行 + 加速覆盖 + 容量」。
-3. 覆盖不了整批 → 整条渠道放弃；免费额度固定首位；合兵默认不参与。
+3. 覆盖不了整批 → 整条渠道放弃；渠道按全局配置顺序试算/执行（无固定置顶）；合兵默认不参与。
 4. 单槽单飞；重开气泡只读（进度/报告）；中断只停发。
 5. 对账：推送 + 1s 签名 + 15s 基线 + 30s 全量；不乐观填满，部分成功保留「缺 N」。
 6. 业务拒绝按槽静默；数据未就绪不显示 `-`/假满环。
+
+## 10. 统一弹层骨架（`dock/view.js` + 各 `<kind>/view.js`）
+
+| 约定     | 要求                                                                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 外壳     | `.pop` 固定 300×430、flex 纵排、`overflow: hidden`；小屏（<420px 或四向放不下）加 `.sheet` 变底部抽屉，上限 `68vh`                       |
+| 头部     | 内容从 `<div class="hd"><span class="tt">标题</span>[胶囊]</div>` 起，随后 `.sub`；可选 `.cntline`/`.herowarn`/`.prog`/`.progtxt`        |
+| 正文     | 唯一 `<div class="bd">…</div>` 可滚动（`flex:1 1 auto; min-height:0; overflow:auto`）；内部列表不设 `max-height`/滚动                    |
+| 底栏     | 固定 `<div class="acts">`：左辅助 `.link`（可选）→ 主按钮 `.ok` + `<kbd class="kbd">Y</kbd>`（可选）→ 最右 `.close`（关闭/取消，无键帽） |
+| 状态切换 | 自动/手动、执行中/报告、查看消耗等只换 `.bd` 或按钮文案，不改外高/底栏位置                                                               |
+| 事件类名 | 关闭/取消统一 `class="close"`；主按钮由 `popPrimaryByKey` 按 `.ok` / `[data-exec]` / `[data-stop]` / `[data-gear-use]` 分派              |
