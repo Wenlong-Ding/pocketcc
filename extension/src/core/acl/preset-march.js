@@ -163,4 +163,20 @@ export const presetMarch = {
   heroIcons(heroIds) {
     return heroIconsOf(heroIds);
   },
+  /**
+   * 单个英雄头像路径（编队信息卡按 HeroIds 原位展示，缺失英雄也要占位）。
+   * @param {number} heroId 英雄 id
+   * @returns {string} bundle 路径；英雄不存在/无头像回空串
+   */
+  heroAvatar(heroId) {
+    var u = userData();
+    var hs = u && u.Heros;
+    var h = hs && hs[Number(heroId) || 0];
+    if (!h) return '';
+    try {
+      return heroIcon.heroPath(h) || '';
+    } catch (e) {
+      return '';
+    }
+  },
 };
