@@ -3,7 +3,9 @@
  *
  * 玩家口径（真机核对 2026-12-15）：阿米的药剂 = 涂纹三件套，30 分钟时长，效果同名声望属性：
  *   狂热涂纹 5101101 全军攻击 +20% / 自然涂纹 5101102 陆军生命 +20% / 坚韧涂纹 5101103 受到伤害 -10%。
- * 生效态走 BuffPool（buffStateEndTime，stateId 990117/990118/990121）；时长可续（再次使用叠加时长，
+ * 生效态走 BuffPool（buffStateEndTime，stateId 70040/70041/70042；990117/990118/990121 是 effectId，
+ * 不能作为 stateId 查询——报文实证 dashcam 20261217 10460：{itemId:5101101,effectId:990117,stateId:70040}）；
+ * 时长可续（再次使用叠加时长，
  * 属性不叠加——由游戏侧裁决，本坞只负责「持有量 + 生效到点 + 手动使用」）。
  * 使用 = ITEM_USE(815) {itemid, amount:1}（ItemUtils.useItem 同款裸物品体）。
  *
@@ -21,9 +23,9 @@ const POTION_DURATION_SEC = 1800;
 
 /** 固定三件套（顺序即配置页顺序） */
 const POTIONS = [
-  { itemId: 5101101, label: '狂热涂纹', effect: '全军攻击 +20%，持续 30 分钟', stateIds: [990117] },
-  { itemId: 5101102, label: '自然涂纹', effect: '陆军生命 +20%，持续 30 分钟', stateIds: [990118] },
-  { itemId: 5101103, label: '坚韧涂纹', effect: '受到伤害 -10%，持续 30 分钟', stateIds: [990121] },
+  { itemId: 5101101, label: '狂热涂纹', effect: '全军攻击 +20%，持续 30 分钟', stateIds: [70040] },
+  { itemId: 5101102, label: '自然涂纹', effect: '陆军生命 +20%，持续 30 分钟', stateIds: [70041] },
+  { itemId: 5101103, label: '坚韧涂纹', effect: '受到伤害 -10%，持续 30 分钟', stateIds: [70042] },
 ];
 
 /**

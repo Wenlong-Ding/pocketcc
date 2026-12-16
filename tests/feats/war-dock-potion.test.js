@@ -32,7 +32,8 @@ function stub(over) {
     return String(k);
   };
   gameData.itemAmount = () => (opts.stock == null ? 3 : opts.stock);
-  gameData.buffStateEndTime = () => opts.buffEnd || 0;
+  // 按 stateId 取值（BuffPool.getStateDataById 只认 stateId）；错误传 effectId 时查询落空 → 永不生效
+  gameData.buffStateEndTime = (id) => (Number(id) === 70040 ? opts.buffEnd || 0 : 0);
   mecha.serverNow = () => (opts.now == null ? 1000 : opts.now);
 }
 
@@ -49,10 +50,17 @@ test('药剂未生效：满绿环 + 库存次数', () => {
 
 test('药剂生效中：蓝环按绝对结束时刻逐秒递减，到点回到库存态', () => {
   stub({ buffEnd: 2800 }); // 剩 1800 秒 → 满环起点
+  const queried = [];
+  gameData.buffStateEndTime = (id) => {
+    queried.push(Number(id));
+    return Number(id) === 70040 ? 2800 : 0;
+  };
   const ctl = createPotion({});
   const m = ctl.projectSlot({ ref: 5101101 });
   assert.equal(m.active, true);
   assert.equal(m.activeEnd, 2800);
+  assert.ok(queried.includes(70040), '应按 stateId 70040 查询生效结束时刻');
+  assert.ok(!queried.includes(990117), '990117 是 effectId，不能当 stateId 查询');
   assert.equal(ringView(m, 1000).badgeText, '续');
   assert.equal(ringView(m, 1000).ratio, 1);
   assert.equal(ringView(m, 1000).color, '#58b0ff');
