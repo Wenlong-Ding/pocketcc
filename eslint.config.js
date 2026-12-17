@@ -97,6 +97,7 @@ export default [
       'scripts/**/*.mjs',
       'mobile/scripts/**/*.mjs',
       'tools/**/*.mjs',
+      'skills/**/*.mjs',
     ],
     languageOptions: {
       ecmaVersion: 2024,
