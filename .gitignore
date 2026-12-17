@@ -34,3 +34,5 @@ nul
 .tools/
 # 编辑器本地配置（个人偏好，不外推给克隆者）
 .vscode/
+# macOS Finder 元数据文件
+.DS_Store
