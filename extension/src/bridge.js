@@ -1,6 +1,10 @@
 // 隔离世界脚本：扩展中唯一能访问 chrome.* API 的地方。
 // MAIN world 的 boot.js 无法调用 chrome.storage，故通过 window.postMessage 代理读写。
-import { MAIL_MESSAGE } from '../mail-gateway/contract.mjs';
+import {
+  MAIL_MESSAGE,
+  MAIL_SETTINGS_EMBED_QUERY,
+  MAIL_SETTINGS_PAGE,
+} from '../mail-gateway/contract.mjs';
 import { NS } from './core/constants.js';
 import { isAllowedStorageKey } from './core/storage-policy.js';
 
@@ -187,6 +191,19 @@ const replyDirection = 'bridge->main';
     // 升级通道：壳取待执行文本、远程体与面板发命令，都转交 background 状态机（它才是唯一出网口）。
     if (msg.op === 'update-bundle' || msg.op === 'update-cmd') {
       relayUpdate(msg);
+      return;
+    }
+    if (msg.op === 'activity-mail-settings-frame') {
+      if (contextDead) return;
+      try {
+        const url = chrome.runtime.getURL(MAIL_SETTINGS_PAGE) + MAIL_SETTINGS_EMBED_QUERY;
+        window.postMessage(
+          { __ns: NS, dir: replyDirection, ev: msg.op, id: msg.id, url },
+          window.location.origin,
+        );
+      } catch (error) {
+        if (isContextGone(error)) contextDead = true;
+      }
       return;
     }
     if (msg.op === 'activity-mail-settings' || msg.op === 'activity-mail-send') {

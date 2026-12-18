@@ -1,24 +1,53 @@
-import { MAIL_GATEWAY, MAIL_MESSAGE } from './contract.mjs';
+import {
+  MAIL_MESSAGE,
+  MAIL_SETTINGS_EMBED_QUERY,
+  MAIL_SETTINGS_HEIGHT_MESSAGE,
+} from './contract.mjs';
 
 const form = document.getElementById('mail-form');
+const fields = document.getElementById('mail-fields');
 const from = document.getElementById('mail-from');
-const to = document.getElementById('mail-to');
 const authCode = document.getElementById('mail-code');
+const recipients = document.getElementById('mail-recipients');
+const rowTemplate = document.getElementById('recipient-row');
+const emptyList = document.getElementById('empty-recipients');
+const addButton = document.getElementById('mail-add');
 const saveButton = document.getElementById('mail-save');
 const clearButton = document.getElementById('mail-clear');
 const formStatus = document.getElementById('mail-status');
 const gatewayStatus = document.getElementById('gateway-status');
+const gatewayInstall = document.getElementById('gateway-install');
+const authLink = document.getElementById('gateway-auth-link');
 const probeButton = document.getElementById('gateway-check');
 const startButton = document.getElementById('gateway-start');
 
+const embedded = window.parent !== window && location.search === MAIL_SETTINGS_EMBED_QUERY;
+if (embedded) {
+  document.documentElement.classList.add('embedded');
+  const content = document.querySelector('main');
+  let lastHeight = 0;
+  new ResizeObserver(() => {
+    const height = Math.ceil(content.getBoundingClientRect().height);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    window.parent.postMessage(
+      { type: MAIL_SETTINGS_HEIGHT_MESSAGE, height },
+      'https://warh5.rivergame.net',
+    );
+  }).observe(content);
+}
+
+const nativePermission = { permissions: ['nativeMessaging'] };
+const recipientEmailSelector = 'input[type="email"]';
+let canLaunch = false;
 const gatewayMessages = {
-  online: `网关在线 ${MAIL_GATEWAY}`,
-  'launcher-unavailable': '启动器不可用，请在扩展目录运行上方注册命令。',
-  'port-in-use': '网关端口已被占用，请释放端口后重试。',
-  'start-timeout': '网关启动超时，请重试。',
-  'start-failed': '网关启动失败，请检查本机 Node.js。',
-  'permission-denied': '需要允许 Chrome 与本机启动器通信。',
-  'gateway-unavailable': '网关未运行，可以点击启动网关。',
+  online: '已连接',
+  'launcher-unavailable': '本机启动器不可用',
+  'port-in-use': '网关端口已被占用',
+  'start-timeout': '网关启动超时',
+  'start-failed': '启动失败，请检查本机 Node.js',
+  'permission-denied': '需要 Chrome 本机通信授权',
+  'gateway-unavailable': '网关未运行',
 };
 
 /** @param {string} action 设置页支持的操作。 */
@@ -32,85 +61,123 @@ function show(element, text, error = false) {
   element.classList.toggle('error', error);
 }
 
-/** @param {{from:string,to:string[],hasAuthCode:boolean}} settings 脱敏配置。 */
-function render(settings) {
-  from.value = settings.from;
-  to.value = settings.to.join(', ');
-  authCode.value = '';
-  authCode.placeholder = settings.hasAuthCode
-    ? '留空沿用已保存的授权码'
-    : '填写 QQ 邮箱生成的授权码';
-  clearButton.disabled = !settings.hasAuthCode;
-  saveButton.disabled = false;
+function updateRecipientControls() {
+  const empty = recipients.childElementCount === 0;
+  emptyList.hidden = !empty;
+  saveButton.disabled = empty;
 }
 
-async function updateGateway(start) {
+function makeRow({ email = '', enabled = true } = {}) {
+  const row = rowTemplate.content.firstElementChild.cloneNode(true);
+  row.querySelector('input[type="checkbox"]').checked = enabled;
+  row.querySelector(recipientEmailSelector).value = email;
+  row.querySelector('button').addEventListener('click', () => {
+    const next = row.nextElementSibling || row.previousElementSibling;
+    row.remove();
+    updateRecipientControls();
+    (next?.querySelector(recipientEmailSelector) || addButton).focus();
+  });
+  return row;
+}
+
+function updateSavedCode(hasAuthCode) {
+  authCode.value = '';
+  authCode.required = !hasAuthCode;
+  authCode.placeholder = hasAuthCode ? '同一发件邮箱可留空' : '填写 QQ 邮箱生成的授权码';
+  clearButton.disabled = !hasAuthCode;
+}
+
+/** @param {{from:string,recipients:{email:string,enabled:boolean}[],hasAuthCode:boolean}} settings 脱敏配置。 */
+function render(settings) {
+  from.value = settings.from;
+  updateSavedCode(settings.hasAuthCode);
+  recipients.replaceChildren(
+    ...(settings.recipients.length ? settings.recipients.map(makeRow) : [makeRow()]),
+  );
+  updateRecipientControls();
+}
+
+async function updateGateway(start = false) {
+  if (probeButton.disabled) return;
   probeButton.disabled = true;
   startButton.disabled = true;
   show(gatewayStatus, start ? '正在启动网关…' : '正在检查网关…');
   let status;
   try {
-    if (start && !(await chrome.permissions.request({ permissions: ['nativeMessaging'] }))) {
-      status = 'permission-denied';
-    } else {
-      status = (await send(start ? 'start' : 'probe'))?.status;
-    }
-    show(
-      gatewayStatus,
-      gatewayMessages[status] || '无法确认网关状态，请重试。',
-      status !== 'online',
-    );
+    canLaunch = start
+      ? canLaunch || (await chrome.permissions.request(nativePermission))
+      : await chrome.permissions.contains(nativePermission);
+    status =
+      start && !canLaunch ? 'permission-denied' : (await send(start ? 'start' : 'probe'))?.status;
   } catch (error) {
-    show(gatewayStatus, '无法操作网关，请重新打开设置页。', true);
+    if (start && !canLaunch) status = 'permission-denied';
   } finally {
+    const permissionDenied = status === 'permission-denied';
+    if (permissionDenied) canLaunch = false;
+    show(gatewayStatus, gatewayMessages[status] || '无法确认网关状态', status !== 'online');
+    gatewayInstall.hidden = status !== 'launcher-unavailable';
+    authLink.hidden = !embedded || !permissionDenied;
+    startButton.hidden = status === 'online';
+    startButton.textContent = canLaunch ? '重试启动' : '授权并启动';
+    startButton.disabled = false;
     probeButton.disabled = false;
-    startButton.disabled = status === 'online';
   }
 }
 
+addButton.addEventListener('click', () => {
+  const row = makeRow();
+  recipients.append(row);
+  updateRecipientControls();
+  row.querySelector(recipientEmailSelector).focus();
+});
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const clearWasDisabled = clearButton.disabled;
-  const draft = { from: from.value, to: to.value, smtpAuthCode: authCode.value };
-  saveButton.disabled = true;
-  clearButton.disabled = true;
+  const draft = {
+    from: from.value.trim(),
+    smtpAuthCode: authCode.value,
+    recipients: Array.from(recipients.children, (row) => ({
+      email: row.querySelector(recipientEmailSelector).value.trim(),
+      enabled: row.querySelector('input[type="checkbox"]').checked,
+    })),
+  };
+  if (!draft.recipients.length) return;
+  fields.disabled = true;
   try {
     const result = await send('save', draft);
     if (result?.status !== 'saved') throw new Error(result?.error || '邮箱配置保存失败');
-    render({
-      from: draft.from.trim(),
-      to: draft.to.split(',').map((item) => item.trim()),
-      hasAuthCode: true,
-    });
+    from.value = draft.from;
+    updateSavedCode(true);
     show(formStatus, '邮箱配置已保存');
+    updateGateway();
   } catch (error) {
     show(formStatus, error.message, true);
-    saveButton.disabled = false;
-    clearButton.disabled = clearWasDisabled;
+  } finally {
+    fields.disabled = false;
   }
 });
 
 clearButton.addEventListener('click', async () => {
-  saveButton.disabled = true;
-  clearButton.disabled = true;
+  fields.disabled = true;
   try {
     const result = await send('clear');
     if (result?.status !== 'cleared') throw new Error('邮箱配置清空失败');
-    render({ from: '', to: [], hasAuthCode: false });
+    render({ from: '', recipients: [], hasAuthCode: false });
     show(formStatus, '邮箱配置已清空');
   } catch (error) {
     show(formStatus, error.message, true);
-    saveButton.disabled = false;
-    clearButton.disabled = false;
+  } finally {
+    fields.disabled = false;
   }
 });
 
 startButton.addEventListener('click', () => updateGateway(true));
-probeButton.addEventListener('click', () => updateGateway(false));
-updateGateway(false);
+probeButton.addEventListener('click', () => updateGateway());
+updateGateway();
 send('load')
   .then((settings) => {
-    if (!Array.isArray(settings?.to)) throw new Error('邮箱配置读取失败');
+    if (!Array.isArray(settings?.recipients)) throw new Error('邮箱配置读取失败');
     render(settings);
+    fields.disabled = false;
   })
   .catch(() => show(formStatus, '邮箱配置读取失败，请重新打开设置页。', true));

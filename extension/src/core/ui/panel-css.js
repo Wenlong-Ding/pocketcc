@@ -191,6 +191,8 @@ export const PANEL_CSS = `
     /* 窄视口（320px）下面板收窄，固定列数据表 min-content 会超出卡片：body 横向可滚使被裁控件仍可达（1.4.10 二维表豁免，但须可滚达） */
     .pc-sec-body{padding:4px 12px 10px;overflow-x:auto;overscroll-behavior-x:contain;}
     .pc-sec-body[hidden]{display:none;}
+    .pc-mail-settings-frame{display:block;width:100%;height:0;border:0;}
+    .pc-mail-settings.pc-mail-ready + .pc-fbtn{display:none;}
     /* 组内子项声明了 showFields 时展开的详细字段：左缩进一级、与子项开关行视觉从属，去掉重复上边框 */
     .pc-subfields{margin:0 0 6px 18px;padding:0 0 2px;border:0;}
     .pc-subfields .pc-fsec{margin-top:2px;padding-top:2px;border-top:0;}

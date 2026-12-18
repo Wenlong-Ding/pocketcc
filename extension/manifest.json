@@ -54,6 +54,10 @@
     {
       "resources": ["dist/token-shim.js", "dist/anti-throttle.js", "dist/shell.js"],
       "matches": ["https://warh5.rivergame.net/*"]
+    },
+    {
+      "resources": ["mail-gateway/settings.html"],
+      "matches": ["https://warh5.rivergame.net/*"]
     }
   ]
 }

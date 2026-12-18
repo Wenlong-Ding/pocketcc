@@ -51,6 +51,7 @@ import { ctrlrowType } from './ctrlrow.js';
 import { rallygridType } from './rallygrid.js';
 import { slotgridType } from './slotgrid.js';
 import { dockslotsType } from './dockslots.js';
+import { mailSettingsType } from './mail-settings.js';
 
 /** @type {Map<string, object>} type → 字段类型 module */
 const MODULES = new Map();
@@ -159,3 +160,4 @@ registerType(ctrlrowType);
 registerType(rallygridType);
 registerType(slotgridType);
 registerType(dockslotsType);
+registerType(mailSettingsType);

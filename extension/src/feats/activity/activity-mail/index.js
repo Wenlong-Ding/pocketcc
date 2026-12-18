@@ -120,10 +120,11 @@ reactor.register({
   defaults: { enabled: false },
   fields: [
     { type: 'note', text: '收到新的花车分享或泰坦藏宝图时提醒。泰坦每个箱子发一封。' },
+    { key: '_mailSettingsFrame', type: 'mailsettings' },
     {
       key: '_mailSettings',
       type: 'button',
-      label: '配置 QQ 邮箱与网关',
+      label: '单独打开邮箱配置',
       busyText: '正在打开…',
       onClick: openSettings,
     },

@@ -7,12 +7,16 @@
     <style>
       :root {
         color-scheme: dark;
+        --ink: #e8eef7;
+        --muted: #a8b9d0;
+        --border: rgba(255, 255, 255, 0.2);
+        --accent: #a4cfff;
       }
       body {
         margin: 0;
         min-height: 100vh;
         background: linear-gradient(160deg, #1c2433, #12161f);
-        color: #e8eef7;
+        color: var(--ink);
         font:
           14px/1.55 system-ui,
           sans-serif;
@@ -32,46 +36,74 @@
         margin: 0 0 12px;
       }
       section {
-        margin-bottom: 14px;
         padding: 18px;
-        border: 1px solid #3c485b;
+        border: 1px solid var(--border);
         border-radius: 10px;
       }
-      label {
-        display: block;
-        margin: 0 0 12px;
+      section + section {
+        margin-top: 14px;
       }
-      input,
+      fieldset {
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      .sender-fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      input:not([type='checkbox']),
       button {
         font: inherit;
         color: inherit;
-        border: 1px solid #56657c;
+        border: 1px solid var(--border);
         border-radius: 6px;
       }
-      input {
+      input:not([type='checkbox']) {
         display: block;
         box-sizing: border-box;
         width: 100%;
+        min-width: 0;
         padding: 7px 9px;
-        background: #161d28;
+        background: rgba(0, 0, 0, 0.18);
+      }
+      label input {
         margin-top: 4px;
+      }
+      input[type='checkbox'] {
+        width: 15px;
+        height: 15px;
+        margin: 0;
+        accent-color: #9ecbff;
+        cursor: pointer;
       }
       button {
         padding: 6px 12px;
         cursor: pointer;
-        background: #263448;
+        background: rgba(255, 255, 255, 0.07);
+        white-space: nowrap;
       }
       button[type='submit'] {
         background: #294f7b;
       }
       button:disabled {
-        opacity: 0.6;
+        opacity: 0.5;
         cursor: default;
       }
+      button:not(:disabled):hover {
+        border-color: var(--accent);
+      }
       input:focus-visible,
-      button:focus-visible {
+      button:focus-visible,
+      a:focus-visible {
         outline: 2px solid #9ecbff;
         outline-offset: 2px;
+      }
+      a {
+        color: var(--accent);
       }
       p {
         margin: 8px 0;
@@ -83,17 +115,100 @@
         border-radius: 6px;
         overflow-wrap: anywhere;
       }
+      .recipient-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      .recipient-list {
+        display: grid;
+        gap: 6px;
+      }
+      .recipient-row {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+      }
+      .muted {
+        color: var(--muted);
+      }
       .actions {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
       }
+      .form-actions {
+        margin-top: 12px;
+      }
+      .gateway {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+      }
+      .gateway h2 {
+        margin: 0;
+      }
+      .gateway-info {
+        flex: 1 1 160px;
+      }
+      .gateway-info p {
+        margin: 2px 0 0;
+      }
+      .gateway-help {
+        flex-basis: 100%;
+      }
+      .gateway-help p {
+        margin: 0 0 4px;
+      }
       .status {
-        color: #a4cfff;
-        min-height: 1.55em;
+        color: var(--accent);
+      }
+      .status:empty {
+        margin: 0;
       }
       .error {
         color: #ffb6a8;
+      }
+      @media (max-width: 430px) {
+        .sender-fields {
+          grid-template-columns: 1fr;
+        }
+      }
+      .embedded,
+      .embedded body {
+        overflow: hidden;
+      }
+      .embedded body {
+        min-height: 0;
+        background: transparent;
+        font-size: 12px;
+      }
+      .embedded main {
+        max-width: none;
+        padding: 2px;
+      }
+      .embedded h1,
+      .embedded #mail-title {
+        display: none;
+      }
+      .embedded section {
+        padding: 10px;
+        background: rgba(255, 255, 255, 0.035);
+      }
+      .embedded section + section {
+        margin-top: 8px;
+      }
+      .embedded h2 {
+        font-size: 13px;
+      }
+      .embedded input:not([type='checkbox']),
+      .embedded button {
+        padding: 4px 7px;
       }
     </style>
   </head>
@@ -103,32 +218,57 @@
       <section aria-labelledby="mail-title">
         <h2 id="mail-title">QQ 邮箱配置</h2>
         <form id="mail-form" autocomplete="off">
-          <label>发件邮箱 <input id="mail-from" type="email" required /></label>
-          <label
-            >SMTP 授权码 <input id="mail-code" type="password" autocomplete="new-password"
-          /></label>
-          <label
-            >收件邮箱
-            <input id="mail-to" type="email" multiple required placeholder="多个地址用英文逗号分隔"
-          /></label>
-          <div class="actions">
-            <button type="submit" id="mail-save" disabled>保存配置</button>
-            <button type="button" id="mail-clear" disabled>清空配置</button>
-          </div>
+          <fieldset id="mail-fields" disabled>
+            <div class="sender-fields">
+              <label>发件邮箱 <input id="mail-from" type="email" required /></label>
+              <label
+                >SMTP 授权码 <input id="mail-code" type="password" autocomplete="new-password"
+              /></label>
+            </div>
+            <div class="recipient-header">
+              <span id="recipient-label">收件邮箱</span>
+              <button type="button" id="mail-add">添加邮箱</button>
+            </div>
+            <div
+              class="recipient-list"
+              id="mail-recipients"
+              role="group"
+              aria-labelledby="recipient-label"
+            ></div>
+            <p class="muted" id="empty-recipients" hidden>请添加收件邮箱</p>
+            <div class="actions form-actions">
+              <button type="submit" id="mail-save">保存配置</button>
+              <button type="button" id="mail-clear" disabled>清空配置</button>
+            </div>
+          </fieldset>
           <p class="status" id="mail-status" role="status"></p>
         </form>
       </section>
-      <section aria-labelledby="gateway-title">
-        <h2 id="gateway-title">本机 QQ 邮件网关</h2>
-        <p>首次部署时，在 Chrome 加载的扩展目录中注册启动器。</p>
-        <code>node mail-gateway/register-native-host.mjs</code>
-        <p class="status" id="gateway-status" role="status">正在检查网关…</p>
-        <div class="actions">
-          <button type="button" id="gateway-start" disabled>启动网关</button>
-          <button type="button" id="gateway-check">检查网关</button>
+      <section class="gateway" aria-labelledby="gateway-title">
+        <div class="gateway-info">
+          <h2 id="gateway-title">本机邮件网关</h2>
+          <p class="status" id="gateway-status" role="status">正在检查网关…</p>
         </div>
+        <div class="actions">
+          <button type="button" id="gateway-start" hidden>授权并启动</button>
+          <button type="button" id="gateway-check">刷新状态</button>
+        </div>
+        <div class="gateway-help" id="gateway-install" hidden>
+          <p class="muted">在 Chrome 加载的扩展目录中注册启动器，然后重试。</p>
+          <code>node mail-gateway/register-native-host.mjs</code>
+        </div>
+        <a id="gateway-auth-link" href="settings.html" target="_blank" rel="noopener" hidden>
+          在独立设置页授权
+        </a>
       </section>
     </main>
+    <template id="recipient-row">
+      <div class="recipient-row">
+        <input type="checkbox" aria-label="接收活动邮件" />
+        <input type="email" aria-label="收件邮箱" placeholder="输入收件邮箱" required />
+        <button type="button" aria-label="移除此收件邮箱">移除</button>
+      </div>
+    </template>
     <script type="module" src="settings.js"></script>
   </body>
 </html>

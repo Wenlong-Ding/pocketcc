@@ -43,7 +43,7 @@ import {
   verifyIntegrity,
 } from './core/update.js';
 import { MAIL_MESSAGE } from '../mail-gateway/contract.mjs';
-import { handleActivityMail } from './mail-background.js';
+import { handleActivityMail, startActivityMailGateway } from './mail-background.js';
 import { CRED_KEY, GAME_HOME, STARTUP_KEY } from './core/constants.js';
 import { planStartupOpen, startupPrefsOf } from './core/startup-plan.js';
 import { updateTokenInDoc } from './core/accounts-io.js';
@@ -944,12 +944,24 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-chrome.runtime.onInstalled.addListener(() => wakeCheck({ force: true }));
+/** 启动失败时保留现有设置，网关状态由设置页查询或由下一封邮件重新探测。 */
+function wakeActivityMailGateway() {
+  startActivityMailGateway().catch(() => {});
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  wakeCheck({ force: true });
+  wakeActivityMailGateway();
+});
 chrome.runtime.onStartup.addListener(() => {
   wakeCheck({ force: true });
+  wakeActivityMailGateway();
   scheduleStartupOpen().catch((e) =>
     console.warn('[pocketcc bg] startup open schedule failed:', why(e)),
   );
+});
+chrome.permissions?.onAdded?.addListener(({ permissions }) => {
+  if (permissions?.includes('nativeMessaging')) wakeActivityMailGateway();
 });
 
 // 标签关闭即清心跳键（storage.session 本身随浏览器退出自清，这里是同会话内的及时清理）
@@ -959,6 +971,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 // 顶层即执行：MV3 SW 每次被消息/事件唤醒都会重跑这里，构成「唤醒即检」的第四个触发源。
 wakeCheck({});
+wakeActivityMailGateway();
 ensureWatchdogAlarm();
 
 /**

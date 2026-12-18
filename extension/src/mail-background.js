@@ -2,14 +2,16 @@ import {
   MAIL_GATEWAY,
   MAIL_HEADER,
   MAIL_SERVICE,
+  MAIL_SETTINGS_EMBED_QUERY,
   MAIL_SETTINGS_PAGE,
   mailHostName,
-  normalizeMailSettings,
+  normalizeMailPreferences,
 } from '../mail-gateway/contract.mjs';
 import { FLOATS } from './core/activity-push.js';
 import { ACTIVITY_MAIL_CONFIG_KEY } from './core/constants.js';
 
 const gameOrigin = 'https://warh5.rivergame.net/';
+const nativePermission = { permissions: ['nativeMessaging'] };
 const activityLabels = new Map([
   ['titan', '泰坦藏宝图'],
   ...FLOATS.map(({ id, label }) => [id, `花车空投 · ${label}`]),
@@ -58,7 +60,13 @@ function launchGateway(browser) {
 /** @param {typeof chrome} browser 当前扩展的存储和消息 API。 */
 async function readSettings(browser) {
   const data = await browser.storage.local.get(ACTIVITY_MAIL_CONFIG_KEY);
-  return data[ACTIVITY_MAIL_CONFIG_KEY];
+  const settings = data[ACTIVITY_MAIL_CONFIG_KEY];
+  if (!settings) return null;
+  try {
+    return normalizeMailPreferences(settings);
+  } catch (error) {
+    return null;
+  }
 }
 
 /** 向固定本机地址取网关状态或发邮件，拒绝跟随重定向。 */
@@ -84,22 +92,46 @@ async function contactGateway(request, path, body) {
   return 'gateway-unavailable';
 }
 
+/** 先兼容独立运行的网关，离线时才通过 Native Messaging 启动。 */
+async function probeAndStartGateway(browser, request) {
+  if ((await contactGateway(request, '/health')) === 'online') return 'online';
+  if ((await browser.permissions?.contains(nativePermission)) === false) return 'permission-denied';
+  const status = await launchGateway(browser);
+  if (status !== 'online' && status !== 'port-in-use') return status;
+  if ((await contactGateway(request, '/health')) === 'online') return 'online';
+  return status === 'online' ? 'gateway-unavailable' : status;
+}
+
+/** 自动启动、手动启动和首封邮件共用探测与启动过程。 */
+function ensureGateway(browser, request) {
+  if (!startingGateway) {
+    startingGateway = probeAndStartGateway(browser, request).finally(() => {
+      startingGateway = null;
+    });
+  }
+  return startingGateway;
+}
+
+/** 后台只在已配置且用户已授权时自动启动网关。 */
+export async function startActivityMailGateway(browser = chrome, request = fetch) {
+  const settings = await readSettings(browser);
+  if (!settings) return 'not-configured';
+  if (!settings.recipients.some(({ enabled }) => enabled)) return 'no-enabled-recipients';
+  if (!(await browser.permissions?.contains(nativePermission))) return 'permission-denied';
+  return ensureGateway(browser, request);
+}
+
 /** @param {object} message 扩展自有设置页发送的配置操作。 */
 async function settingsAction(message, browser, request) {
-  if (message.action === 'probe') return { status: await contactGateway(request, '/health') };
-  if (message.action === 'start') {
-    if ((await contactGateway(request, '/health')) === 'online') return { status: 'online' };
-    if (!startingGateway) {
-      startingGateway = launchGateway(browser).finally(() => {
-        startingGateway = null;
-      });
-    }
-    const status = await startingGateway;
-    if (status === 'online' || status === 'port-in-use') {
-      if ((await contactGateway(request, '/health')) === 'online') return { status: 'online' };
-      if (status === 'online') return { status: 'gateway-unavailable' };
+  if (message.action === 'probe') {
+    const status = await (startingGateway || startActivityMailGateway(browser, request));
+    if (['not-configured', 'no-enabled-recipients', 'permission-denied'].includes(status)) {
+      return { status: await contactGateway(request, '/health') };
     }
     return { status };
+  }
+  if (message.action === 'start') {
+    return { status: await ensureGateway(browser, request) };
   }
   if (message.action === 'clear') {
     await browser.storage.local.remove(ACTIVITY_MAIL_CONFIG_KEY);
@@ -107,9 +139,11 @@ async function settingsAction(message, browser, request) {
   }
   const current = await readSettings(browser);
   if (message.action === 'load') {
+    const recipients = current?.recipients || [];
     return {
       from: current?.from || '',
-      to: current?.to || [],
+      recipients,
+      to: recipients.map(({ email }) => email),
       hasAuthCode: !!current?.smtpAuthCode,
     };
   }
@@ -122,8 +156,9 @@ async function settingsAction(message, browser, request) {
           ? message.settings.smtpAuthCode.trim()
           : '';
       const sameSender = current?.from.toLowerCase() === from.toLowerCase();
-      settings = normalizeMailSettings({
+      settings = normalizeMailPreferences({
         from,
+        recipients: message.settings?.recipients,
         to: message.settings?.to,
         smtpAuthCode: code || (sameSender ? current.smtpAuthCode : ''),
       });
@@ -131,6 +166,7 @@ async function settingsAction(message, browser, request) {
       return { status: 'invalid-settings', error: error.message };
     }
     await browser.storage.local.set({ [ACTIVITY_MAIL_CONFIG_KEY]: settings });
+    startActivityMailGateway(browser, request).catch(() => {});
     return { status: 'saved' };
   }
   return { status: 'forbidden' };
@@ -144,7 +180,9 @@ async function settingsAction(message, browser, request) {
 export async function handleActivityMail(message, sender, browser = chrome, request = fetch) {
   if (sender.id !== browser.runtime.id) return { status: 'forbidden' };
   const settingsUrl = browser.runtime.getURL(MAIL_SETTINGS_PAGE);
-  if (sender.url === settingsUrl) return settingsAction(message, browser, request);
+  if (sender.url === settingsUrl || sender.url === settingsUrl + MAIL_SETTINGS_EMBED_QUERY) {
+    return settingsAction(message, browser, request);
+  }
   if (sender.frameId !== 0 || !sender.url?.startsWith(gameOrigin)) return { status: 'forbidden' };
   if (message.action === 'open') {
     const page = await request(settingsUrl, { signal: AbortSignal.timeout(2000) }).catch(
@@ -158,7 +196,9 @@ export async function handleActivityMail(message, sender, browser = chrome, requ
   if (message.action !== 'send' || !label) return { status: 'forbidden' };
   const settings = await readSettings(browser);
   if (!settings) return { status: 'not-configured' };
-  if ((await contactGateway(request, '/health')) !== 'online')
+  const to = settings.recipients.filter(({ enabled }) => enabled).map(({ email }) => email);
+  if (!to.length) return { status: 'no-enabled-recipients' };
+  if ((await ensureGateway(browser, request)) !== 'online')
     return { status: 'gateway-unavailable' };
   const eventId =
     typeof message.eventId === 'string' && message.eventId.length <= 384 && message.eventId
@@ -168,7 +208,9 @@ export async function handleActivityMail(message, sender, browser = chrome, requ
   const { serverId } = message;
   const prefix = Number.isSafeInteger(serverId) && serverId > 0 ? `[S${serverId}] ` : '';
   const status = await contactGateway(request, '/send-email', {
-    ...settings,
+    from: settings.from,
+    smtpAuthCode: settings.smtpAuthCode,
+    to,
     eventId,
     subject: `${prefix}PocketCC ${label}`,
     text: `收到新的${label}。\n收到时间 ${receivedAt}`,
