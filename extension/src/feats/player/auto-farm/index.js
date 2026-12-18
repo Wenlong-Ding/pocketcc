@@ -635,11 +635,13 @@ function rowFamilyGuess(row) {
  *      一个在途行军只消归一个槽位（命中即从索引剔除），免一军钉多行；
  *   4) 认领孤儿：856 中存在但未被任何账本行引用的采集行军 → 回填到第一个身份相符的缺位行。
  * 身份闸：外队行军（heroIds 与本行预设英雄集不相交）既不钉位也不认领。
+ * 本轮不下田的行（families/kinds 未选或时段不允，allowedKinds 为空）不参与认领：避免未配置完整的规则行把孤儿田钉死。
  * @param {object[]} marches fetchMyFarmMarches() 结果
  * @param {object[]} allRules 全部规则行（下标即账本键）
+ * @param {string[]} allow 全局允许的种类
  * @returns {boolean} 账本是否变化（需要落盘）
  */
-function reconcileLedger(marches, allRules) {
+function reconcileLedger(marches, allRules, allow) {
   var changed = false;
   var liveIds = {};
   var liveCoord = {};
@@ -749,6 +751,7 @@ function reconcileLedger(marches, allRules) {
     var filled = -1;
     for (var r2 = 0; r2 < allRules.length; r2++) {
       if (ledger[r2] && ledger[r2].length) continue;
+      if (!allowedKinds(allRules[r2], allow).length) continue; // 该行本轮不下田（空资源类型/空资源种类/时段不允）
       if (isForeignMarch(rowPresetHeroes(allRules[r2]), ms.heroIds)) continue;
       filled = r2;
       break;
@@ -1491,7 +1494,7 @@ async function cyclePass() {
   }
   var marches = await fetchMyFarmMarches();
   if (!aliveFn()) return;
-  if (reconcileLedger(marches, all)) persistLedger();
+  if (reconcileLedger(marches, all, allow)) persistLedger();
 
   var taken = occupiedPointSet(marches);
   var missing = [];
