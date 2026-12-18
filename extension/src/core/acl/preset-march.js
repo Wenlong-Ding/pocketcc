@@ -1,7 +1,7 @@
 /**
- * ACL 域切片 · 预设队列只读面（core/acl/preset-march.js）
+ * ACL 域切片 · 战斗预设只读面（core/acl/preset-march.js）
  *
- * 收口城防设置「战斗编队」（PresetMarchType.DEFEAULT=0）的读取：
+ * 收口城防设置「战斗预设」（PresetMarchType.DEFEAULT=0）的读取：
  *   - PresetMarchController.instance.getPreMarchByIndex(index, 0)：Armys/_Armys、HeroIds/_HeroIds、
  *     extraArmy/_extraArmy、formationV2；只投影标量，不返回游戏对象引用。
  *   - 英雄头像路径按 HeroIds 顺序取有效英雄（UserData.Heros[id] 存在且 heroIcon.heroPath 非空）。
@@ -11,8 +11,9 @@ import { game } from '../game.js';
 import { userData } from '../acl-engine.js';
 import { l10n } from './l10n.js';
 import { heroIcon } from './hero-icon.js';
+import { presetLabel } from '../preset-label.js';
 
-/** @type {number} PresetMarchType.DEFEAULT（战斗编队；仅此类型纳入预设队列） */
+/** @type {number} PresetMarchType.DEFEAULT（战斗预设；仅此类型纳入战备坞战斗预设槽） */
 const BATTLE_TYPE = 0;
 
 /** @type {number} 战斗预设默认数量（服务端 130023 未下发时游戏 split 兜底同值） */
@@ -94,7 +95,7 @@ function normPreset(index1, preset, inst) {
   }
   return {
     index: index1,
-    name: '编队' + index1,
+    name: presetLabel(index1),
     armys: normArmys(rawArmys),
     heroIds: heroIds,
     extraArmy: normExtra(rawExtra),
@@ -134,7 +135,7 @@ export const presetMarch = {
     } catch (e) {}
     return DEFAULT_COUNT;
   },
-  /** @param {number} index1 1 起的编队编号 @returns {object|null} */
+  /** @param {number} index1 1 起的预设编号 @returns {object|null} */
   get(index1) {
     var idx = Number(index1) || 0;
     if (!(idx > 0)) return null;
@@ -164,7 +165,7 @@ export const presetMarch = {
     return heroIconsOf(heroIds);
   },
   /**
-   * 单个英雄头像路径（编队信息卡按 HeroIds 原位展示，缺失英雄也要占位）。
+   * 单个英雄头像路径（战斗预设信息卡按 HeroIds 原位展示，缺失英雄也要占位）。
    * @param {number} heroId 英雄 id
    * @returns {string} bundle 路径；英雄不存在/无头像回空串
    */

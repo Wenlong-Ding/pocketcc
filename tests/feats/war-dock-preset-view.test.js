@@ -1,4 +1,4 @@
-// 预设队列视图纯渲染：环语义、角标扇形与 +N、多队列选择气泡、补员计划气泡。
+// 战斗预设视图纯渲染：环语义、角标扇形与 +N、多队列选择气泡、补员计划气泡。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -12,10 +12,10 @@ import {
 } from '../../extension/src/feats/battle/war-dock/preset/view.js';
 import { renderReportHtml } from '../../extension/src/feats/battle/war-dock/troop/view.js';
 
-test('ringView：未就绪/空编队/占比档位与缺口角标', () => {
-  assert.equal(ringView({ ready: false }).title, '预设编队数据同步中');
+test('ringView：未就绪/空预设/占比档位与缺口角标', () => {
+  assert.equal(ringView({ ready: false }).title, '战斗预设数据同步中');
   const empty = ringView({ ready: true, target: 0, covered: 0, marches: [] });
-  assert.equal(empty.title, '空编队');
+  assert.equal(empty.title, '空预设');
   const emptyMid = ringView({ ready: true, target: 0, covered: 0, marches: [{ id: 'm1' }] });
   assert.match(emptyMid.title, /行军中 1 支/);
 
@@ -60,27 +60,27 @@ test('ringView：英雄不齐并入标题（坞内改置灰，不再出角标）
   assert.match(nothing.title, /可派 100\/100（100%）$/);
   assert.equal(nothing.color, '#8fd14f');
   const empty = ringView({ ready: true, target: 0, covered: 0, marches: [], heroMissing: 1 });
-  assert.match(empty.title, /空编队 · 英雄不齐：1 名不在可派名单/);
-  assert.equal(ringView({ ready: false, heroMissing: 3 }).title, '预设编队数据同步中');
+  assert.match(empty.title, /空预设 · 英雄不齐：1 名不在可派名单/);
+  assert.equal(ringView({ ready: false, heroMissing: 3 }).title, '战斗预设数据同步中');
 });
 
-test('itemAria：未就绪/空编队/含缺口与行军语义', () => {
-  assert.equal(itemAria({ name: '编队1', ready: false }), '编队1（预设编队数据同步中）');
-  assert.equal(itemAria({ name: '编队1', ready: true, target: 0 }), '编队1（空编队）');
+test('itemAria：未就绪/空预设/含缺口与行军语义', () => {
+  assert.equal(itemAria({ name: '战斗1', ready: false }), '战斗1（战斗预设数据同步中）');
+  assert.equal(itemAria({ name: '战斗1', ready: true, target: 0 }), '战斗1（空预设）');
   assert.equal(
     itemAria({
-      name: '编队1',
+      name: '战斗1',
       ready: true,
       target: 100,
       covered: 70,
       gap: 30,
       marches: [{ id: 'a' }, { id: 'b' }],
     }),
-    '编队1（可派 70/100，缺 30，行军中 2 支）',
+    '战斗1（可派 70/100，缺 30，行军中 2 支）',
   );
   assert.equal(
     itemAria({
-      name: '编队1',
+      name: '战斗1',
       ready: true,
       marching: true,
       target: 100,
@@ -88,15 +88,15 @@ test('itemAria：未就绪/空编队/含缺口与行军语义', () => {
       gap: 1,
       marches: [{ id: 'a' }],
     }),
-    '编队1（行军 99/100，缺 1，行军中 1 支）',
+    '战斗1（行军 99/100，缺 1，行军中 1 支）',
   );
   assert.equal(
-    itemAria({ name: '编队1', ready: true, target: 100, covered: 100, gap: 0, heroMissing: 2 }),
-    '编队1（可派 100/100，英雄不齐 2 名）',
+    itemAria({ name: '战斗1', ready: true, target: 100, covered: 100, gap: 0, heroMissing: 2 }),
+    '战斗1（可派 100/100，英雄不齐 2 名）',
   );
   assert.equal(
-    itemAria({ name: '编队1', ready: true, target: 0, heroMissing: 1 }),
-    '编队1（空编队，英雄不齐 1 名）',
+    itemAria({ name: '战斗1', ready: true, target: 0, heroMissing: 1 }),
+    '战斗1（空预设，英雄不齐 1 名）',
   );
 });
 
@@ -124,14 +124,14 @@ test('marchBadgesHtml：最多 3 个扇形角标，超出追加 +N；无行军�
 
 test('renderMarchChoiceHtml：列出行军队列按钮与关闭', () => {
   const html = renderMarchChoiceHtml({
-    name: '编队2',
+    name: '战斗2',
     marches: [
       { id: 'm1', st: 1, tx: 10, ty: 20 },
       { id: 'm2', st: 3, tx: 30, ty: 40 },
     ],
   });
   assert.match(html, /<div class="sub">选择要定位的队列<\/div><div class="bd"><div class="mlist">/);
-  assert.match(html, /编队2 · 出行队列/);
+  assert.match(html, /战斗2 · 出行队列/);
   assert.match(html, /2 支/);
   assert.match(html, /data-march-id="m1"/);
   assert.match(html, /队列 1<\/span><span class="ms">前往 \(10, 20\)/);
@@ -144,7 +144,7 @@ test('renderMarchChoiceHtml：列出行军队列按钮与关闭', () => {
 test('renderPlanHtml：统计块 + 行军状态行 + 缺口兵种与跨兵种去重渠道', () => {
   const plan = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     target: 100,
     counters: { combat: 60, gap: 40, need: 40, producing: 0 },
     items: [
@@ -176,7 +176,7 @@ test('renderPlanHtml：统计块 + 行军状态行 + 缺口兵种与跨兵种去
     notes: ['说明一'],
   };
   const idle = renderPlanHtml({ plan, exec: { canExec: true, pending: false } });
-  assert.match(idle, /补员计划 · 编队1/);
+  assert.match(idle, /补员计划 · 战斗1/);
   assert.match(idle, /<div class="k">可派<\/div><div class="v warn">60<\/div>/);
   assert.match(idle, /<div class="k">目标<\/div><div class="v">100<\/div>/);
   assert.match(idle, /<div class="k">缺口<\/div><div class="v bad">40<\/div>/);
@@ -284,7 +284,7 @@ test('renderPlanHtml：统计块 + 行军状态行 + 缺口兵种与跨兵种去
 test('renderPlanHtml：执行中渲染进度条与阶段文案（.prog/.progtxt 供原位刷新），执行前不预留', () => {
   const plan = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     target: 100,
     counters: { combat: 60, gap: 40, need: 40, producing: 0 },
     items: [
@@ -349,7 +349,7 @@ test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵
   ];
   const plan = {
     kind: 'presetQueue',
-    name: '编队5',
+    name: '战斗5',
     target: 94,
     counters: { combat: 0, gap: 94, need: 94, producing: 0 },
     items: [
@@ -380,7 +380,7 @@ test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵
   const diff = renderPlanHtml({
     plan: {
       kind: 'presetQueue',
-      name: '编队5',
+      name: '战斗5',
       target: 10,
       counters: { combat: 0, gap: 10, need: 10, producing: 0 },
       items: [
@@ -421,7 +421,7 @@ test('renderPlanHtml：各兵种启用渠道跨兵种汇总去重，不区分兵
 test('renderReportHtml：预设计划默认跨兵种聚合渠道，「查看消耗」只按材料汇总', () => {
   const plan = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     target: 100,
     counters: { combat: 60, producing: 0, gap: 40, need: 40 },
   };
@@ -487,7 +487,7 @@ test('renderReportHtml：预设计划默认跨兵种聚合渠道，「查看消�
     landed: 15,
   };
   const closed = renderReportHtml({ plan, exec: { report } });
-  assert.match(closed, /补员报告 · 编队1/);
+  assert.match(closed, /补员报告 · 战斗1/);
   assert.match(closed, /data-report="1" aria-expanded="false">查看消耗<\/button>/);
   assert.match(closed, /class="chs"/);
   assert.equal((closed.match(/class="ch"/g) || []).length, 2);
@@ -526,7 +526,7 @@ test('renderReportHtml：预设计划默认跨兵种聚合渠道，「查看消�
 test('renderReportHtml：跨兵种同渠道合并贡献与原因（跳过原因优先于未轮到）', () => {
   const plan = {
     kind: 'presetQueue',
-    name: '编队5',
+    name: '战斗5',
     target: 94,
     counters: { combat: 0, producing: 0, gap: 94, need: 94 },
   };
@@ -632,7 +632,7 @@ test('renderReportHtml：跨兵种同渠道合并贡献与原因（跳过原因�
 test('renderPlanHtml：英雄不齐横幅带迷你头像（有缺口随计划、无缺口改为待英雄归队）', () => {
   const plan = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     target: 100,
     heroMissing: 2,
     heroes: [{ path: 'h1' }, { path: 'h2', miss: true }, { path: 'h3', miss: true }],
@@ -665,13 +665,13 @@ test('renderPlanHtml：英雄不齐横幅带迷你头像（有缺口随计划、
     exec: { canExec: false, pending: false },
   });
   assert.equal(none.includes('herowarn'), false);
-  assert.match(none, /已满足编队需求/);
+  assert.match(none, /已满足战斗预设需求/);
 });
 
 test('renderInfoHtml：空闲信息卡（英雄 + 军阵九宫格 + 行军状态基地）', () => {
   const html = renderInfoHtml({
     kind: 'presetQueue',
-    name: '编队3',
+    name: '战斗3',
     ready: true,
     marching: false,
     target: 100,
@@ -686,7 +686,7 @@ test('renderInfoHtml：空闲信息卡（英雄 + 军阵九宫格 + 行军状态
       { name: '重型坦克', level: 9, type: 101, iconPath: 't9', num: 20 },
     ],
   });
-  assert.match(html, /预设队列 · 编队3<\/span><span class="pill ok">可派<\/span>/);
+  assert.match(html, /战斗预设 · 战斗3<\/span><span class="pill ok">可派<\/span>/);
   assert.match(html, /兵员已齐 · 英雄齐全，可随时出征/);
   assert.match(html, /<div class="k">可派<\/div><div class="v ok">100<\/div>/);
   assert.match(html, /<div class="stat"><div class="v">基地<\/div><\/div>/);
@@ -710,7 +710,7 @@ test('renderInfoHtml：空闲信息卡（英雄 + 军阵九宫格 + 行军状态
 test('renderInfoHtml：行军中信息卡（统计 + 目的地 + 有效数 + 定位队列）', () => {
   const html = renderInfoHtml({
     kind: 'presetQueue',
-    name: '编队3',
+    name: '战斗3',
     ready: true,
     marching: true,
     march: { st: 1, tx: 512, ty: 388 },
@@ -721,7 +721,7 @@ test('renderInfoHtml：行军中信息卡（统计 + 目的地 + 有效数 + 定
     heroes: [{ path: 'h1' }, { path: 'h2' }, { path: 'h3' }],
     cells: [{ name: '金弓轰炸机', level: 10, type: 301, iconPath: 'a10', num: 28 }],
   });
-  assert.match(html, /预设队列 · 编队3<\/span><span class="pill info">行军中<\/span>/);
+  assert.match(html, /战斗预设 · 战斗3<\/span><span class="pill info">行军中<\/span>/);
   assert.match(html, /行军 92 \/ 出征 100 · 战损缺 8/);
   assert.match(html, /<div class="k">行军<\/div><div class="v info">92<\/div>/);
   assert.match(html, /<div class="k">缺口<\/div><div class="v warn">8<\/div>/);
@@ -741,7 +741,7 @@ test('renderInfoHtml：行军中信息卡（统计 + 目的地 + 有效数 + 定
 test('renderInfoHtml：军阵以图标展示（名只进 title/aria），未配置退回文字小标题', () => {
   const base = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     ready: true,
     marching: true,
     target: 294,
@@ -774,7 +774,7 @@ test('renderInfoHtml：军阵以图标展示（名只进 title/aria），未配�
 test('renderInfoHtml：行军状态回退读 marches[0]，无坐标时标注行军中', () => {
   const base = {
     kind: 'presetQueue',
-    name: '编队1',
+    name: '战斗1',
     ready: true,
     marching: true,
     target: 294,

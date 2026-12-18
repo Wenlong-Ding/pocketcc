@@ -509,8 +509,8 @@ const FR_FD = {
     { value: 16, label: '雷神', short: '雷' },
   ],
   presetOptions: [
-    { value: 1, label: '预设1' },
-    { value: 2, label: '预设2' },
+    { value: 1, label: '战斗1' },
+    { value: 2, label: '战斗2' },
   ],
 };
 /** farmrules ctx stub：c 带 enabled/intentEnabled，box.closest('.pc-sec')→sec→enCb，commit/refresh/syncChecks 计数 spy */
@@ -2292,7 +2292,7 @@ test('queueskillsType：展开时才 fd.get 现算渲染（分节 + 等级角标
   assert.ok(head.isOpen && head.attrs['aria-expanded'] === 'true');
   const html = body.innerHTML;
   assert.ok(html.includes('pc-fqsec'));
-  assert.ok(html.includes('预设5 · 金'));
+  assert.ok(html.includes('战斗5 · 金'));
   assert.ok(html.includes('pc-fqlv">120</span>')); // 英雄等级移为头像右下角标
   assert.ok(html.includes('pc-fqavwrap s5')); // 5 星头像金边框
   assert.ok(html.includes('pc-fqavwrap s4')); // 4 星头像紫边框
@@ -2355,7 +2355,7 @@ test('queueskillsType：展开态跨 rebuild 恢复（assemble 直接展开+重�
   queueskillsType.assemble(rebuilt.box, ctxOpen);
   assert.equal(rebuilt.body.hidden, false); // 直接恢复展开
   assert.equal(reads, 2); // 恢复时重渲（新鲜数据）
-  assert.ok(rebuilt.body.innerHTML.includes('预设5 · 金'));
+  assert.ok(rebuilt.body.innerHTML.includes('战斗5 · 金'));
 
   // 图标失败回退：桩环境 loadManager 缺失 → heroIcon.load 回 '' → img 保持 hidden 露文字占位
   const imgs = rebuilt.body.querySelectorAll('img[data-iconload]');

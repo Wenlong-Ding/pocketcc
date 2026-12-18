@@ -22,12 +22,13 @@ import { escAttr, findFieldDescriptor } from '../dom.js';
 import { configs, findFeature } from '../../registry.js';
 import { heroIcon } from '../../acl/hero-icon.js';
 import { isBareKeyCode, isModifierCode, normHotkey, formatHotkey } from '../../keycodes.js';
+import { presetLabel } from '../../preset-label.js';
 
 /** @type {Object<string,string>} kind → 类型中文 */
 const KIND_LABEL = {
   mecha: '机甲',
   troop: '兵种',
-  presetQueue: '预设队列',
+  presetQueue: '战斗预设',
   citySkill: '城皮技能',
   potion: '阿米的药剂',
   shield: '护盾',
@@ -175,20 +176,22 @@ function displayOf(slot, index) {
     ref: slot.ref,
     name:
       (hit && hit.name) ||
-      (kind === 'presetQueue' ? '编队' + slot.ref : (KIND_LABEL[kind] || kind) + ' ' + slot.ref),
+      (kind === 'presetQueue'
+        ? presetLabel(slot.ref)
+        : (KIND_LABEL[kind] || kind) + ' ' + slot.ref),
     level: Math.max(0, Number(hit && hit.level) || 0),
     iconPath: (hit && hit.iconPath) || '',
   };
 }
 
-/** 图标占位文字（游戏图标未加载时：预设队列显示「战」，其余显示首字） */
+/** 图标占位文字（游戏图标未加载时：战斗预设显示「战」，其余显示首字） */
 function initialOf(name, kind) {
   if (kind === 'presetQueue') return '战';
   const s = String(name || '?');
   return s.charAt(0);
 }
 
-/** 预设队列编号（槽位取 ref，候选缺 ref 时从候选键 presetQueue:N 回退） */
+/** 战斗预设编号（槽位取 ref，候选缺 ref 时从候选键 presetQueue:N 回退） */
 function presetNoOf(kind, ref, key) {
   if (kind !== 'presetQueue') return '';
   let v = ref;
@@ -199,7 +202,7 @@ function presetNoOf(kind, ref, key) {
   return v == null ? '' : String(v);
 }
 
-/** 预设队列图标编号标记 HTML（橙色高亮，与坞内角标同口径） */
+/** 战斗预设图标编号标记 HTML（橙色高亮，与坞内角标同口径） */
 function presetNoHTML(kind, ref, key) {
   const no = presetNoOf(kind, ref, key);
   if (!no) return '';
@@ -369,7 +372,7 @@ function detailHTML(s, i, fd, index, groups) {
       : kind === 'mecha'
         ? '机甲维修按「机甲维修渠道」自动进行；拖动图标可在组内排序或拖到其他分组。'
         : kind === 'presetQueue'
-          ? '按战斗编队缺口补员（损坏机甲不在此修复，按快捷战斗规则补位）；行军中点击坞槽可定位队列；拖动图标可在组内排序或拖到其他分组。'
+          ? '按战斗预设缺口补员（损坏机甲不在此修复，按快捷战斗规则补位）；行军中点击坞槽可定位队列；拖动图标可在组内排序或拖到其他分组。'
           : '点击坞槽手动确认使用，本坞不会自动释放；拖动图标可在组内排序或拖到其他分组。';
   return (
     `<div class="pc-dpanel">` +
@@ -473,7 +476,7 @@ function dockSlotsInnerHTML(list, fd, cfg, selId, view) {
     `<div class="pc-ddetail">${detailHTML(sel, selI, fd, idx, groups)}</div>` +
     `<div class="pc-dpick" hidden></div>` +
     `<div class="pc-rnghint">${escAttr(
-      fd.hint || '分组即坞内一行；同一机甲/兵种/预设编队/技能/药剂/护盾只能占一个槽。',
+      fd.hint || '分组即坞内一行；同一机甲/兵种/战斗预设/技能/药剂/护盾只能占一个槽。',
     )}</div>` +
     `</div>`
   );

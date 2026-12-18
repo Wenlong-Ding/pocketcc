@@ -1,7 +1,7 @@
 /**
  * 自动下田（autoFarm）—— 遗迹(6级) > 机械 > 普通 三级优先 + 升级换田 + 三路独立扫描器
  *
- * 面板口径（一行 = 一支预设部队，让队伍去匹配资源）：预设编队（1~16 单选、整表互斥）+ 资源类型多选（金/粮/油/雷神）+ 资源种类多选（遗迹/机械/普通）。
+ * 面板口径（一行 = 一支战斗预设，让队伍去匹配资源）：战斗预设（1~16 单选、整表互斥）+ 资源类型多选（金/粮/油/雷神）+ 资源种类多选（遗迹/机械/普通）。
  * 取田统一按 rank = 种类×10000 + 家族×1000 + 矿脉级×10 + 机械设施级 严格比大小（字典序：种类 > 家族 > 等级 > 设施级，真相在 priority.rankOf）；
  * 剩余存活时间不参与排序（只当同分 tiebreak 与「快到期不下田」硬闸）；家族已进 rank，所以石油 5 级会被雷神 3 级顶掉（雷神稀缺优先）；
  * 已有在途田的行若发现 rank 更高的可下候选→ 904 撤田，到家后由 10019 唤醒重新按 rank 取最优（不钉目标）；
@@ -99,6 +99,7 @@ import { bountyFarm } from './bounty-farm.js';
 import { skillAttach } from './skill-attach.js';
 import { heroIcon } from '../../../core/acl/hero-icon.js';
 import { l10n } from '../../../core/acl/l10n.js';
+import { presetLabel } from '../../../core/preset-label.js';
 
 import { CMD_MARCH_WORLD_POINT } from './constants.js';
 
@@ -1781,8 +1782,7 @@ var RULE_OPTS = {
   ],
   presetOptions: (function () {
     var a = [];
-    for (var n = 1; n <= 8; n++) a.push({ value: n, label: '战斗' + n });
-    for (var g = 9; g <= 16; g++) a.push({ value: g, label: '采集' + g });
+    for (var n = 1; n <= 16; n++) a.push({ value: n, label: presetLabel(n) });
     return a;
   })(),
 };

@@ -406,7 +406,7 @@ export const PANEL_CSS = `
       overflow:hidden;font-size:var(--pc-fs-s3);color:#9ecbff;line-height:1;}
     .pc-dthumb > img{width:100%;height:100%;object-fit:contain;display:block;}
     .pc-dring,.pc-dmini,.pc-dpicon{position:relative;}
-    /* 预设队列编队编号：橙色圆底徽章 + 深棕数字（与坞内同口径） */
+    /* 预设槽编号：橙色圆底徽章 + 深棕数字（与坞内同口径） */
     .pc-dpnum{position:absolute;left:50%;top:auto;bottom:12%;transform:translateX(-50%);z-index:1;pointer-events:none;
       display:grid;place-items:center;border-radius:50%;font-style:normal;font-weight:800;line-height:1;
       color:#3a1a00;font-variant-numeric:tabular-nums;
@@ -631,7 +631,7 @@ export const PANEL_CSS = `
     .pc-rgrow{display:contents;}
     .pc-rgrow > .pc-rgcell{display:flex;align-items:center;justify-content:center;gap:2px;min-width:0;}
     .pc-rgrow > .pc-rgc-0{justify-content:flex-start;color:#e8eef7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-    /* 行内编队下拉（单兵 / 编队1~8）：固定窄列，文字居中；选项弹层由原生 select 撑到内容宽，不受列宽限制 */
+    /* 行内战斗预设下拉（单兵 / 战斗1~8）：固定窄列，文字居中；选项弹层由原生 select 撑到内容宽，不受列宽限制 */
     .pc-rgrow > .pc-rgcell select.pc-rgsel{width:100%;min-width:0;box-sizing:border-box;padding:2px 0;border-radius:5px;
       border:1px solid rgba(255,255,255,.4);background:rgba(20,26,38,.9);color:#e8eef7;font:inherit;font-size:var(--pc-fs-s2);
       text-align:center;cursor:pointer;}
@@ -662,7 +662,7 @@ export const PANEL_CSS = `
     .pc-row select.pc-fsel{box-sizing:border-box;min-width:96px;max-width:150px;flex:0 0 auto;padding:3px 6px;border-radius:6px;
       border:1px solid rgba(255,255,255,.4);background:rgba(20,26,38,.9);color:#e8eef7;font:inherit;}
     /* 行内多下拉（type:'tripick'，如异能兽培育属相/品种/品质同一行）与一行多控件（type:'ctrlrow'，
-       如惧星集结「等级/方式/预设队伍/今日已打」）共用：标签只占文字宽，控件在剩余空间里等分收缩。
+       如惧星集结「等级/方式/战斗预设/今日已打」）共用：标签只占文字宽，控件在剩余空间里等分收缩。
        用 .pc-row > 提升特异度，压过通用的 .pc-row > span{flex:1}（否则两个 span 各占一半、控件会撑破右边界） */
     .pc-row > .pc-triolab{flex:0 0 auto;}
     .pc-row > .pc-trio{display:flex;gap:4px;flex:1 1 auto;min-width:0;}

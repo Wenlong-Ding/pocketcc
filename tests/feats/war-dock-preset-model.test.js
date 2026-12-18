@@ -1,4 +1,4 @@
-// 预设队列纯逻辑（model.js）：目标与缺口口径、机甲格补位、指纹匹配与一对一分配、战损口径与定位插值。
+// 战斗预设纯逻辑（model.js）：目标与缺口口径、机甲格补位、指纹匹配与一对一分配、战损口径与定位插值。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -448,8 +448,8 @@ test('marchPos：去程/返程按起止时间插值，驻留取目标点', () =>
   assert.deepEqual(marchPos(Object.assign({}, march, { st: 2 }), 1500), { x: 100, y: 200 });
 });
 
-test('presetName：无英雄回退「编队N」，不是「战斗N」', () => {
-  assert.equal(presetName(1), '编队1');
-  assert.equal(presetName(3), '编队3');
-  assert.equal(presetName(0), '编队0');
+test('presetName：无英雄回退「战斗N」', () => {
+  assert.equal(presetName(1), '战斗1');
+  assert.equal(presetName(3), '战斗3');
+  assert.equal(presetName(0), '战斗0');
 });

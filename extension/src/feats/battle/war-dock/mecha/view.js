@@ -394,7 +394,7 @@ export function renderInfoHtml(m, tab) {
         '当前无法出征',
         'Lv.' +
           (Number(m.level) || 0) +
-          ' · 部件不全或其他原因导致不可战；状态恢复前不参与预设出征/补位。',
+          ' · 部件不全或其他原因导致不可战；状态恢复前不参与战斗预设出征/补位。',
       ) +
       mechaInfoRows(m, false);
   }

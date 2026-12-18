@@ -48,7 +48,7 @@
 .badge svg { width: calc(var(--ms, 56px) * .214); height: calc(var(--ms, 56px) * .214); }
 .badge:empty { display: none; }
 .badge.march { background: #2f7fd6; color: #eaf5ff; }
-/* 预设队列多队列扇形角标：分布在图标右上扇区，溢出用文本胶囊 +N */
+/* 战斗预设多队列扇形角标：分布在图标右上扇区，溢出用文本胶囊 +N */
 .mfan { position: absolute; inset: 0; pointer-events: none; }
 .mfan .badge { pointer-events: auto; cursor: pointer; }
 .mfan .badge.march.fan { right: calc(var(--ms, 56px) * -.054); top: calc(var(--ms, 56px) * -.054); }
@@ -61,7 +61,7 @@
   font-size: calc(var(--ms, 56px) * .19); font-weight: 600; line-height: 1; white-space: nowrap;
 }
 .mecha.preset .disc { font-size: calc(var(--ms, 56px) * .3); }
-/* 预设队列编队编号：橙色圆底徽章 + 深棕数字，叠加在头像/「战」占位中心；
+/* 战斗预设编号：橙色圆底徽章 + 深棕数字，叠加在头像/「战」占位中心；
    暖金底与绿/黄/红进度环、深色头像底形成对比，深棕字在亮橙底上比橙字更醒目 */
 .mecha.preset .pnum {
   position: absolute; left: 50%; top: auto; bottom: calc(var(--ms, 56px) * .16);
@@ -83,7 +83,7 @@
 .mecha.preset.nohero .disc {
   align-items: start; padding-top: calc(var(--ms, 56px) * .04);
 }
-/* 预设队列缺口胶囊角标与右上扇形行军队列角标避让：缺口胶囊挪到右下（只挪缺口胶囊，别把其他文本角标也 stretch 到底部） */
+/* 战斗预设缺口胶囊角标与右上扇形行军队列角标避让：缺口胶囊挪到右下（只挪缺口胶囊，别把其他文本角标也 stretch 到底部） */
 .mecha.preset.marching > .badge.gap { right: calc(var(--ms, 56px) * -.08); top: auto; bottom: calc(var(--ms, 56px) * -.04); }
 /* 英雄不齐：头像去色压暗 + 环由 ringView 改中性灰（不占角标位；原因见悬停标题，点击提示并开补员计划） */
 .mecha.preset.hero-miss .disc { filter: grayscale(1) brightness(.62); }
@@ -500,11 +500,11 @@ html, body { margin: 0; background: #070f18; color: #dfeaf6; font: 13px/1.5 "Mic
   <h1>战备坞改版预览（未改代码）</h1>
   <p class="lead">样式取自线上 dock/view.js 的生产 STYLE；素材为本地预览资源。请确认以下设计口径，芯片弧形给出 A / B 两版。</p>
 
-  <div class="group"><h2>① 预设队列：行军状态提升为第四个统计格（坐标作为小字副行）</h2>
+  <div class="group"><h2>① 战斗预设：行军状态提升为第四个统计格（坐标作为小字副行）</h2>
     <div class="rowcards">
       <div class="cardwrap">
 <div class="pop">
-  <div class="hd"><span class="tt">预设队列 · 编队4</span><span class="pill info">行军中</span></div>
+  <div class="hd"><span class="tt">战斗预设 · 战斗4</span><span class="pill info">行军中</span></div>
   <div class="sub">行军 95 / 出征 95 · 无战损缺口</div>
   <div class="stats four">
     <div class="stat"><div class="k">行军</div><div class="v info">95</div></div>

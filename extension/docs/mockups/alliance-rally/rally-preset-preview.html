@@ -65,8 +65,8 @@
 #ar-preview .tag.q{background:rgba(227,192,122,.15);color:var(--warn)}
 </style>
 
-<h1>联盟集结 · 每目标出兵方式（单兵 / 编队1~8）设计预览</h1>
-<p class="sub">每行一个「编队」下拉：<strong>单兵</strong>（缺省，现状跟车）+ <strong>编队1~8</strong>（战斗预设整队参战）。
+<h1>联盟集结 · 每目标出兵方式（单兵 / 战斗1~8）设计预览</h1>
+<p class="sub">每行一个「编队」下拉：<strong>单兵</strong>（缺省，现状跟车）+ <strong>战斗1~8</strong>（战斗预设整队参战）。
 所有列压在一行：目标 · 编队 · 延迟 · 上限 · 今日 · ☑；320/360 下目标名省略、编队下拉收窄，不折行、无横向滚动。
 编队不可用（无兵 / 英雄全部外派）时跳过该目标的本次集结，今日已打不变。</p>
 
@@ -81,7 +81,7 @@
   <h2>配置键（扁平存档）</h2>
   <table>
     <tr><th>键</th><th>取值</th><th>缺省</th><th>说明</th></tr>
-    <tr><td><code>&lt;key&gt;Preset</code></td><td>0 = 单兵；1~8 = 战斗编队 N</td><td>0</td><td>逐目标独立设置，如 <code>warHammerPreset=3</code>；<code>toModuleCfg</code> 把值算进 targets[k].preset</td></tr>
+    <tr><td><code>&lt;key&gt;Preset</code></td><td>0 = 单兵；1~8 = 战斗预设 N</td><td>0</td><td>逐目标独立设置，如 <code>warHammerPreset=3</code>；<code>toModuleCfg</code> 把值算进 targets[k].preset</td></tr>
   </table>
   <h2>运行语义</h2>
   <ul>
@@ -120,7 +120,7 @@
   }
   function rowTitle(t){
     if(t.preset===0) return '单兵跟车：1 支最低级可派兵，无英雄 / 无军阵';
-    return '战斗编队 '+t.preset+' 整队参战（英雄随编队；当前无兵或英雄未归则跳过本次集结）';
+    return '战斗预设 '+t.preset+' 整队参战（英雄随编队；当前无兵或英雄未归则跳过本次集结）';
   }
   function simHTML(){
     if(!state.sim) return '';

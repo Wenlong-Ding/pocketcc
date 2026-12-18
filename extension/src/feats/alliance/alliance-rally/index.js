@@ -4,7 +4,7 @@
  * 事件驱动，无轮询：服务器推 12003（PUSH_ALLIANCE_Assembly_Created）
  *   → 按 itemId 在「集结目标目录」里查行（战锤 44 / 惧星 9100 / 难民营 12 / 雷达集结怪 94·95 / …）
  *   → 启用 + 有余位 + 家族闸门过 + 全局行军未满 → 延迟后按该目标的出兵方式发 1204 加入
- *     （缺省单兵跟随：最低级可派兵 ×1；配置了战斗编队 N 则整队参战，编队不可用则跳过本次、计数不加）。
+ *     （缺省单兵跟随：最低级可派兵 ×1；配置了战斗预设 N 则整队参战，战斗预设不可用则跳过本次、计数不加）。
  *
  * 目标清单来源（表驱动 + 自学习，不再手写；面板行集与 cfg.targets 都由 catalog() 给出）：
  *   ① 表反查 buildTableRows()：auto_hunt ⨝ MONSTER_GROUP，入选口径逐项对齐游戏 MonthCardController.getAutoHuntMonsterList ——
@@ -68,6 +68,7 @@ import { bus, EVT } from '../../../core/bus.js';
 import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { createSnapshotPool } from '../../../core/snapshot-pool.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import { CMD_PUSH_ASSEMBLY_CREATED, CMD_ASSEMBLY_JOIN } from './constants.js';
 
@@ -93,11 +94,11 @@ const JOINABLE_MARCH_TYPES = { [MARCH_TYPE_RALLY]: 8005, [MARCH_TYPE_SUPER_RALLY
 /** @type {number} MarchState.INIT：还在召集态才能加（游戏 joinAssemlby 的第一道闸） */
 const MARCH_STATE_INIT = 0;
 
-/** @type {number} 战斗预设编队数上限（PresetMarchController 默认 8 队） */
+/** @type {number} 战斗预设数上限（PresetMarchController 默认 8） */
 const PRESET_MAX = 8;
 
 /**
- * 出兵方式归一：0=单兵（缺省），1~8=战斗编队；非法值回落 0。
+ * 出兵方式归一：0=单兵（缺省），1~8=战斗预设；非法值回落 0。
  * @param {*} v 面板/存档值
  * @returns {number}
  */
@@ -107,13 +108,11 @@ function clampPreset(v) {
 }
 
 /**
- * 面板「编队」下拉选项：单兵 + 编队1~8（每目标独立选择）。
+ * 面板「战斗预设」下拉选项：单兵 + 战斗1~8（每目标独立选择）。
  * @returns {Array<{value:number,label:string}>}
  */
 function presetOptions() {
-  var out = [{ value: 0, label: '单兵' }];
-  for (var i = 1; i <= PRESET_MAX; i++) out.push({ value: i, label: '编队' + i });
-  return out;
+  return battlePresetOptions('单兵');
 }
 
 // ── WorldMapEntityType（游戏 WorldMapCommon 枚举的实证值）：家族闸门的判据身份 ────────────
@@ -1186,7 +1185,7 @@ function releaseSaveLatch(seq) {
 }
 
 /**
- * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 按目标出兵方式组兵（单兵 / 战斗编队）→ 发 1204。永不 reject。
+ * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 按目标出兵方式组兵（单兵 / 战斗预设）→ 发 1204。永不 reject。
  * 去重/到期剔除/一次性出池已由快照池兜住；这里的 expireTime 复查留作双保险（时钟漂移边界）。
  * @param {string} key 目标 key
  * @param {string} teamId 集结队伍 id
@@ -1211,7 +1210,7 @@ async function joinFlow(key, teamId, expireTime) {
   var preset = (cfg.targets[key] && cfg.targets[key].preset) | 0;
   var marchData;
   if (preset > 0) {
-    // 战斗编队整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
+    // 战斗预设整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
     marchData = new Battle().plan().preset(preset).adjust().build();
     if (!marchData.armyListNew.length) {
       log.info('preset has no army, abandon. target=%s;teamId=%s;preset=%d', key, teamId, preset);
@@ -1356,7 +1355,7 @@ function buildRallyRows() {
         key: r.key + 'Preset',
         options: presetOptions(),
         title:
-          '出兵方式：单兵=最低级可派兵×1（缺省）；编队1~8=战斗预设整队参战，无兵/英雄未归时跳过本次集结',
+          '出兵方式：单兵=最低级可派兵×1（缺省）；战斗1~8=按对应战斗预设整队参战，无兵/英雄未归时跳过本次集结',
       },
       delay: { key: r.key + 'DelaySec', min: 0, step: 1 },
       limit: {
@@ -1433,15 +1432,15 @@ reactor.register({
   },
   fields: [
     {
-      // 联盟集结目标紧凑表：一行六列（目标名 · 编队下拉 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
+      // 联盟集结目标紧凑表：一行六列（目标名 · 战斗预设下拉 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
       // 行集不再写死：rows 是 getter，每次渲染实时取 catalogRows()（表反查 + 12003 自学习），于是赛季新增/下线集结目标自动增减行。
       //   行子格元数据（min/step/zeroUnlimited）挂在 delay/limit 上，wire.js 数字委托按 rows 下探；
-      //   preset 下拉的选项由 buildRallyRows 给出（单兵 + 编队1~8），值写回扁平键 r.key+'Preset'；
+      //   preset 下拉的选项由 buildRallyRows 给出（单兵 + 战斗1~8），值写回扁平键 r.key+'Preset'；
       //   count 只读格的 data-fkey 接 r.count.get，refreshTexts 同路径下探。
       //   控件身份钉在每格的 key（而非行下标）上，所以目录重排/增删不会把已存值写到别的怪行上。
       type: 'rallygrid',
       key: 'rallyGrid',
-      cols: ['', '编队', '延迟', '上限', '今日', ''],
+      cols: ['', '战斗预设', '延迟', '上限', '今日', ''],
       get rows() {
         return buildRallyRows();
       },

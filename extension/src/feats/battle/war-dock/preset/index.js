@@ -1,7 +1,7 @@
 /**
- * 预设队列坞槽内容（kind=presetQueue）：投影、行军定位、补员计划与执行对账。
+ * 战斗预设坞槽内容（kind=presetQueue）：投影、行军定位、补员计划与执行对账。
  *
- * 只读 ACL：core/acl/preset-march 读战斗编队（_Armys/_HeroIds/_extraArmy），
+ * 只读 ACL：core/acl/preset-march 读战斗预设（_Armys/_HeroIds/_extraArmy），
  * mecha 行军账本提供全量行军（含无英雄/无机甲队伍），core/acl/army.availableMap 提供可派数。
  * 匹配：model.assignMarches 按「英雄门槛 + 兵种构成/军阵指纹」一对一分配；
  * 匹配到行军后环/缺口走战损口径（行军有效单位 / 预设出征数），机甲基数回加，
@@ -178,7 +178,7 @@ function mechaFightMap() {
   return out;
 }
 
-/** 战斗编队列表（一对一匹配需全表；异常返回空表）。 */
+/** 战斗预设列表（一对一匹配需全表；异常返回空表）。 */
 function listPresets() {
   try {
     var list = presetMarch.list();
@@ -220,7 +220,7 @@ function displayOf(st) {
 /** 槽元信息文案（坞内图标、配置页行、候选行共用）。 */
 function metaText(st) {
   var d = displayOf(st);
-  if (!(d.target > 0)) return '空编队';
+  if (!(d.target > 0)) return '空预设';
   var s =
     (d.marching ? '行军 ' : '可派 ') +
     d.covered +
@@ -384,7 +384,7 @@ export function createPreset(host) {
   }
 
   /**
-   * 预设队列槽投影（坞内图标/气泡/配置元信息共用）。
+   * 战斗预设槽投影（坞内图标/气泡/配置元信息共用）。
    * @param {object} slot 槽位
    * @param {{presets:object, marches:object[], available:object}} env beginRefresh 产物
    * @param {boolean} armyReady 兵种数据是否就绪
@@ -507,7 +507,7 @@ export function createPreset(host) {
     }
   }
 
-  /** 配置页添加器候选：全部战斗编队（未配置的编队也可添加，后续在游戏内配置）。 */
+  /** 配置页添加器候选：全部战斗预设（未配置的编队也可添加，后续在游戏内配置）。 */
   function candidates() {
     var out = [];
     try {
@@ -704,7 +704,7 @@ export function createPreset(host) {
     var fresh;
     try {
       if (!presetMarch.ready()) {
-        if (view) view.toast('预设编队数据未就绪，稍后再试');
+        if (view) view.toast('战斗预设数据未就绪，稍后再试');
         return;
       }
       var slot = null;
@@ -719,7 +719,7 @@ export function createPreset(host) {
       if (!ctxRef || !ctxRef.alive()) return;
       fresh = await readFreshPlan(slot, slots);
       if (!fresh) {
-        if (view) view.toast('编队未配置或未就绪');
+        if (view) view.toast('战斗预设未配置或未就绪');
         return;
       }
       if (!(fresh.plan.counters.gap > 0) && !(fresh.heroMissing > 0)) {

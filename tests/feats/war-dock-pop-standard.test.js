@@ -79,7 +79,7 @@ test('统一弹层：道具气泡可用/不可用/在途均为固定骨架，主
 
 test('统一弹层：多队列选择列表收入 .bd，底栏只留关闭', () => {
   const html = renderMarchChoiceHtml({
-    name: '编队2',
+    name: '战斗2',
     marches: [
       { id: 'm1', st: 1, tx: 10, ty: 20 },
       { id: 'm2', st: 3, tx: 30, ty: 40 },
