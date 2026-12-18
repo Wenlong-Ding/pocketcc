@@ -14,6 +14,8 @@ import { createLog } from './log.js';
 import { NS } from './constants.js';
 import { getUid } from './player.js';
 import { netApi } from './net.js';
+import { loopbackUrl, portFromConfig } from './dashcam-endpoint.js';
+import { redactJsonText } from './redact.js';
 
 /**
  * 录制器接口面具名导出（供 registry 走 ESM import，替代 window.pocketcc.netCollect 全局摸取）。
@@ -40,7 +42,7 @@ export let netCollectApi = null;
   var uid = 'anon';
   /** @type {number} 本次录制启动时刻（毫秒），供 dashcam 生成可读文件名 */
   var startTs = 0;
-  /** @type {object} 当前生效配置 { ingestUrl, flushSec } */
+  /** @type {object} 当前生效配置 { port, flushSec, note } */
   var cfg = {};
   /** @type {string[]} 待落盘的 NDJSON 行缓冲 */
   var pending = [];
@@ -52,6 +54,10 @@ export let netCollectApi = null;
   var MAX_LINES = 20000;
   /** @type {boolean} 溢出是否已告警（防刷屏，落一次盘后复位） */
   var overflowWarned = false;
+  /** @type {string} 续录凭据键：sessionStorage 刷新保留、关标签即清，天然按标签隔离 */
+  var RESUME_KEY = 'pocketcc.netRecord.resume';
+  /** @type {number} 续录窗口：最后一批落盘到此之内才复用原会话，超窗视为新录制 */
+  var RESUME_WINDOW_MS = 10 * 60 * 1000;
 
   /**
    * 取 net 底座（懒取；面板 apply 触发时通常已 install）
@@ -62,6 +68,42 @@ export let netCollectApi = null;
   }
 
   /**
+   * 读刷新前的续录凭据（sessionStorage；不可用/损坏一律当没有）。
+   * @returns {{sessionId:string, startTs:number, uid:string, last:number}|null}
+   */
+  function readResume() {
+    try {
+      var raw = window.sessionStorage.getItem(RESUME_KEY);
+      if (!raw) return null;
+      var r = JSON.parse(raw);
+      if (!r || typeof r.sessionId !== 'string' || !(r.startTs > 0) || !(r.last > 0)) return null;
+      return r;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * 记下当前会话凭据：刷新后 start() 据此续到同一会话、同一 .part 文件。
+   * 写失败（隐私模式/存储满）只影响续录能力，绝不影响录制。
+   */
+  function writeResume() {
+    try {
+      window.sessionStorage.setItem(
+        RESUME_KEY,
+        JSON.stringify({ sessionId: sessionId, startTs: startTs, uid: uid, last: Date.now() }),
+      );
+    } catch (e) {}
+  }
+
+  /** 清掉续录凭据（主动停止录制后不得再续）。 */
+  function clearResume() {
+    try {
+      window.sessionStorage.removeItem(RESUME_KEY);
+    } catch (e) {}
+  }
+
+  /**
    * net.stream 的 tap 回调：把一条 entry 序列化成一行 JSON 推入缓冲。
    * entry 由 net.js 构造（含 data/raw 快照，池化对象已拷贝），此处只读不改。
    * @param {object} e 采集条目 {dir,cmd,name,data,raw,ts,seq,rt}
@@ -69,7 +111,7 @@ export let netCollectApi = null;
   function onEntry(e) {
     var line;
     try {
-      line = JSON.stringify(e);
+      line = redactJsonText(JSON.stringify(e));
     } catch (err) {
       return;
     } // 循环引用等极端载荷：丢弃该条，不阻断
@@ -113,7 +155,9 @@ export let netCollectApi = null;
           __ns: NS,
           dir: 'main->bridge',
           op: 'dashcam-flush',
-          url: cfg.ingestUrl,
+          port: cfg.port,
+          // 兼容老壳：老 bridge/background 只认 url，新壳只认 port（后台最终只取 loopback 端口）
+          url: loopbackUrl(cfg.port, 'ingest'),
           session: sessionId,
           ndjson: ndjson,
           uid: uid,
@@ -123,15 +167,16 @@ export let netCollectApi = null;
         },
         '*',
       );
-      log.debug('flush %d lines%s -> %s', n, done ? ' [done]' : '', cfg.ingestUrl);
+      log.debug('flush %d lines%s -> 127.0.0.1:%d', n, done ? ' [done]' : '', cfg.port);
     } catch (err) {
       log.warn('flush postMessage failed, dropped %d lines.', n, err);
     }
+    if (recording) writeResume(); // 刷新后续录的依据：最后一批送达时刻
   }
 
   /**
    * 开始录制。幂等：已在录制则按新配置刷新转发地址/间隔/note。
-   * @param {object} config { enabled, ingestUrl, flushSec, note, ... }
+   * @param {object} config { enabled, port, flushSec, note, ... }
    * @returns {boolean} 是否已进入录制态
    */
   function start(config) {
@@ -150,8 +195,16 @@ export let netCollectApi = null;
     }
     applyConfig(config);
     uid = getUid() || 'anon';
-    startTs = Date.now();
-    sessionId = uid + '-' + startTs;
+    var resume = readResume();
+    if (resume && resume.uid === uid && Date.now() - resume.last <= RESUME_WINDOW_MS) {
+      // 刷新/页面重载：沿用原会话身份，dashcam 侧据此续写同一个 .part（跨天仍由服务端自动分段）
+      sessionId = resume.sessionId;
+      startTs = resume.startTs;
+    } else {
+      startTs = Date.now();
+      sessionId = uid + '-' + startTs;
+    }
+    writeResume();
     // 全量常开：filter 恒真（心跳已在 net.recordInbound/recordSend 首行滤除）
     unstream = net
       .stream()
@@ -168,9 +221,9 @@ export let netCollectApi = null;
     recording = true;
     restartTimer();
     log.info(
-      'recording started. session=%s url=%s flushSec=%d note=%s',
+      'recording started. session=%s port=%d flushSec=%d note=%s',
       sessionId,
-      cfg.ingestUrl,
+      cfg.port,
       cfg.flushSec,
       cfg.note || '-',
     );
@@ -178,13 +231,13 @@ export let netCollectApi = null;
   }
 
   /**
-   * 刷新转发地址、落盘间隔与预填标签 note；重开定时器（flushSec 可能变了）。
+   * 刷新转发端口、落盘间隔与预填标签 note；重开定时器（flushSec 可能变了）。
    * 仅在 recording=true 时被 start 的幂等分支或面板热更调用。
    * @param {object} config
    */
   function applyConfig(config) {
     cfg = {
-      ingestUrl: (config && config.ingestUrl) || 'http://127.0.0.1:7391/ingest',
+      port: portFromConfig(config, 'ingestUrl'),
       flushSec:
         config && typeof config.flushSec === 'number' && config.flushSec > 0 ? config.flushSec : 2,
       note: config && typeof config.note === 'string' ? config.note.trim() : '',
@@ -211,6 +264,7 @@ export let netCollectApi = null;
   function stop() {
     if (!recording) return false;
     recording = false;
+    clearResume(); // 主动停止 = 本次录音结束，刷新后绝不自作主张续上
     if (timer) {
       clearInterval(timer);
       timer = null;
@@ -235,6 +289,17 @@ export let netCollectApi = null;
   function isRecording() {
     return recording;
   }
+
+  /**
+   * 页面卸载（刷新/跳转/壳重载）前抢救最后一批缓冲：
+   * postMessage→bridge→background 链路不依赖页面继续存活，尽力把 ≤flushSec 的尾巴送出；
+   * 刷新后 start() 凭 sessionStorage 凭据续写同一会话，旧 .part 不再等 3 分钟空闲定稿。
+   */
+  window.addEventListener('pagehide', function () {
+    if (!recording) return;
+    writeResume();
+    flush(false);
+  });
 
   /** 对外接口面，挂到 window.pocketcc.netCollect */
   var api = {

@@ -2,16 +2,16 @@
  * core/march.js —— 行军统一抽象（行为/聚合层）
  *
  * 职责边界（铁律）：
- *   - 屏蔽各 feat 对「本人行军」数据结构/协议的零散获取：取列表(856)、名额(UserData)、发/撤/加速(902/904/920)、
+ *   - 屏蔽各 feat 对「本人行军」数据结构/协议的零散获取：取列表(856)、名额(UserData)、发/撤/加速(902/1205/904/920)、
  *     生命周期(10019) 统一收口于此，feat 只消费归一化 March + 调模块动词。
  *   - marchType 一律「外部传入」：不同活动类型各异（3 普通田/26 机械田/35 发射井/298 SOW/18 机甲/180 寻宝/
  *     13 攻玩家城…），且跨服漂移（quick-attack/imperial-decree 的 marchApi.resolve）属各 feat 业务，
  *     march.js 不解读、不换算、不代理 type 语义，仅把它当 902 body 的一个透传字段。
- *   - 纯数据 March：不持方法/闭包，可自由序列化与单测；一切动作走模块动词（march.attack/pickUp/recall/speedUp）。
+ *   - 纯数据 March：不持方法/闭包，可自由序列化与单测；一切动作走模块动词（march.attack/defend/pickUp/recall/speedUp）。
  *   - 生命周期 = 全局单点常驻订阅 net.10019（非 ctx 级、非引用计数）→ 边沿检测 → 内部复播。
  *     代价（已接受）：feat 暂停仍会收到复播 → 回调内必须自判 alive；按 m.type 过滤/节流仍是 feat 策略。
  *
- * ACL 边界：本模块只含「线协议常量」（cmd 号 856/902/904/920/10019、加速道具 itemId 与 NMarchState 语义数值），
+ * ACL 边界：本模块只含「线协议常量」（cmd 号 856/902/1205/904/920/10019、加速道具 itemId 与 NMarchState 语义数值），
  *   这些是稳定的服务器契约常量、非游戏 bundle 符号名，故就近定义；游戏 bundle 符号名仍收口在 game-api.js SYM。
  */
 import { createLog } from './log.js';
@@ -19,6 +19,7 @@ import { bus } from './bus.js';
 import { gameData } from './game-api.js';
 import { netApi } from './net.js';
 import { parseData } from './util.js';
+import { waitMarchRhythm } from './march-rhythm.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=MARCH） */
 const log = createLog('MARCH');
@@ -28,6 +29,8 @@ const log = createLog('MARCH');
 const CMD_GET_ALL_MY_MARCH_INFO = 856;
 /** @type {number} RequestId.MARCH_WORLD_POINT：世界地图行军（发） */
 const CMD_MARCH_WORLD_POINT = 902;
+/** @type {number} RequestId.ALLIANCE_Defend：同盟增援（城市/盟友基地；marchType=ALLIANCE_REINFORCE 6） */
+const CMD_ALLIANCE_DEFEND = 1205;
 /** @type {number} RequestId.RECALL_MARCH：撤回单条行军（{marchId}） */
 const CMD_RECALL_MARCH = 904;
 /** @type {number} ResponseId.USER_MARCH_INFO：本人行军状态推送（生命周期唤醒源） */
@@ -89,6 +92,18 @@ function firstTime() {
   return 0;
 }
 
+/** 取第一个可解析有限数值（不截断、保留小数）：gatherspeed/last_storage 下发的是字符串浮点
+ *  （"62.0" / "0.0220554"），firstNum 的 |0 会把机械田速率截成 0，故单独一档。 */
+function firstFloat() {
+  for (var i = 0; i < arguments.length; i++) {
+    var v = arguments[i];
+    if (v == null || v === '') continue;
+    var n = Number(v);
+    if (isFinite(n)) return n;
+  }
+  return 0;
+}
+
 /** net 缺失时的降级 Ret（无 Ret 类可用） */
 function fallbackRet() {
   return { ok: false, code: NOT_SENT, data: null };
@@ -121,9 +136,15 @@ function isOccupying(m) {
  *     普通资源田 4 / 要塞遗迹 6 级田 38）。采集行军「是不是遗迹田」的硬判据，不依赖 RESOURCE 表是否就绪；
  *   - 时刻：marchStartTime/marchArrive/returnArriveTime（服务器 epoch 秒）嵌套 marchInfo.* 优先 → 摊平顶层，
  *     供「剩余行军时间/加速后到达点/腾位打点」直接读，无需再各自摸 raw 的两条路径（856/10019 均嵌在 marchInfo 下）。
+ *   - 采集三字段（856/10019 的 marchInfo 内，marchType=3 资源田 / 26 机械田实证均带）：
+ *     gatherStartTime=采集起点 epoch 秒（0=未开始采）；gatherSpeed=采集速率（个/秒，字符串浮点）；
+ *     gatherCap=本次采集上限（下发键名 last_storage）。**last_storage 名为「上次存储」但实测语义是上限而非已采量**：
+ *     4 条真机行军全部满足 returnStartTime − gatherStartTime ≈ gatherCap / gatherSpeed
+ *     （悬赏单兵 74490/62=1202s；机械田 812/0.0220554=36817s）。已采量由调用方本地推算
+ *     min(gatherCap, (now − gatherStartTime) × gatherSpeed)——与游戏田详情面板「采集量 X/Y」同源算法，无需等推送。
  * type 仅透传展示，march.js 不解读、不做漂移。永不抛异常，非法输入回 null。
  * @param {object} rawEntry 856 条目 / 10019 推送体 / mapData.marches 摊平条目
- * @returns {object|null} March = {id:str,type,state,stateName,isOccupying,target:{x,y,itemId,targetType},marchStartTime,marchArrive,returnArriveTime,raw}
+ * @returns {object|null} March = {id:str,type,state,stateName,isOccupying,target:{x,y,itemId,targetType},marchStartTime,marchArrive,returnArriveTime,gatherStartTime,gatherSpeed,gatherCap,raw}
  */
 function decode(rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object') return null;
@@ -160,6 +181,10 @@ function decode(rawEntry) {
   var marchStartTime = firstTime(timeSrc.marchStartTime, rawEntry.marchStartTime);
   var marchArrive = firstTime(timeSrc.marchArrive, rawEntry.marchArrive);
   var returnArriveTime = firstTime(timeSrc.returnArriveTime, rawEntry.returnArriveTime);
+  // 采集三字段：语义与坑见 decode 头注释（last_storage=上限非已采量）
+  var gatherStartTime = firstTime(timeSrc.gatherStartTime, rawEntry.gatherStartTime);
+  var gatherSpeed = firstFloat(timeSrc.gatherspeed, rawEntry.gatherspeed);
+  var gatherCap = firstFloat(timeSrc.last_storage, rawEntry.last_storage);
   return {
     id: id,
     type: type,
@@ -170,6 +195,9 @@ function decode(rawEntry) {
     marchStartTime: marchStartTime,
     marchArrive: marchArrive,
     returnArriveTime: returnArriveTime,
+    gatherStartTime: gatherStartTime,
+    gatherSpeed: gatherSpeed,
+    gatherCap: gatherCap,
     raw: rawEntry,
   };
 }
@@ -221,15 +249,18 @@ function _fetch() {
 
 /**
  * 取本人全部行军（归一化 March[]，视口无关，Home 亦全量）。唯一对外读入口。
- * @param {{cache?:boolean}} [opt] 默认 false：每次打权威 856（写决策类逐事件用），成功后 write-through 喂快照；
- *   {cache:true}：读内存快照（供热路径 floatcar），冷启动/超 TTL 时 await 一次刷新播种，稳态零网络、由常驻 10019 边沿实时维护。
- * 失败（net 缺/超时/结构异常）默认路回 []（调用方「未知不拦」；需区分读不到 vs 确认空用内部 _fetch()）。
- * @returns {Promise<object[]>} March[]
+ * @param {{cache?:boolean, probe?:boolean}} [opt] 默认 false：每次打权威 856（写决策类逐事件用），成功后 write-through 喂快照；
+ *   {cache:true}：读内存快照（供热路径 floatcar），冷启动/超 TTL 时 await 一次刷新播种，稳态零网络、由常驻 10019 边沿实时维护；
+ *   {probe:true}：返回 {ok, list}——ok=false 表示 856「读不到」（net 缺/超时/被拒/结构异常），
+ *   供对账类调用方防「把读不到当空表、误摘本地账本」；普通调用方仍拿裸数组（未知不拦）。
+ * 失败（net 缺/超时/结构异常）默认路回 []。
+ * @returns {Promise<object[]|{ok:boolean,list:object[]}>} March[]（probe 时 {ok,list}）
  */
 async function list(opt) {
   if (opt && opt.cache === true) return _cached();
   var fresh = await _fetch();
   _seed(fresh); // write-through：仅成功（fresh!==null）时替换快照，失败保留旧快照
+  if (opt && opt.probe === true) return { ok: fresh !== null, list: fresh || [] };
   return fresh || [];
 }
 
@@ -292,11 +323,55 @@ async function attack(opt) {
   };
   var n = net();
   if (!n) return fallbackRet();
+  // 行军节奏闸（跨 feat 单一时钟，见 core/march-rhythm.js）：距最后一发真上线的 855 不足 SKIN_MARCH_GAP_MS 就补足再发。
+  // 这条 clock 不区分是谁发的 855（dashcam 20261129T134607：quick-attack 相位 C 19.56s 发 855，本函数 20.84s 发打野 902
+  // 间距 1.28s 被拒 march_time_control_info001）。等待期间别人可能已发走在途闸，故醒来后重查 isSending。
+  var waited = await waitMarchRhythm();
+  if (waited > 0) log.debug('902 rhythm wait. wait=%dms;x=%s;y=%s', waited, target.x, target.y);
   if (n.isSending(CMD_MARCH_WORLD_POINT)) return notSentRet();
   try {
     return await n.send(CMD_MARCH_WORLD_POINT, body);
   } catch (err) {
     log.warn('902 send error. x=%s;y=%s', target.x, target.y, err);
+    return notSentRet();
+  }
+}
+
+/**
+ * 发一条同盟增援行军（1205 ALLIANCE_Defend）。
+ * 报文形态逐键对齐 dashcam 实证（20261108T180936-普通无双 seq=2702，应答 s=0）：
+ *   {marchType,x,y,armyList,armyListNew,heroList,trapList,formation:0,formationV2}
+ *   —— **无 break 键**、**无 extraArmy 键**（extraArmy 仅在非空时附加；游戏 RealNBattleModel.start_PVP_AllianceAssistance
+ *   也是 `o && (t.extraArmy = o)` 的条件式附加）。armyList 与 armyListNew 同引用同内容（两份都发）。
+ * marchType 由调用方备好后传入（同盟玩家城=ALLIANCE_REINFORCE(6)）；与 attack 一样不解读 type 语义。
+ * @param {{marchType:number, target:{x:number,y:number}, data:object}} opt 行军参数（data 为 Battle().build() 的 MarchData）
+ * @returns {Promise<object>} net.Ret（异常/在途回落 code=NOT_SENT）
+ */
+async function defend(opt) {
+  opt = opt || {};
+  var d = opt.data || {};
+  var target = opt.target || {};
+  var body = {
+    marchType: opt.marchType,
+    x: target.x,
+    y: target.y,
+    armyList: d.armyListNew,
+    armyListNew: d.armyListNew,
+    heroList: d.heroList,
+    trapList: d.trapList,
+    formation: 0,
+    formationV2: d.formationV2,
+  };
+  // 条件式附加（与游戏 RealNBattleModel 同判据）：空对象/缺 armyId 一律不带键，避免多发一个游戏从不发的空 extraArmy。
+  var extra = d.extraArmy;
+  if (extra && extra.armyId && (extra.armyNum | 0) > 0) body.extraArmy = extra;
+  var n = net();
+  if (!n) return fallbackRet();
+  if (n.isSending(CMD_ALLIANCE_DEFEND)) return notSentRet();
+  try {
+    return await n.send(CMD_ALLIANCE_DEFEND, body);
+  } catch (err) {
+    log.warn('1205 defend error. x=%s;y=%s', target.x, target.y, err);
     return notSentRet();
   }
 }
@@ -322,6 +397,9 @@ async function pickUp(opt) {
   var y = t.y != null ? t.y : t.pointY;
   var n = net();
   if (!n) return fallbackRet();
+  // 与 attack 同过节奏闸：pickUp 也是 902（服务器限流与 marchType 无关）；不内置 isSending 的约定不变。
+  var waited = await waitMarchRhythm();
+  if (waited > 0) log.debug('902 pickUp rhythm wait. wait=%dms;x=%s;y=%s', waited, x, y);
   var body;
   if (opt.ext) {
     body = {
@@ -549,6 +627,7 @@ export const march = {
   freeSlots,
   canMarch,
   attack,
+  defend,
   pickUp,
   recall,
   speedUp,

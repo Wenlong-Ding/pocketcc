@@ -57,6 +57,8 @@ const { uidType } = await import('../../../extension/src/core/ui/field-types/uid
 const { tripickType } = await import('../../../extension/src/core/ui/field-types/tripick.js');
 const { ctrlrowType } = await import('../../../extension/src/core/ui/field-types/ctrlrow.js');
 const { rallygridType } = await import('../../../extension/src/core/ui/field-types/rallygrid.js');
+const { dockslotsType, pickItemHTML } =
+  await import('../../../extension/src/core/ui/field-types/dockslots.js');
 const { baseCtx, assembleCtx } = await import('../../../extension/src/core/ui/field-types/ctx.js');
 const { findFieldOwner } = await import('../../../extension/src/core/ui/dom.js');
 const { buildFieldsHTML, refreshFieldBox } =
@@ -389,12 +391,18 @@ function hlEl(hkey, idx, part, props = {}) {
 }
 const hlEv = (sel) => huntlistType.events.find((e) => e.sel === sel);
 
-test('huntlist events 声明：三路 change（chk/sel/n）', () => {
-  assert.equal(huntlistType.events.length, 3);
-  assert.ok(huntlistType.events.every((e) => e.on === 'change'));
-  assert.equal(hlEv('.pc-hlchk').sel, '.pc-hlchk');
-  assert.equal(hlEv('.pc-hlsel').sel, '.pc-hlsel');
-  assert.equal(hlEv('.pc-hln').sel, '.pc-hln');
+test('huntlist events 声明：三路 change（chk/sel/n）+ 两路 click（lvbtn/lvact）', () => {
+  assert.equal(huntlistType.events.length, 5);
+  const changes = huntlistType.events.filter((e) => e.on === 'change');
+  assert.deepEqual(
+    changes.map((e) => e.sel),
+    ['.pc-hlchk', '.pc-hlsel', '.pc-hln'],
+  );
+  const clicks = huntlistType.events.filter((e) => e.on === 'click');
+  assert.deepEqual(
+    clicks.map((e) => e.sel),
+    ['.pc-lvbtn', '[data-lvact]'],
+  );
 });
 
 test('huntlist catalog 对齐：乱序保留已存值 / 补缺行 / 剔已删行', () => {
@@ -855,8 +863,8 @@ test('multiopts options 函数形式 + 数组初始化：全选现扫 cfg / c[ke
   assert.deepEqual(ctx.c.opts, [5, 6]);
 });
 
-// ───────────── minerules 事件级 dispatch（T3：change 不重刷 / ★再点=不限 / 加行关总开关） ─────────────
-// 矿种/等级 change 即落盘（原生 select 自持选中态，不 refresh）；★点选/增删是结构或视觉变化，整块重刷。
+// ───────────── minerules 事件级 dispatch（T3：change 不重刷 / 星级也是下拉 / 加行关总开关） ─────────────
+// 矿种/等级/星级 change 即落盘（原生 select 自持选中态，不 refresh）；增删行是结构变化，整块重刷。
 const MR_FD = {
   key: 'mrules',
   options: [
@@ -898,18 +906,6 @@ function mrEl(idx, part, value) {
     closest: (sel) => (sel === '.pc-mrrow[data-idx]' ? { dataset: { idx: String(idx) } } : null),
   };
 }
-/** ★ stub：closest('.pc-mrstar') 返回自身（带 data-star），行下标靠 .pc-mrrow[data-idx] */
-function mrStar(idx, s) {
-  const star = {
-    dataset: { star: String(s) },
-    closest: (sel) => {
-      if (sel === '.pc-mrstar') return star;
-      if (sel === '.pc-mrrow[data-idx]') return { dataset: { idx: String(idx) } };
-      return null;
-    },
-  };
-  return star;
-}
 function mrButton(kind, idx) {
   const btn = {
     closest: (sel) => {
@@ -923,20 +919,22 @@ function mrButton(kind, idx) {
 }
 const mrEv = (on) => minerulesType.events.find((e) => e.on === on);
 
-test('minerules events 声明：change(mrsel) + click(star/增删)', () => {
+test('minerules events 声明：change(mrsel) + click(增删)', () => {
   assert.equal(minerulesType.events.length, 2);
   assert.equal(mrEv('change').sel, '.pc-mrsel');
-  assert.equal(mrEv('click').sel, '.pc-mrstar,.pc-mrdel,.pc-mradd');
+  assert.equal(mrEv('click').sel, '.pc-mrdel,.pc-mradd');
 });
 
-test('minerules 矿种/等级 change：按 data-part 写维度 + commit 一次，不 refresh', () => {
+test('minerules 矿种/等级/星级 change：按 data-part 写维度 + commit 一次，不 refresh', () => {
   const list = [{ type: 0, level: 1, star: 0 }];
   const { ctx, calls } = mrCtx(list);
   mrEv('change').run({ target: mrEl(0, 'type', '2') }, ctx);
   assert.equal(list[0].type, 2);
   mrEv('change').run({ target: mrEl(0, 'level', '3') }, ctx);
   assert.equal(list[0].level, 3);
-  assert.equal(calls.commit, 2);
+  mrEv('change').run({ target: mrEl(0, 'star', '4') }, ctx);
+  assert.equal(list[0].star, 4);
+  assert.equal(calls.commit, 3);
   assert.equal(calls.refresh, 0);
 });
 
@@ -947,15 +945,17 @@ test('minerules change 非法值归 0（parseInt||0）', () => {
   assert.equal(list[0].type, 0);
 });
 
-test('minerules ★点选：点亮 / 再点当前星=不限（toggle）+ refresh + commit', () => {
+test('minerules 星级 change：选具体星/不限 都直写 star，不走 toggle', () => {
   const list = [{ type: 1, level: 1, star: 0 }];
   const { ctx, calls } = mrCtx(list);
-  mrEv('click').run({ target: mrStar(0, 3) }, ctx);
+  mrEv('change').run({ target: mrEl(0, 'star', '3') }, ctx);
   assert.equal(list[0].star, 3);
-  mrEv('click').run({ target: mrStar(0, 3) }, ctx); // 再点当前星
+  mrEv('change').run({ target: mrEl(0, 'star', '3') }, ctx); // 重复选同值仍直写，不做 toggle
+  assert.equal(list[0].star, 3);
+  mrEv('change').run({ target: mrEl(0, 'star', '0') }, ctx); // 0=不限
   assert.equal(list[0].star, 0);
-  assert.equal(calls.refresh, 2);
-  assert.equal(calls.commit, 2);
+  assert.equal(calls.commit, 3);
+  assert.equal(calls.refresh, 0);
 });
 
 test('minerules 增行：默认矿种=第一个真实值/等级=最高/星=最高 + 关总开关 + syncChecks', () => {
@@ -1371,6 +1371,14 @@ test('number change：钳制到 min + 回写控件值 + commit', () => {
   assert.equal(ctx.c.n, 5);
   assert.equal(input.value, 5);
   assert.equal(calls.commit, 1);
+});
+
+test('number change：钳制到 max（端口等有上限字段）', () => {
+  const input = { value: '70000' };
+  const { ctx } = numCtx({ key: 'n', min: 1, max: 65535 }, { n: 7391 });
+  numEv().run({ target: input }, ctx);
+  assert.equal(ctx.c.n, 65535);
+  assert.equal(input.value, 65535);
 });
 
 test('number change：非法值回落 defaults', () => {
@@ -1840,12 +1848,26 @@ function rgCtx(rows, c, defaults) {
   };
 }
 
-test('rallygrid events 声明：rgin change / rgchk click+change / rgdel click', () => {
-  assert.equal(rallygridType.events.length, 4);
+test('rallygrid events 声明：rgin change / rgsel change / rgchk click+change / rgdel click', () => {
+  assert.equal(rallygridType.events.length, 5);
   assert.equal(rgEv('change', '.pc-rgin').sel, '.pc-rgin');
+  assert.equal(rgEv('change', '.pc-rgsel').sel, '.pc-rgsel');
   assert.equal(rgEv('click', '.pc-rgchk').sel, '.pc-rgchk');
   assert.equal(rgEv('change', '.pc-rgchk').sel, '.pc-rgchk');
   assert.equal(rgEv('click', '.pc-rgdel').sel, '.pc-rgdel');
+});
+
+test('rallygrid rgsel change：编队值 0~8 写回 + 越界回落单兵 + commit', () => {
+  const calls = { commit: 0 };
+  const ctx = { c: { p: 0 }, fd: { key: 'grid' }, commit: () => calls.commit++ };
+  const ev = rgEv('change', '.pc-rgsel');
+  ev.run({ target: { value: '3', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 3);
+  ev.run({ target: { value: '9', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 0);
+  ev.run({ target: { value: '', dataset: { key: 'p' } } }, ctx);
+  assert.equal(ctx.c.p, 0);
+  assert.equal(calls.commit, 3);
 });
 
 test('rallygrid rgin change：delay 整数解析 + min 钳制负值 + commit', () => {
@@ -2340,4 +2362,279 @@ test('queueskillsType：展开态跨 rebuild 恢复（assemble 直接展开+重�
   assert.ok(imgs.length >= 2); // 头像 + 技能图占位
   assert.equal(imgs[0].hidden, true);
   assert.equal(imgs[0].src, '');
+});
+
+// ───────────── dockslots：圆形图标网格（点选详情 + 角标 × + 圆形添加入口） ─────────────
+test('dockslots 计数与添加入口：无 fd.max 不限槽、配置 fd.max 时满额隐藏 +', () => {
+  const fdBase = {
+    label: '坞槽',
+    mechaList: () => [],
+    troopList: () => [],
+    metaOf: () => '',
+    ringOf: () => ({ cur: 0, goal: 0, tone: 'off' }),
+  };
+  const arr = Array.from({ length: 6 }, (_, i) => ({
+    id: 's' + (i + 1),
+    kind: 'mecha',
+    ref: 11 + i,
+    enabled: true,
+    target: 0,
+  }));
+  const unlimited = dockslotsType.render(arr, fdBase);
+  assert.match(unlimited, /坞槽（6）</);
+  assert.match(unlimited, /class="pc-daddslot"/);
+  assert.doesNotMatch(unlimited, /坞槽（6\/6）/);
+  // goal=0（未设目标）画空环，不冒充达标
+  assert.match(unlimited, /--dp:0%/);
+  const capped = dockslotsType.render(arr, { ...fdBase, max: 6 });
+  assert.match(capped, /坞槽（6\/6）</);
+  assert.equal(capped.includes('pc-daddslot'), false);
+});
+
+test('dockslots 图标与详情：序号角标、圆形 ×、无更换；选中槽展开目标编辑', () => {
+  // 每次渲染候选/显示索引只投影一次（逐槽重复调 troopList 会放大成全表扫描 → 点选卡顿）
+  let mechaCalls = 0;
+  let troopCalls = 0;
+  const fd = {
+    label: '坞槽',
+    mechaList: () => {
+      mechaCalls++;
+      return [{ ref: 11, name: '猛虎机甲', level: 30, iconPath: 'mecha/11' }];
+    },
+    troopList: () => {
+      troopCalls++;
+      return [
+        { ref: 10101, name: '轻步兵', level: 100, iconPath: 'army/10101', type: 101, combat: 80 },
+      ];
+    },
+    metaOf: (s) => (s.kind === 'mecha' ? '可战' : ''),
+    ringOf: (s) =>
+      s.kind === 'mecha' ? { cur: 1, goal: 1, tone: 'ok' } : { cur: 80, goal: 100, tone: 'warn' },
+  };
+  const html = dockslotsType.render(
+    [
+      { id: 's1', kind: 'mecha', ref: 11, enabled: true, target: 0 },
+      { id: 's2', kind: 'troop', ref: 10101, enabled: true, target: 80 },
+    ],
+    fd,
+  );
+  // 每个槽：圆形图标 + 序号角标 + 圆形 ×；不再有「更换」
+  assert.match(html, /class="pc-dslotwrap sel" data-skey="s1"/);
+  assert.match(html, /class="pc-dnum">1</);
+  assert.match(html, /class="pc-dnum">2</);
+  assert.match(html, /class="pc-dxdot"/);
+  assert.match(html, /aria-label="移除「猛虎机甲」"/);
+  assert.equal(html.includes('更换'), false);
+  // 选中槽详情：名称/类型/等级/序号 + 机甲状态；兵种槽不在详情里
+  assert.match(html, /class="pc-dname">猛虎机甲</);
+  assert.match(html, /class="pc-dsub">机甲 · Lv30 · 分组1 · 1号槽</);
+  assert.match(html, /class="pc-dstatrow"><span>可战<\/span>/);
+  assert.equal(html.includes('拥有目标'), false);
+  // 兵种槽仍在网格中，aria-label 带序号
+  assert.match(html, /aria-label="轻步兵，2号槽位"/);
+  // 图标占位保留 bundle 路径（hydration 前显示首字）
+  assert.match(html, /data-ipath="mecha\/11">猛</);
+  assert.equal(mechaCalls, 1);
+  assert.equal(troopCalls, 1);
+});
+
+test('dockslots 选中兵种：可战/目标/缺口 + 目标步进与 0 清除；空列表给添加提示', () => {
+  const fd = {
+    label: '坞槽',
+    mechaList: () => [],
+    troopList: () => [
+      { ref: 10101, name: '轻步兵', level: 100, iconPath: '', type: 101, combat: 80 },
+    ],
+    metaOf: () => '',
+    ringOf: () => ({ cur: 80, goal: 100, tone: 'warn' }),
+  };
+  const html = dockslotsType.render(
+    [{ id: 's1', kind: 'troop', ref: 10101, enabled: false, target: 100 }],
+    fd,
+  );
+  assert.match(html, /可战 <b>80<\/b>/);
+  assert.match(html, /目标 <b>100<\/b>/);
+  assert.match(html, /缺 20/);
+  assert.match(html, /class="pc-dtarget" min="0" step="10" value="100"/);
+  assert.match(html, /data-dq="cur">用当前</);
+  assert.match(html, /data-dq="zero">清除</);
+  // 启用勾选已移除：槽位恒启用（enabled:false 也不显示停用态）
+  assert.equal(html.includes('pc-don'), false);
+  assert.equal(html.includes('已停用'), false);
+  assert.equal(html.includes('pc-dslotwrap off'), false);
+
+  const empty = dockslotsType.render([], fd);
+  assert.match(empty, /还没有坞槽，点分组里的 \+ 添加第一个/);
+  assert.match(empty, /pc-daddslot/);
+});
+
+test('dockslots 分组候选：groups 只取一次，显示索引与添加器共用', () => {
+  let groupCalls = 0;
+  let legacyCalls = 0;
+  const fd = {
+    label: '坞槽',
+    groups: () => {
+      groupCalls++;
+      return [
+        {
+          key: 'mecha',
+          label: '机甲',
+          items: [{ kind: 'mecha', ref: 11, name: '猛虎机甲', level: 30, iconPath: '' }],
+        },
+        {
+          key: 'land',
+          label: '陆军',
+          items: [
+            {
+              kind: 'troop',
+              ref: 10101,
+              name: '轻步兵',
+              level: 100,
+              iconPath: '',
+              type: 101,
+              combat: 80,
+            },
+          ],
+        },
+      ];
+    },
+    mechaList: () => {
+      legacyCalls++;
+      return [];
+    },
+    troopList: () => {
+      legacyCalls++;
+      return [];
+    },
+    metaOf: () => '',
+    ringOf: () => ({ cur: 1, goal: 1, tone: 'ok' }),
+  };
+  const html = dockslotsType.render(
+    [
+      { id: 's1', kind: 'mecha', ref: 11, enabled: true, target: 0 },
+      { id: 's2', kind: 'troop', ref: 10101, enabled: true, target: 0 },
+    ],
+    fd,
+  );
+  assert.match(html, /猛虎机甲/);
+  assert.match(html, /轻步兵/);
+  assert.equal(groupCalls, 1);
+  assert.equal(legacyCalls, 0);
+});
+
+test('dockslots 候选行模板：等级与名称同为正文样式（不被整体转义），人数弱化、名称转义', () => {
+  const card = pickItemHTML(
+    't10101',
+    { name: '轻<步>兵', level: 97, combat: 2, iconPath: 'image/unit/a.png' },
+    false,
+  );
+  assert.match(card, /<span class="pc-dlv">Lv97<\/span>/); // 曾整体 escAttr 成可见的 "<span …"
+  assert.match(card, /<span class="pc-dsep">·<\/span><span class="pc-dcmb">2<\/span>/);
+  assert.doesNotMatch(card, /&lt;span/);
+  assert.match(card, /轻&lt;步&gt;兵/); // 名称仍然转义
+  assert.match(card, /class="pc-dcheck">\+</);
+
+  const used = pickItemHTML('t1', { name: '甲坦克', level: 0, combat: null, iconPath: '' }, true);
+  assert.doesNotMatch(used, /pc-dlv|pc-dsep|pc-dcmb/); // 无等级/人数时不留空片段
+  assert.match(used, /pc-dpickused/);
+  assert.match(used, /class="pc-dtag">已占</);
+});
+
+test('dockslots 道具类槽位：护盾 src 区分同号道具/特技，详情给手动使用说明', () => {
+  const fd = {
+    label: '坞槽',
+    groups: () => [
+      {
+        key: 'shield',
+        label: '护盾',
+        items: [
+          { kind: 'shield', src: 'item', ref: 30001, name: '道具盾甲', level: 0, iconPath: '' },
+          { kind: 'shield', src: 'skill', ref: 30001, name: '能量罩乙', level: 0, iconPath: '' },
+        ],
+      },
+    ],
+    metaOf: () => '护盾生效 · 剩余 1:00:00',
+    ringOf: () => ({ cur: 1, goal: 1, tone: 'ok' }),
+  };
+  const html = dockslotsType.render(
+    [
+      { id: 's1', kind: 'shield', src: 'item', ref: 30001, enabled: true, target: 0 },
+      { id: 's2', kind: 'shield', src: 'skill', ref: 30001, enabled: true, target: 0 },
+    ],
+    fd,
+  );
+  assert.match(html, /aria-label="道具盾甲，1号槽位"/);
+  assert.match(html, /aria-label="能量罩乙，2号槽位"/);
+  assert.match(html, /护盾 · 分组1 · 1号槽/);
+  assert.match(html, /护盾生效 · 剩余 1:00:00/);
+  assert.match(html, /点击坞槽手动确认使用，本坞不会自动释放/);
+});
+
+test('dockslots 分组卡片：一组一行、组内独立编号、添加落到该组；快捷键角标与详情键帽', () => {
+  const fd = {
+    label: '坞槽',
+    groupsKey: 'slotGroups',
+    groupList: () => [
+      { id: 'g1', name: '分组1' },
+      { id: 'g2', name: '第二组' },
+    ],
+    groups: () => [
+      {
+        key: 'mecha',
+        label: '机甲',
+        items: [
+          { kind: 'mecha', ref: 11, name: '猛虎机甲', level: 30, iconPath: '' },
+          { kind: 'mecha', ref: 12, name: '巨齿机甲', level: 30, iconPath: '' },
+        ],
+      },
+    ],
+    metaOf: () => '',
+    ringOf: () => ({ cur: 1, goal: 1, tone: 'ok' }),
+  };
+  const cfg = {
+    slots: [],
+    slotGroups: [
+      { id: 'g1', name: '分组1' },
+      { id: 'g2', name: '第二组' },
+    ],
+  };
+  const html = dockslotsType.render(
+    [
+      { id: 's1', kind: 'mecha', ref: 11, enabled: true, target: 0, group: 'g1', hotkey: 'KeyB' },
+      { id: 's2', kind: 'mecha', ref: 12, enabled: true, target: 0, group: 'g2' },
+    ],
+    fd,
+    cfg,
+  );
+  // 分组卡片按 groupList 顺序（一组一行），名称可编辑
+  assert.match(html, /class="pc-dgroup" data-gid="g1"/);
+  assert.match(html, /class="pc-dgroup" data-gid="g2"/);
+  assert.match(html, /class="pc-dgtitle" value="分组1"/);
+  assert.match(html, /class="pc-dgtitle" value="第二组"/);
+  // 每组一个 + 添加入口，且带目标组；底部有添加分组
+  assert.match(html, /class="pc-daddslot" data-gid="g1"/);
+  assert.match(html, /class="pc-daddslot" data-gid="g2"/);
+  assert.match(html, /class="pc-daddgroup"/);
+  // 组内独立编号：两个组各有一个 1 号槽
+  assert.equal((html.match(/class="pc-dnum">1</g) || []).length, 2);
+  // 快捷键：图标左上角角标 + 详情捕获键帽 + 清空键（s1 选中）
+  assert.match(html, /class="pc-dslotkhk" aria-hidden="true">B</);
+  assert.match(html, /class="pc-dhkcap on"/);
+  assert.match(html, /class="pc-dhkclr"/);
+  assert.match(html, /<option value="g1" selected>分组1</);
+
+  // 单组时上移/删除不可用；未知组回落首组
+  const solo = dockslotsType.render(
+    [{ id: 's1', kind: 'mecha', ref: 11, enabled: true, target: 0, group: 'nope' }],
+    {
+      label: '坞槽',
+      groupList: () => [{ id: 'g1', name: '分组1' }],
+      groups: () => [{ key: 'mecha', label: '机甲', items: [] }],
+      metaOf: () => '',
+      ringOf: () => ({ cur: 1, goal: 1, tone: 'ok' }),
+    },
+  );
+  assert.match(solo, /class="pc-dgroup" data-gid="g1"/);
+  assert.match(solo, /data-gact="up" title="上移分组" disabled/);
+  assert.match(solo, /data-gact="del" title="删除分组（槽移到首个分组）" disabled/);
 });

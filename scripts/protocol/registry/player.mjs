@@ -19,6 +19,11 @@ export default [
         feat: 'daily-supply',
         file: 'feats/player/daily-supply/constants.js',
       },
+      {
+        name: 'PUSH_LOGIN',
+        feat: 'limited-time-offer',
+        file: 'feats/player/limited-time-offer/constants.js',
+      },
     ],
   },
   {
@@ -36,44 +41,101 @@ export default [
     ],
   },
   {
-    cmd: 124,
-    dir: null,
-    note: '',
-    src: '',
-    fields: '',
+    cmd: 304,
+    dir: 'C2S',
+    note: '领取单个每日任务进度宝箱（V1 send；dailytask_one_click 未开启时游戏 UI 走此链路）',
+    src: 'game-source Script bundle: QuestController.requestGetDailyQuestBoxRewawrd',
+    fields: 'req {boxId:number}；resp d=JSON 串，含 boxId/status/reward',
     usages: [
       {
-        name: 'CMD_ORDER_QUEUE_SPEED_UP',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'CMD_GET_DAILY_QUEST_BOX_REWARD',
+        feat: 'bounty-quest',
+        file: 'feats/player/bounty-quest/constants.js',
       },
     ],
   },
   {
-    cmd: 151,
+    cmd: 315,
     dir: 'C2S',
-    note: '钻石加速本地全部在修队列',
-    src: '',
-    fields: 'req {} 全部在修 | {id} 单条（V1 send）',
+    note: '一键领取全部已完成每日任务奖励（V1 send；源码枚举名 GET_DAILY_QUEST_REWAR_ALL）',
+    src: 'game-source Script bundle: QuestController.requestGetDailyQuestRewardAll',
+    fields:
+      'req {}；resp d=JSON 串，含 dailyQuestDelIds/newDailyQuests/dailyQuestFinishCount/box1..box4/reward',
     usages: [
       {
-        name: 'CMD_ORDER_QUEUE_ING_DONE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'CMD_GET_DAILY_QUEST_REWARD_ALL',
+        feat: 'bounty-quest',
+        file: 'feats/player/bounty-quest/constants.js',
       },
     ],
   },
   {
-    cmd: 220,
+    cmd: 316,
     dir: 'C2S',
-    note: '本地批量修理（服务器自动优先扣免费额度）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（V1 send；服务器自动优先扣免费额度）',
+    note: '一键领取全部可领每日任务宝箱（sendPBV2；dailytask_one_click 开启时游戏 UI 走此链路）',
+    src: 'game-source Script bundle: QuestController.requestGetDailyQuestBoxRewawrd',
+    fields: 'req {}；resp data.rewardInfos=[{boxId,boxStatus}]、rewardResult',
     usages: [
       {
-        name: 'CMD_ARMY_HEAL_LIST',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'CMD_GET_ALL_DAILY_QUEST_BOX_REWARD',
+        feat: 'bounty-quest',
+        file: 'feats/player/bounty-quest/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 741,
+    dir: 'C2S',
+    note: '查询特惠礼包进度档位领取态（每周重置玩法的 9 档买后领取记录）',
+    src: 'game-source subpack/LimitedTimeOfferScoreCellComponent（init/progress 刷新拉取）；实录 dashcam 20261115T171032：req {} → resp exchangeList 9 档 giftId 10..18 全 buyTimes=0',
+    fields: 'req {}；resp d=JSON 串 {exchangeList:[{giftId,buyTimes}]}（buyTimes>0=该档已领）',
+    usages: [
+      {
+        name: 'CMD_OFFER_INFO',
+        feat: 'limited-time-offer',
+        file: 'feats/player/limited-time-offer/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 742,
+    dir: 'C2S',
+    note: '领取特惠礼包每日免费奖励（每日 1 次，赠 1 点进度值）',
+    src: 'game-source subpack/LimitedTimeOfferScoreCellComponent.onClickGetFreeGift；实录 dashcam：成功伴 push 10053 {limitedTimeOfferScoreFreeReward:"1"}+{limitedTimeOfferScore:"N"} 与 10401 到账；服务器每日 0 点推 10053 {limitedTimeOfferScoreFreeReward:"0"} 重置（20261117 00:00:02）',
+    fields: 'req {}；resp d=JSON 串 {ret:1,reward{items:[{itemId,itemCount}]}}',
+    usages: [
+      {
+        name: 'CMD_FREE_REWARD',
+        feat: 'limited-time-offer',
+        file: 'feats/player/limited-time-offer/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 743,
+    dir: 'C2S',
+    note: '领取特惠礼包指定进度档位奖励（gift_points 表主键 giftId）',
+    src: 'game-source subpack/LimitedTimeOfferScoreCellComponent.onClickProgressCell；实录 dashcam 20261115T171032：req {giftId:10} → resp {ret:1} → 741 重查 buyTimes 0→1',
+    fields: 'req {giftId:number}；resp d=JSON 串 {ret:1,reward{items:[{itemId,itemCount}]}}',
+    usages: [
+      {
+        name: 'CMD_CLAIM_REWARD',
+        feat: 'limited-time-offer',
+        file: 'feats/player/limited-time-offer/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 750,
+    dir: 'C2S',
+    note: '领取当前至尊月卡当日礼包（V1 send；公开客户端 PrefabMonthlyCardNewCell 源码）',
+    src: '公开 H5 源码 subpack2.5c3c4.js：PrefabMonthlyCardNewCell.monthlyCardGetRewardBtnClick；Script bundle：MONTHLYCARD_SHIT_ID_NEW=5003',
+    fields: 'req {cardId:number}（当前至尊月卡 5003）；resp d=JSON 串（游戏回调 JSON_PARSE）',
+    usages: [
+      {
+        name: 'CMD_GET_TIMECARD_REWARD',
+        feat: 'monthly-card',
+        file: 'feats/player/monthly-card/constants.js',
       },
     ],
   },
@@ -88,6 +150,36 @@ export default [
         name: 'CMD_GET_TIME_REWARD',
         feat: 'daily-supply',
         file: 'feats/player/daily-supply/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 861,
+    dir: 'C2S',
+    note: '英雄招募免费态权威读（HERO_GET_DATA，V1 send）',
+    src: '',
+    fields:
+      'req {}（V1 send）→ resp d.{hero1FreeTodayNum,hero1FreeEndTime,hero2FreeEndTime,heroSkillFreeTodayNum,heroSkillFreeEndTime,…}（扁平对象，无 header）',
+    usages: [
+      {
+        name: 'CMD_HERO_GET_DATA',
+        feat: 'hero-recruit',
+        file: 'feats/player/hero-recruit/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 862,
+    dir: 'C2S',
+    note: '英雄招募免费单抽（HERO_RECRUIT，V1 send）',
+    src: '',
+    fields:
+      'req {extractId,num:1,useDiamond:false,isFree:true,useHaveNum:false}（extractId 1=普通/2=高级/4=技能研究）→ resp d.{rewards:[…]}',
+    usages: [
+      {
+        name: 'CMD_HERO_RECRUIT',
+        feat: 'hero-recruit',
+        file: 'feats/player/hero-recruit/constants.js',
       },
     ],
   },
@@ -134,6 +226,34 @@ export default [
     ],
   },
   {
+    cmd: 936,
+    dir: 'C2S',
+    note: 'Mail_nReadedAllMails：整组「全部已读」{group:1..7[, subGroups]}；应答 {rewardResult, mailIds} 顺带领奖励。feat 只调原生 NMailModel.markReadedAllShowType，不直发',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_MAIL_READ_ALL',
+        feat: 'mail-auto-read',
+        file: 'feats/player/mail-auto-read/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 938,
+    dir: 'C2S',
+    note: 'MAIL_nUnreadCount_Now：全组未读/未领奖/总量权威快照（req {} → resp 7 组计数 + all_unread），回写 mailGroupMap 并刷新游戏红点。feat 只调原生 loadUnreadMailCountByServer',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_MAIL_UNREAD_COUNT',
+        feat: 'mail-auto-read',
+        file: 'feats/player/mail-auto-read/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 999,
     dir: 'C2S',
     note: '查询一支编队实际战力（旧 send 链路，ret.data 字符串需 parse）',
@@ -158,6 +278,20 @@ export default [
         name: 'CMD_GET_JION_ALL_RCTIME',
         feat: 'fear-star-rally',
         file: 'feats/player/fear-star-rally/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 1029,
+    dir: 'C2S',
+    note: '查战锤集结可搜最高等级（req {}，应答 d 为 JSON {level,rallyMixBossMaxLevel,aprilLevel,rsMinLevel}）',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_SEARCH_HAMMER_MAXLEVEL',
+        feat: 'auto-hunt',
+        file: 'feats/player/auto-hunt/constants.js',
       },
     ],
   },
@@ -309,48 +443,6 @@ export default [
         name: 'CMD_CLAIM',
         feat: 'potion-craft',
         file: 'feats/player/potion-craft/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 1426,
-    dir: 'C2S',
-    note: '跨服战场医院队列权威读',
-    src: '',
-    fields: 'req {}（V1 send）→ resp {queues:[{id,st}]} st 0=待修',
-    usages: [
-      {
-        name: 'CMD_GET_CROSS_HOSPITAL_QUEUES',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 1427,
-    dir: 'C2S',
-    note: '跨服/雷神修理（消耗材料）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（V1 send，消耗材料）',
-    usages: [
-      {
-        name: 'CMD_ARMY_CROSS_HEAL',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 1428,
-    dir: 'C2S',
-    note: '钻石加速跨服医院队列（SPEEDUP_CROSS_HOSPITAL_QUEUE_BY_GOLD）',
-    src: '',
-    fields: 'req {} 全部 | {id} 单条（V1 send）',
-    usages: [
-      {
-        name: 'CMD_SPEEDUP_CROSS_GOLD',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
       },
     ],
   },
@@ -523,44 +615,101 @@ export default [
     ],
   },
   {
-    cmd: 1752,
+    cmd: 1646,
     dir: 'C2S',
-    note: '拉城市皮肤技能冷却数据（{} → d.skinSkills[]）',
-    src: '',
-    fields: '',
+    note: '军火库材料合成（4 低级→1 高级，免费；ARMYEQUIP_NEW_MATERIAL_COMPOSE，V1 JSON）',
+    src: '公开 H5 客户端 game-subpack.js _onCompose（NET.send {itemId,num}，num=合成次数；应答 JSON 非空即受理）',
+    fields: 'req {itemId:材料id, num:合成次数} → resp 受理后队列/背包由刷新读取',
     usages: [
       {
-        name: 'CMD_GET_CITY_SKILL_DATA',
-        feat: 'city-skill',
-        file: 'feats/player/city-skill/constants.js',
+        name: 'CMD_COMPOSE',
+        feat: 'armory-material',
+        file: 'feats/player/armory-material/constants.js',
       },
     ],
   },
   {
-    cmd: 1753,
+    cmd: 1660,
     dir: 'C2S',
-    note: '使用/赠送城市皮肤技能（{skinId,targetUid}）',
-    src: '',
-    fields: '',
+    note: '沙盘演习旧版普通挑战；扩展按 FunctionOn(pve_arena_function_new_server)=false 静默组装发送',
+    src: '公开 H5 源码 subpack2.5c3c4.js：RealNBattleModel.start_ARENA_PVE_BATTLE',
+    fields: 'armyListNew,heroList,type,challenge,formation,formationV2,extraArmy?',
     usages: [
       {
-        name: 'CMD_USE_CITY_SKILL',
-        feat: 'city-skill',
-        file: 'feats/player/city-skill/constants.js',
+        name: 'CMD_SANDBOX_FIGHT',
+        feat: 'sandbox-drill',
+        file: 'feats/player/sandbox-drill/constants.js',
       },
     ],
   },
   {
-    cmd: 1785,
+    cmd: 1661,
     dir: 'C2S',
-    note: '快速修理额度权威读（GET_QUICK_REPARE_INFO，V1 send）',
-    src: '',
-    fields: 'req {}（V1 send）→ resp d.{common_max,common_use,thor_max,thor_use}',
+    note: '沙盘演习剩余次数查询；响应 time 为服务器权威剩余次数（rankArray 为排行）',
+    src: '公开 H5 源码 script.f8db6.js/subpack.2b335.js：ARENA_PVE_MAIN_REQUEST',
+    fields: '{} → {rankArray,time}',
     usages: [
       {
-        name: 'CMD_GET_QUICK_REPARE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'CMD_SANDBOX_INFO',
+        feat: 'sandbox-drill',
+        file: 'feats/player/sandbox-drill/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 1801,
+    dir: 'C2S',
+    note: '金币收割机次数信息查询（MONEY_TREE_INFO_V1，JSON send {}）',
+    src: '游戏源码 UserData.getCollectionMachineInfo / RequestId.MONEY_TREE_INFO_V1=1801',
+    fields:
+      'req {} → resp {mTUFTV1:今日已用免费次数, mTUBTV1:已用钻石次数, nowBaseCoin:本次到账金币}（字段名为混淆名，游戏 updateCollectionMachineInfo 同读法）',
+    usages: [
+      {
+        name: 'CMD_MONEY_TREE_INFO',
+        feat: 'auto-coin-collect',
+        file: 'feats/player/auto-coin-collect/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 1802,
+    dir: 'C2S',
+    note: '金币收割机「立即收取」（MONEY_TREE_CLICK_V1，JSON send {}）：免费次数内 0 钻石，用尽后按 5088 档扣钻',
+    src: '游戏源码 CollectionMachineImmediately.onTouchBuyHandler / RequestId.MONEY_TREE_CLICK_V1=1802',
+    fields: 'req {} → resp 形态同 1801（mTUFTV1/mTUBTV1/nowBaseCoin）',
+    usages: [
+      {
+        name: 'CMD_MONEY_TREE_CLICK',
+        feat: 'auto-coin-collect',
+        file: 'feats/player/auto-coin-collect/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 2002,
+    dir: 'C2S',
+    note: '领取军级宝箱（当前军级/VIP 每日免费礼包，日界刷新）',
+    src: '公开 H5 源码：GET_VIP_DAY_REWARD → UserData.updateVipRewardCdTime/CommonRewardPanel；实录 dashcam-rec-20261127T005909-军级宝箱领取：req:send {} → d={reward,freeFlag}',
+    fields: '{} → {freeFlag,reward.items[{itemId,itemCount}]}（V1 字符串 d）',
+    usages: [
+      {
+        name: 'CMD_VIP_DAY_REWARD',
+        feat: 'vip-daily-gift',
+        file: 'feats/player/vip-daily-gift/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 3223,
+    dir: 'C2S',
+    note: '沙盘演习新版普通挑战；扩展按 FunctionOn(pve_arena_function_new_server)=true 静默组装发送',
+    src: '公开 H5 源码 subpack2.5c3c4.js：NBATTLE_ARENA_PVE_NEW',
+    fields: 'armyListNew,heroList,type,challenge,formation,formationV2,extraArmy?',
+    usages: [
+      {
+        name: 'CMD_SANDBOX_FIGHT_NEW',
+        feat: 'sandbox-drill',
+        file: 'feats/player/sandbox-drill/constants.js',
       },
     ],
   },
@@ -665,6 +814,35 @@ export default [
     ],
   },
   {
+    cmd: 3963,
+    dir: 'C2S',
+    note: '套装金币商城信息查询；读取 canGetFreeNum 免费额度',
+    src: '公开 H5 源码：DECORATION_CONTENT_SHOP_GET_INFO',
+    fields:
+      '{header:{},decorationContentShopGetInfo:{reqType:1}} → decorationContentShopGetInfo.canGetFreeNum',
+    usages: [
+      {
+        name: 'CMD_DECORATION_SHOP_INFO',
+        feat: 'decoration-free-gift',
+        file: 'feats/player/decoration-free-gift/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 3965,
+    dir: 'C2S',
+    note: '领取套装金币商城每周免费额度；不处理付费商品',
+    src: '公开 H5 源码：DECORATION_CONTENT_SHOP_FREE_GET',
+    fields: '{header:{}}',
+    usages: [
+      {
+        name: 'CMD_DECORATION_SHOP_FREE_GET',
+        feat: 'decoration-free-gift',
+        file: 'feats/player/decoration-free-gift/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 4168,
     dir: 'C2S',
     note: '收取空投建筑奖励（Get_Home_Air_Drop_Reward，旧 JSON V1，{targetId}）',
@@ -679,30 +857,30 @@ export default [
     ],
   },
   {
-    cmd: 4169,
+    cmd: 4203,
     dir: 'C2S',
-    note: '查秘密武器特技次数/冷却（CD_SKILL_INFO，PB V1；发 4170 前的权威闸门）',
-    src: '',
-    fields: '',
+    note: '金融中心购物车一键兑换；productId 按 Int64 字符串传递',
+    src: '公开 H5 源码：金融中心 ShoppingCarBuy 请求',
+    fields: '{header:{},shoppingCarBuy:{shopData:[{shopType,productData:[{productId,buyNum}]}]}}',
     usages: [
       {
-        name: 'CMD_SKILL_INFO',
-        feat: 'secret-weapon-drop',
-        file: 'feats/player/secret-weapon-drop/constants.js',
+        name: 'CMD_SHOPPING_CAR_BUY',
+        feat: 'shopping-cart',
+        file: 'feats/player/shopping-cart/constants.js',
       },
     ],
   },
   {
-    cmd: 4170,
+    cmd: 4204,
     dir: 'C2S',
-    note: '使用秘密武器特技（CD_SKILL_USE，PB V1，{header,cdSkillUse:{id,param:[x,y]}}）',
-    src: '',
-    fields: '',
+    note: '金融中心购物车信息查询；空 singleShopData 是可确认空车',
+    src: '公开 H5 源码：金融中心 ShoppingCarInfo 请求',
+    fields: '{header:{}} → singleShopData',
     usages: [
       {
-        name: 'CMD_USE_SKILL',
-        feat: 'secret-weapon-drop',
-        file: 'feats/player/secret-weapon-drop/constants.js',
+        name: 'CMD_SHOPPING_CAR_INFO',
+        feat: 'shopping-cart',
+        file: 'feats/player/shopping-cart/constants.js',
       },
     ],
   },
@@ -731,91 +909,6 @@ export default [
         name: 'CMD_REWARD',
         feat: 'one-click-claim',
         file: 'feats/player/one-click-claim/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6310,
-    dir: 'C2S',
-    note: '普通无双医院权威读（AVA_ASK_HOSPITAL_DATA，请求体恒 null）',
-    src: '',
-    fields:
-      "req 体恒 null（V1 send）→ resp {list:[{id,orderId,state}]} state 0=待修 1=在修，orderId='0' 无效行",
-    usages: [
-      {
-        name: 'CMD_AVA_ASK',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6311,
-    dir: 'C2S',
-    note: '无双批量修待修（AVA_CURE_ALL_ARMYS_DATA，{ids}）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（目标 ∈ state0 集）',
-    usages: [
-      {
-        name: 'CMD_AVA_CURE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6312,
-    dir: 'C2S',
-    note: '无双加速在修（AVA_SPEED_CURE，钻石/道具同一命令两种 body）',
-    src: '',
-    fields: 'req {ids,useGold:0|1} 钻石 | {ids,itemId,num,useGold} 道具（目标 ∈ state0∪state1）',
-    usages: [
-      {
-        name: 'CMD_AVA_SPEED',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6356,
-    dir: 'C2S',
-    note: 'TM 战场医院权威读（TEAM_MATCH_ASK_HOSPITAL_DATA）',
-    src: '',
-    fields: 'req 体恒 null（V1 send）→ resp {list:[{id,orderId,state}]}（TM 同 6310 族）',
-    usages: [
-      {
-        name: 'CMD_TM_ASK',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6357,
-    dir: 'C2S',
-    note: 'TM 批量修待修（TEAM_MATCH_CURE_ALL_ARMYS_DATA）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（TM 同 6311 族）',
-    usages: [
-      {
-        name: 'CMD_TM_CURE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 6358,
-    dir: 'C2S',
-    note: 'TM 加速在修（TEAM_MATCH_SPEED_CURE）',
-    src: '',
-    fields: 'req {ids,useGold:0|1} | {ids,itemId,num,useGold}（TM 同 6312 族）',
-    usages: [
-      {
-        name: 'CMD_TM_SPEED',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
       },
     ],
   },
@@ -1072,86 +1165,16 @@ export default [
     ],
   },
   {
-    cmd: 8403,
-    dir: 'C2S',
-    note: 'Master 战场医院权威读（MASTER_MATCH_ASK_HOSPITAL_DATA）',
+    cmd: 8000,
+    dir: 'S2C',
+    note: '',
     src: '',
-    fields: 'req 体恒 null（V1 send）→ resp {list:[{id,orderId,state}]}（Master 同 6310 族）',
+    fields: '',
     usages: [
       {
-        name: 'CMD_MASTER_ASK',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 8404,
-    dir: 'C2S',
-    note: 'Master 批量修待修（MASTER_MATCH_CURE_ALL_ARMYS_DATA）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（Master 同 6311 族）',
-    usages: [
-      {
-        name: 'CMD_MASTER_CURE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 8405,
-    dir: 'C2S',
-    note: 'Master 加速在修（MASTER_MATCH_SPEED_CURE）',
-    src: '',
-    fields: 'req {ids,useGold:0|1} | {ids,itemId,num,useGold}（Master 同 6312 族）',
-    usages: [
-      {
-        name: 'CMD_MASTER_SPEED',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 9055,
-    dir: 'C2S',
-    note: 'Legend 战场医院权威读（TEAM_LEGEND_ASK_HOSPITAL_DATA）',
-    src: '',
-    fields: 'req 体恒 null（V1 send）→ resp {list:[{id,orderId,state}]}（Legend 同 6310 族）',
-    usages: [
-      {
-        name: 'CMD_LEGEND_ASK',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 9056,
-    dir: 'C2S',
-    note: 'Legend 批量修待修（TEAM_LEGEND_CURE_ALL_ARMYS_DATA）',
-    src: '',
-    fields: 'req {ids:非空字符串数组}（Legend 同 6311 族）',
-    usages: [
-      {
-        name: 'CMD_LEGEND_CURE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 9057,
-    dir: 'C2S',
-    note: 'Legend 加速在修（TEAM_LEGEND_SPEED_CURE）',
-    src: '',
-    fields: 'req {ids,useGold:0|1} | {ids,itemId,num,useGold}（Legend 同 6312 族）',
-    usages: [
-      {
-        name: 'CMD_LEGEND_SPEED',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'PUSH_DEBOUNCE_MS',
+        feat: 'mail-auto-read',
+        file: 'feats/player/mail-auto-read/index.js',
       },
     ],
   },
@@ -1167,6 +1190,11 @@ export default [
         feat: 'ad-diamond',
         file: 'feats/player/ad-diamond/constants.js',
       },
+      {
+        name: 'CMD_GET_AD_MONTH_CARD_WATCH_INFO',
+        feat: 'monthly-card',
+        file: 'feats/player/monthly-card/constants.js',
+      },
     ],
   },
   {
@@ -1180,6 +1208,20 @@ export default [
         name: 'CMD_WATCH_REWARD',
         feat: 'ad-diamond',
         file: 'feats/player/ad-diamond/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 9708,
+    dir: 'C2S',
+    note: '一次领取广告月卡当前全部 ready x2 奖励（sendPBV2；公开客户端源码）',
+    src: 'game-source Script bundle: MonthCardController.getAdRewardAll',
+    fields: 'req {}；resp data {adMonthCardWatchInfos,reward}',
+    usages: [
+      {
+        name: 'CMD_GET_ALL_AD_MONTH_CARD_REWARD',
+        feat: 'monthly-card',
+        file: 'feats/player/monthly-card/constants.js',
       },
     ],
   },
@@ -1222,21 +1264,6 @@ export default [
         name: 'CMD_GET_BOSS_INFO_V2',
         feat: 'source-of-war',
         file: 'feats/player/source-of-war/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 10120,
-    dir: 'S2C',
-    note: 'push 本地伤兵队列入队/改态（ORDER_QUEUES_BATCH_INFO）',
-    src: '',
-    fields:
-      "push {orderQueues:[{id,orderId,type,state}]}（只取 type=治疗且 orderId≠'0'；state 0=待修）",
-    usages: [
-      {
-        name: 'PUSH_ORDER_QUEUES',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
       },
     ],
   },
@@ -1297,20 +1324,6 @@ export default [
     ],
   },
   {
-    cmd: 10401,
-    dir: 'S2C',
-    note: '',
-    src: '',
-    fields: '',
-    usages: [
-      {
-        name: 'PUSH_TOOL',
-        feat: 'auto-farm',
-        file: 'feats/player/auto-farm/constants.js',
-      },
-    ],
-  },
-  {
     cmd: 10452,
     dir: 'S2C',
     note: 'push 联盟记录增量（建塔/毁塔事件；1031 重拉 kick 源 + 新机械田即时并入活表）',
@@ -1324,6 +1337,34 @@ export default [
       },
       {
         name: 'PUSH_ALLIANCE_RECORD',
+        feat: 'auto-farm',
+        file: 'feats/player/auto-farm/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 10704,
+    dir: 'S2C',
+    note: 'push 每日任务全量（PUSH_DAILY_QUEST_ALL_INFO；登录/换日），只当唤醒，进度读 game-data 投影不解析载荷',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_PUSH_DAILY_ALL',
+        feat: 'auto-farm',
+        file: 'feats/player/auto-farm/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 10720,
+    dir: 'S2C',
+    note: 'push 每日任务进度增量（PUSH_UPDATA_DAILY_REQUEST；实测多随采集行军到家），只当唤醒，进度读 game-data 投影',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_PUSH_DAILY_UPDATE',
         feat: 'auto-farm',
         file: 'feats/player/auto-farm/constants.js',
       },
@@ -1372,16 +1413,16 @@ export default [
     ],
   },
   {
-    cmd: 13006,
+    cmd: 20011,
     dir: 'S2C',
-    note: 'push 跨服战场医院队列入队（CSB_HOSPITAL_QUEUE_ADD）',
-    src: '',
-    fields: 'push {queues:[{id,st}]}（st 0=待修入队）',
+    note: '军级/VIP 每日免费礼包状态更新推送；仅用于刷新面板',
+    src: '公开 H5 源码：VIP_FREE_REWARD_UPDATE',
+    fields: '',
     usages: [
       {
-        name: 'PUSH_CROSS_QUEUE_ADD',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
+        name: 'PUSH_VIP_FREE_REWARD_UPDATE',
+        feat: 'vip-daily-gift',
+        file: 'feats/player/vip-daily-gift/constants.js',
       },
     ],
   },
@@ -1470,34 +1511,6 @@ export default [
     ],
   },
   {
-    cmd: 21203,
-    dir: 'S2C',
-    note: 'push 无双医院队列变化（只当唤醒，载荷不入状态）',
-    src: '',
-    fields: 'push 只当唤醒，载荷不入状态（无双医院队列变化）',
-    usages: [
-      {
-        name: 'PUSH_AVA_HOSPITAL_CHANGE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 21211,
-    dir: 'S2C',
-    note: 'push TM 战场医院队列变化',
-    src: '',
-    fields: 'push 只当唤醒，载荷不入状态（TM 医院队列变化）',
-    usages: [
-      {
-        name: 'PUSH_TM_HOSPITAL_CHANGE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
     cmd: 21351,
     dir: 'S2C',
     note: 'push 矿洞单矿变更全量快照（7416/7417/7419/7418/7420 后推对应单矿）',
@@ -1512,20 +1525,6 @@ export default [
     ],
   },
   {
-    cmd: 21465,
-    dir: 'S2C',
-    note: 'push Master 战场医院队列变化',
-    src: '',
-    fields: 'push 只当唤醒，载荷不入状态（Master 医院队列变化）',
-    usages: [
-      {
-        name: 'PUSH_MASTER_HOSPITAL_CHANGE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
-      },
-    ],
-  },
-  {
     cmd: 21551,
     dir: 'S2C',
     note: 'push 卡车拦截次数/刷新变化（结构同 6486）',
@@ -1536,20 +1535,6 @@ export default [
         name: 'CMD_REFRESH_PUSH',
         feat: 'truck-intercept',
         file: 'feats/player/truck-intercept/constants.js',
-      },
-    ],
-  },
-  {
-    cmd: 21562,
-    dir: 'S2C',
-    note: 'push Legend 战场医院队列变化（成员名无 CAB 段但指向同族 handler）',
-    src: '',
-    fields: 'push 只当唤醒，载荷不入状态（Legend 医院队列变化）',
-    usages: [
-      {
-        name: 'PUSH_LEGEND_HOSPITAL_CHANGE',
-        feat: 'quick-repair',
-        file: 'feats/player/quick-repair/constants.js',
       },
     ],
   },

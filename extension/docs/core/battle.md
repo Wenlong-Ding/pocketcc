@@ -8,7 +8,7 @@
 
 **不管什么**：不发起行军、不发送请求、不关心目标点/坐标/行军指令——那些是 feat 层与 `net.js` 的事。
 
-**对外契约**：产出的 MarchData 固定 6 字段（5 个请求字段 + 1 个调用方辅助标记）：
+**对外契约**：产出的 MarchData 固定 5 个请求字段 + 调用方辅助非报文位：
 
 ```js
 {
@@ -18,6 +18,9 @@
   formationV2: number,             // 军阵代码，0 = 无
   extraArmy:   { armyId, armyNum } | {},   // 补位格部队
   presetHasHeroes: boolean,        // 预设是否原本配了英雄（非请求字段，见 §6）
+  presetHeroIds:   [heroId, ...],  // 预设原始英雄集（非请求字段，未经可派过滤）
+  autoFillInfo?:   { branch, filled: [{pos, armyId, cross}], skipped: [pos] },
+                                   // 非请求字段；仅调了 autoFill() 才挂（见 §3.1）；pos 为战斗位编码
 }
 ```
 
@@ -31,8 +34,10 @@
 
 两条实证约束决定了接入细节（证据：游戏侧 `RealMarchStorageController` 源码）：
 
-- 重算器语义是「发满」（给 1 支也补到格上限）→ 结果与预设 `Num` **取小**，保住「预设故意少摆」的语义；
+- 重算器语义是「发满」（给 1 支也补到格上限）→ 结果**直接采纳实时值、不与预设 `Num` 取小**，与游戏出兵面板行为一致：预设 `Num` 只是保存那一刻的容量快照，出征容量提升（Buff/科技/英雄统率）后出兵数随之上涨，不被旧快照封顶；
 - 重算器**就地改写**传入对象 → 只喂自建副本，绝不传 PresetMarchData 本体。
+
+超发防线不靠预设 Num：重算器内部 `checkArmyNum` 三重钳制每格数（格容量 `getMaxCoutByPos` ∧ 持有数 `getArmyNumByArmyId` ∧ 可派兵池逐只消耗），单向下调不会超卖。「预设故意少摆」在实时口径下不再被尊重（2026-11-26 用户决策：保持一致优先于保留少摆语义）。
 
 ### 2.2 默认不校准 + `.adjust()` 显式校准（极性决策）
 
@@ -90,12 +95,20 @@ class MarchPlan {
   adjust(opts?)              // 显式开启校准。opts = { ignoreMarched?: boolean }
                              //   缺省            → 排除在途（普通派兵）
                              //   ignoreMarched:true → 不排除（活动派兵，映射 checkMarch=false）
+  autoFill(opts?)            // 缺格补兵意图（仅 preset+adjust 有效，无 adjust 静默无效）。
+                             // 补位范围由预设推导：本队军种最高级非机甲兵为等级上限、顶部是雷神才补雷神；
+                             // opts = { allowThor?: boolean } 显式覆盖雷神开关（缺省按预设推导）
+  heroStatus()               // 同步只读、零发包。预设英雄可派差集：
+                             // → { expected, ready, missing:number[] } | null
+                             // null = 非 preset 源 / 预设没配英雄 / HeroController 不可用
   build()                    // 产出 MarchData（§1 契约），任何失败路径收敛为派空
 }
 new Battle().plan()          // 创建 MarchPlan
 ```
 
-**默认值与极性**：不调 `adjust()` → `#recalc=null` 不校准（`build()` 走满编原样）；调了 `adjust()` 不传参 → `excludeMarched=true` 排除在途；`adjust({ignoreMarched:true})` → `excludeMarched=false`。`ignoreMarched` 只在 `adjust` 之后才有意义；`adjust` 只记意图，实际重算延迟到 `build()`（避免与装载顺序打架）。
+**默认值与极性**：不调 `adjust()` → `#recalc=null` 不校准（`build()` 走满编原样）；调了 `adjust()` 不传参 → `excludeMarched=true` 排除在途；`adjust({ignoreMarched:true})` → `excludeMarched=false`。`ignoreMarched` 只在 `adjust` 之后才有意义；`adjust` 只记意图，实际重算延迟到 `build()`（避免与装载顺序打架）。`autoFill` 同属意图记录（`#autoFill`），延到 `build()` 与校准同点执行；雷神是否参与与等级上限缺省按预设推导，`allowThor` 可显式覆盖。
+
+**autoFill 语义**：校准后对「预设 `num>0` 但整格被重算器剔空」的空缺格补兵。**补位范围由预设推导**（`presetFillRef`）：取预设 `num>0` 的非机甲条目，用 `army.spec(armyId)` 查 ARMY 规格的 `level`/`tier`，本队军种最高者即上限——候选 `Data.level` 不得超过它（预设里已被淘汰/升级的兵种只补到该等级为止，宁缺不升配），且只有该最高级是雷神时雷神才进候选；本队军种判不出（无英雄）时按全部预设兵种的最高级为全局上限、不设军种优先；ARMY 表读不到时回落旧口径（不补雷神、不封顶）。选种全序：本队军种（出征英雄 `hero.army_type` 投票，平票取并列军种内最高战力英雄的军种，再平按 101/201/301 升序）优先 → `Data.level` 降序 → `Data.power` 降序 → ArmyId 降序；本军种无兵时同一候选链自然走进其它军种（跨军种兜底，同受上限约束）。按 pos 升序逐格定案（重算器按数组序扣池，后格只能吃剩余，已定案格份额不会被反噬）；单格试配上限 `AUTO_FILL_MAX_TRIES=12`，超限/候选耗尽保持空缺（不 abort）。**不要把 `heroList.length` 与 `presetHeroIds.length` 比较做英雄闸**——`heroList` 是「可派遣 + 数量上限」双重截断，会把上阵名额缩减误报成英雄外出；英雄闸一律用 `heroStatus()` 的可派差集口径。
 
 **索引基差**：链式 `preset()` 对外 1 起（内部自动减 1 转成 PresetMarchController 的 0 起 index）；历史上函数式 `buildPresetRaw` 需调用方手动 `index - 1`，是经典 off-by-one 源——该函数式入口现已收敛进链式（见 §3.2）。
 
@@ -114,7 +127,10 @@ new Battle().plan()          // 创建 MarchPlan
 | `plan().minimal().adjust()...build()` | 与 `minimal().build()` 等价——adjust 对 minimal 无意义（不查额度也不重算） | 无差别（不应这么写） |
 | `plan().preset(n).build()` | 预设满编原样，不 filter 不重算 | 快照/原样发包 |
 | `plan().preset(n).adjust().build()` | 重算容量 + 排除在途 | **普通派兵** |
+| `plan().preset(n).adjust().autoFill().build()` | 普通派兵 + 缺格补兵（范围按预设推导） | **快捷战斗缺格补兵** |
+| `plan().preset(n).adjust().autoFill({allowThor:true}).build()` | 同上，雷神开关显式覆盖为参与 | 强制允许雷神的调用方 |
 | `plan().preset(n).adjust({ignoreMarched:true}).build()` | 重算容量 + 全量池不排除 | **活动派兵**（卡车掠夺等） |
+| `plan().preset(n).autoFill()...` | 无 adjust → 不校准不补位（autoFill 静默无效） | 无差别（不应这么写） |
 | `plan().build()` | 未指定来源 → 派空 | 防御态 |
 
 ## 4. 场景用法
@@ -148,12 +164,15 @@ plan() 持有 raw 完备集 #data（armyInfo[grid pos]/heroIds/formationV2/extra
   .preset(n)  → loadPreset：读 PresetMarchController.getPreMarchByIndex(n-1, type)，原样入集（grid pos，未编码不重算不过滤）
   .minimal()  → loadMinimal：UserData.userArmyForEach 挑 Normal&&CanBattle 中最低级 1 支放 grid0
   .adjust(o)  → 只记 #recalc={excludeMarched}，不动数据（延迟到 build，避免顺序陷阱）
+  .autoFill(o) → 只记 #autoFill（allowThor 可选，缺省按预设推导），同样延迟到 build
 ── build() 单点投影 ──
   #data 为 null（未选源 / 读失败）          → emptyMarchData() 派空
-  source==minimal 或 无 #recalc             → projectRaw()：满编原样，此时才 toBattlePos 编码
-  preset + #recalc，battlePreset.ok()       → recalcData()：整份交重算器（checkMarch=excludeMarched），结果与预设 Num 取小、按 pos 找回原条目带回 skinId/heroCap
+  source==minimal 或 无 #recalc             → projectRaw()：满编原样，此时才 toBattlePos 编码（autoFill 静默无效）
+  preset + #recalc，battlePreset.ok()       → recalcData()：整份交重算器（checkMarch=excludeMarched），每格直接采纳实时值（发满，不被预设 Num 封顶）、按 pos 找回原条目带回 skinId/heroCap
+        ├ 调了 autoFill → fillVacantCells()：空缺格逐格试配候选（按 pos 升序、每轮从 raw 重建 armyInfo）。
+        │     中途 recalc 失败 → 回滚补位前快照（fail closed）；摘要挂 MarchData#autoFillInfo
         └ 排除口径下本地兜：军阵在途置 0（重算器不纠正非法/在途军阵）
-  preset + #recalc，重算不可用              → excludeMarched ? filterFallback()（手写过滤，容量用预设 Num） : projectRaw()（满编降级）
+  preset + #recalc，重算不可用              → excludeMarched ? filterFallback()（手写过滤，容量用预设 Num） : projectRaw()（满编降级）；**降级不补位**
 ```
 
 完备集内部一律存**编码前的 grid pos**，战斗位 `toBattlePos` 统一在投影时做——避免重算器（要 grid pos）与请求字段（要编码 pos）口径打架。
@@ -180,7 +199,11 @@ plan() 持有 raw 完备集 #data（armyInfo[grid pos]/heroIds/formationV2/extra
 5. **卡车 probeSelf 的同源分母**：999 战力评估的输入（`plan().preset(presetIdx).build()` 满编快照，不 `adjust` 不重算）必须与掠夺出征载荷、面板展示数值同源，否则战力预估与实际不符。truck 的 `buildTroop` 现在走 `plan().preset(idx).adjust().build()`（普通派兵口径）——掠夺若实为快照战斗，两者存在「分母满编 / 载荷已排除」的口径张力；如需统一，改 `buildTroop` 为 `adjust({ignoreMarched:true})` 即可（probeSelf 保留满编 raw 作分母不受影响）。此处按目标语义单独决策，别顺手改。
 6. **默认不校准 ≠ 安全**：`.preset(n).build()` 满编直发，兵全在途时会重复派已在外的兵（服务器侧按 armyId 额度拒绝或半接受）。除非目标不占真实行军池或有意发快照，否则普通出征一律 `adjust()`。
 7. **`recalc` 是本地同步调用**，不是网络请求。「快速派兵省开销」省的是游戏重算器的聚合计算与运行时依赖面，不是 RTT——别按网络语义给它加超时/重试。
-8. **`adjust()` 不是“超库存保险”，它只在重算器在场时成立**：正常路径下 `checkArmyNum` 会三重钳制每格数（格容量 `getMaxCoutByPos` ∧ 持有数 `getArmyNumByArmyId` ∧ 从按实例展开的可派池逐只扣，跨格共享，扣光即 `num<=0` 被剔），所以「预设比实际兵多」天然不会超发。但**一旦降级到满编，这层钳制就整体消失**（活动口径降级=原样发出），发出去的正是可能超库存的满编预设。排查“param error 类”被拒时先翻日志找上面那条降级 warn，再怀疑预设本身。
+8. **`adjust()` 不是“超库存保险”，它只在重算器在场时成立**：正常路径下 `checkArmyNum` 会三重钳制每格数（格容量 `getMaxCoutByPos` ∧ 持有数 `getArmyNumByArmyId` ∧ 从按实例展开的可派池逐只扣，跨格共享，扣光即 `num<=0` 被剔），所以「预设比实际兵多」天然不会超发。但**一旦降级到满编，这层钳制就整体消失**（活动口径降级=原样发出），发出去的正是可能超库存的满编预设。排查“param error 类”被拒时先翻日志找上面那条降级 warn，再怀疑预设本身。另注意发满口径下 live 可**高于**满编 raw（容量提升后），下游「满编闸」（如 auto-defense `presetDeviates`）都是 `<` 方向判据，不会误拦。
+9. **缺格补兵只补「预设排了但被剔」的格**：空缺格集合 = 预设 `num>0` 的 pos 减去重算后 live>0 的 pos。预设里 `num<=0` 的格（`loadPreset` 不过滤 Num）不算预设格，不补；降级路径（`filterFallback`/`projectRaw`）不补（补位依赖重算器给的格容量）；`minimal()` 天然不补。候选范围由预设推导：本队军种最高级非机甲兵为上限（更高等级不补，预设里兵种已淘汰/升级就宁缺不升配），只有该最高级是雷神时雷神才参与；本队军种无兵时同一条候选链走进其它军种（跨军种兜底，同受上限约束）；无英雄（军种判不出）时按全部预设兵种最高级为全局上限、不设军种优先；ARMY 表读不到回落旧口径（不补雷神、不封顶，`allowThor` 显式覆盖仍生效）。
+10. **补位定案顺序有讲究**：重算器按传入 `armyInfo` 数组顺序（pos 升序）逐格扣池，因此补位必须**按 pos 升序逐格定案**、每轮重建 `armyInfo` 后 `sort(pos)` 再喂——若乱序，后定案的小 pos 格会在每轮重算时抢走大 pos 已定案格的兵池，残阵反复。改这块务必保留 `sort` 与升序定案。
+11. **`heroStatus()` 是英雄闸唯一口径**：判定 = 预设原始 `heroIds` 与当前可派名单（`getHaveHeroCanMarchList`）的差集，覆盖外出/死亡/治疗/驻防等**一切不可派原因**（不仅外出）。`HeroController` 不可用时返回 `null` 不拦（避免加载时序误伤）。`heroList` 是「可派遣 + 数量上限」双重截断，用它做长度比较会把上阵名额缩减误报成英雄外出——禁止。
+12. **toast 走游戏原生 `UIManager.Instance().ShowTips(text)`**（`core/acl/ui.js` 的 `ui.toast`）：源码实证首参为文本（调用方均传译文），查不到的串回显原文；`UIManager` 未接管/符号漂移时静默返回 false，绝不影响主流程。
 
 ## 7. 调试面
 
@@ -192,6 +215,9 @@ battle.js 不再挂 `window.pocketcc.battle`（旧 `buildPresetRaw`/`liveRecalcO
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-15 | **缺格补兵改为按预设推导范围**：不再由调用方手选雷神（quick-attack 面板「补兵使用雷神兵」勾选移除）。`presetFillRef` 取预设 `num>0` 非机甲条目按 ARMY 规格 `level`/`tier` 求本队军种最高级：候选等级不得超过它（预设兵种已淘汰时不升级配置、宁缺不补），且只有该最高级是雷神时允许雷神参与；无英雄时按全部预设兵种的最高级为全局上限并照常补位（原「军种判不出不补」取消）；规格表不可读时回落旧口径（不补雷神、不封顶）。`allowThor` 保留为显式覆盖；`autoFillInfo` 结构不变。 |
+| 2026-12-09 | **新增 `autoFill(opts)` 缺格补兵与 `heroStatus()` 英雄闸口径**：`adjust` 校准后，预设 `num>0` 但整格被剔的格自动补兵（本队军种优先——出征英雄 `army_type` 投票、平票比战力；本军种无兵跨军种兜底；雷神默认排除，`allowThor` 参与）；按 pos 升序定案、每轮重建 `armyInfo` 并 `sort(pos)`、单格试配上限 12、中途 recalc 失败回滚（fail closed）；摘要挂非报文位 `autoFillInfo`。新增 `heroStatus()`（可派差集，唯一英雄闸口径，禁止用 `heroList` 长度比较）。降级路径与 `minimal()` 不补位；未调两新 API 的存量调用点行为逐字节不变。落地：quick-attack（面板「缺格补兵」区段 + 预检/复检双闸 + toast「预设英雄未全部归队，未发兵」）。 |
+| 2026-11-26 | **移除重算结果与预设 `Num` 的取小钳制（含补位格）**：`recalcData` 每格直接采纳游戏重算器实时值，行为与游戏出兵面板「发满」一致；出征容量提升后出兵数随之上涨，不再被预设保存时的快照封顶（用户决策：该钳制没有意义）。副作用：「预设故意少摆」的语义不再被保留，所有 `preset().adjust()` 调用点（quick-attack/auto-farm/alliance-boss/source-of-war/imperial-decree/truck 等）统一变为发满口径。 |
 | 2026-11-11 | **降级加可见性（数值口径零变更）**：`build()` 重算不可用分支补 `noteDegrade` warn（一条/次异常，重算器恢复后复位）与 `recalcDegraded:true` 非报文位标记；预设本就无兵的派空不贴标。背景：雪原列车 2367 吃 `common_159995` 事后排查时，旧实现静默降级（`recalcData` 首句 `!ok()` 直接 return null 不打日志）无法从日志排除，全天 6045 行日志 GAMEAPI 零条才能确证重算器在场。未改任何降级行为（活动口径降级=满编是既定决策）。 |
 | 2026-10-05 | **删除函数式导出面 `export const battle`**：满编快照 truck `probeSelf` 迁到 `new Battle().plan().preset(presetIdx).build()`（与原 `buildPresetRaw(presetIdx-1,0)` 等价，去掉手动 `-1`；读失败由 `null` 变 `emptyMarchData()`，被调用点 `!raw.armyListNew.length` 守卫一并吃掉）；`toBattlePos`/`liveRecalcOk` 无 feat 消费仅调试用，连同 `buildPresetRaw` 与 `window.pocketcc.battle` 注入一起删除（`toBattlePos` 降为模块内私有）。对外只剩 `Battle` 类。构建通过（content.js 851.5kb）。 |
 | 2026-10-05 | **改为「raw 数据完备集 + 单点投影」模型**：`MarchPlan` 从「`#source`/`#adjust` flag + `build()` 四路分派 + 多个独立 builder」重构为持有 `#data`（完备集，存编码前 grid pos）+ `#recalc`（校准意图）；`preset()`/`minimal()` 变覆盖式装载（`loadPreset`/`loadMinimal`），`build()` 单点投影（`projectRaw`/`recalcData`/`filterFallback`），`toBattlePos` 编码统一推迟到投影时做；`adjust()` 改为只记意图、延迟到 `build` 执行（防顺序陷阱）。删除函数式入口 `buildFromPreset`/`buildMinimal`（收敛进 `MarchPlan`），`battle` 仅留 `toBattlePos`/`buildPresetRaw`/`liveRecalcOk`。行为不变，`Battle`+`plan` 链公开契约不变，9 个 feat 调用点零改动；同步 content.entry.js 调试注释。 |

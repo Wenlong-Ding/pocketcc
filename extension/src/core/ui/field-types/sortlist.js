@@ -2,7 +2,7 @@
  * 领取优先级清单字段类型 module（type:'sortlist'，遗迹奖励 / 卡车目标）。
  *
  * T5（架构审查候选 1 · Option A 全量收编）：render 迁自 fields.js sortListInnerHTML（连同 sortListLabel helper），
- * 有状态装配迁自 widgets.js mountSortList（该文件 T5 退役）。整行 pointer 拖拽走共享 row-drag.attachRowDrag。
+ * 有状态装配迁自 widgets.js mountSortList（该文件 T5 退役）。拖手柄 pointer 拖拽走共享 row-drag.attachRowDrag。
  * 拖拽/勾选有闭包态与 window 监听，保留 mount* 直接绑定（决策 §3.4 / §8）；save/apply 收口 ctx.commit。
  * assemble（首次装配 / 卡重建重绑）与 sync（降级补载回写）同源 mountSortList（入口即整块重刷 + 重绑）。
  *
@@ -39,7 +39,7 @@ function sortListLabel(fd, id) {
 
 /**
  * 领取优先级清单字段（type:'sortlist'）内层 HTML：标题行 + 若干 `[拖拽手柄 序号 名称]` 行 + hint。
- * 行不可增删（整池全员参与），只能整行拖拽换位，序数组下标即优先级（越靠上越优先）。
+ * 行不可增删（整池全员参与），只能拖手柄换位，序数组下标即优先级（越靠上越优先）；行体本身不拦手势，留给面板纵向滚动。
  * @param {Array<string|number>} list 当前顺序（道具名或奖励配置 id 数组）
  * @param {object} fd 字段描述符（label / hint / resolve 可选）
  * @param {Array<string|number>} [offArr] checkable 时的不参与集（fd.offKey）
@@ -77,17 +77,17 @@ function sortListInnerHTML(list, fd, offArr) {
   return (
     `<div class="pc-slisttop">` +
     `<span class="pc-rngtitle">${escAttr(fd.label || '领取优先级')}</span>` +
-    `<span class="pc-rnghint">拖动或按 ↑↓ 调整顺序</span>` +
+    `<span class="pc-rnghint">拖手柄或按 ↑↓ 调整顺序</span>` +
     `</div>` +
     `<div class="pc-srows">` +
     (rows || '<div class="pc-rnghint">礼品池为空</div>') +
     `</div>` +
-    `<div class="pc-rnghint">${escAttr(fd.hint || '拖动或按 ↑↓ 调整顺序，顺序靠前优先领取')}</div>`
+    `<div class="pc-rnghint">${escAttr(fd.hint || '拖手柄或按 ↑↓ 调整顺序，顺序靠前优先领取')}</div>`
   );
 }
 
 /**
- * 装配领取优先级清单容器（.pc-slist）：整行 pointer 拖拽交换 order 位（另有 ↑/↓ 按钮作单指针/键盘等价替代）。
+ * 装配领取优先级清单容器（.pc-slist）：拖手柄 pointer 拖拽交换 order 位（另有 ↑/↓ 按钮作单指针/键盘等价替代）。
  * 拖拽与松手收尾的机制见 attachRowDrag；松手按 DOM 顺序回写 arr（数字 id 回写原类型，不统一转字符串）。
  * @param {HTMLElement} box .pc-slist 容器
  * @param {object} ctx 字段上下文（commit 收口 save+apply+log）
@@ -100,7 +100,19 @@ function mountSortList(box, ctx) {
   if (!fd) return;
   if (box.__pcRowDrag) return; // 拖拽进行中：跳过重刷，避免 ui.refresh 摧毁被拖行
   const c = configs[fid];
-  const commit = () => ctx.commit();
+  // fd.secSummary：所在可折叠分组的计数摘要（如渠道「7/8」）。改组内勾选改变计数时就地回写，
+  // 不必等面板整卡重建，收起分组后看到的就是当前值。
+  const syncSecSum = () => {
+    if (typeof fd.secSummary !== 'function') return;
+    const body = box.closest ? box.closest('.pc-fsec-body') : null;
+    const head = body && body.previousElementSibling;
+    const sum = head && head.querySelector ? head.querySelector('.pc-fsecsum') : null;
+    if (sum) sum.textContent = String(fd.secSummary(c, fid) || '');
+  };
+  const commit = () => {
+    ctx.commit();
+    syncSecSum();
+  };
   // 缺失/脏数据时退回 defaults 副本（旧存档把该键存成非数组时的自愈；不带 fd.all 的清单
   //   如遗迹奖励/卡车目标会因此整块空白且无从自助恢复）。必须 .slice()：registry 只在键
   //   缺失时克隆 defaults，此处键存在但形状脏，直接取 f.defaults[key] 会把共享引用交给下面
@@ -158,6 +170,7 @@ function mountSortList(box, ctx) {
     rowSel: '.pc-srows .pc-srow',
     wrapSel: '.pc-srows',
     rankSel: '.pc-srank',
+    handleSel: '.pc-shandle', // 只从拖拽手柄起拖：行体留给面板纵向滚动（整行起拖会抢触摸/滚轮的上下拖动）
     skipCls: ['pc-scheck', 'pc-rmv'], // 勾选框/上移下移按钮点击不触发起拖
     commit: commitFromDom,
   });

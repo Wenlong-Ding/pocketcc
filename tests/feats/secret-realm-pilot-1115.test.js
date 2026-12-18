@@ -218,6 +218,25 @@ test('E 判据边界：right 回退(换对手)不判输；回合回退复位连�
   assert.equal(lostLogs(c.logs).length, 0, '异点推送是新遭遇的首笔，不跨点判输');
 });
 
+test('E 同回合回填 0 不覆盖上一回合终值（1129 第三场）：1-1 是赢，不误判连输第 2 场', () => {
+  const { eng, logs } = mkEngine();
+  eng.onPvpInfo(pvpEv(355, 213, 1, 0, 0)); // 开场
+  eng.onPvpInfo(pvpEv(355, 213, 2, 0, 1)); // 第 1 回合输：streak=1
+  assert.equal(lostLogs(logs).length, 0);
+  // 第 2 回合打到只剩 1 人时，同回合中间推送把胜场回填 0-0
+  eng.onPvpInfo(pvpEv(355, 213, 2, 0, 0));
+  eng.onPvpInfo(pvpEv(355, 213, 2, 0, 0));
+  // 第 3 回合首推带第 2 回合终值 1-1：己方赢 → 清零，而不是「对手 0→1」的第二输
+  eng.onPvpInfo(pvpEv(355, 213, 3, 1, 1));
+  assert.equal(lostLogs(logs).length, 0, '回填 0 不得把 1-1 的赢局误判为连输第 2 场');
+  // 赢局后的同回合回填也不得把基准打回 0：真连输两场仍要触发
+  eng.onPvpInfo(pvpEv(355, 213, 3, 0, 0));
+  eng.onPvpInfo(pvpEv(355, 213, 4, 1, 2)); // 输 1
+  assert.equal(lostLogs(logs).length, 0);
+  eng.onPvpInfo(pvpEv(355, 213, 5, 1, 3)); // 输 2 → 逃
+  assert.equal(lostLogs(logs).length, 1);
+});
+
 test('E 本场只逃一次 + isEnd 复位：逃过后连输不再逃；isEnd 后新遭遇可再逃（平铺载荷兼容）', () => {
   const { eng, logs } = mkEngine();
   eng.onPvpInfo(pvpEv(92, 170, 1, 0, 0));
@@ -362,7 +381,7 @@ test('C1 低保系统默认闸契约：#tick 前置闸先于补货动作；停�
   assert.ok(src.includes('this.#floorGot = false'), '「买到」位按场复位在位');
 });
 
-test('C1 配置契约：面板二轮收口——展示行/离场/侦察开关删除，抓宠合并 drivePetLevel select + v2 migrate', () => {
+test('C1 配置契约：面板二轮收口——展示行/离场/侦察开关删除，抓宠合并 drivePetLevel select + v3 migrate', () => {
   const src = readFileSync(path.join(featDir, 'index.js'), 'utf8');
   // 低保是系统默认行为：面板/defaults/归一链不得再有任何开关痕迹
   assert.ok(!src.includes('driveBeastBoxFirst'), '面板/defaults/归一链不得再有低保开关');
@@ -386,7 +405,6 @@ test('C1 配置契约：面板二轮收口——展示行/离场/侦察开关删
     'healItems',
     'warnEnabled',
     'warnMode',
-    'driveBoss',
     'driveRevive',
     'driveCheckPower',
     'driveShopTime',
@@ -395,16 +413,27 @@ test('C1 配置契约：面板二轮收口——展示行/离场/侦察开关删
   ]) {
     assert.ok(!src.includes(k), '面板收口：' + k + ' 不得再出现');
   }
-  assert.ok(src.includes("key: 'driveWarnStand'"), '攻击警告硬刚到底 checkbox 在位');
-  assert.ok(src.includes('driveWarnStand: false'), 'defaults 硬刚到底缺省关（=立即转移）');
-  assert.ok(src.includes('warnStand: e.warnStand === true'), 'sanitizeDrive 归布尔');
-  // 抓宠单键 select：不抓宠/至少1~4星五档，defaults 4，v2 migrate 保留旧抓宠意图
+  // driveBoss 旧键精确匹配（driveBossEngage 新键含 driveBoss 前缀，子串匹配会误伤）
+  assert.ok(!src.includes("key: 'driveBoss'"), '面板收口：旧 driveBoss checkbox 不得再出现');
+  assert.ok(!src.includes('driveBoss:'), '面板收口：旧 driveBoss 归一键不得再出现');
+  assert.ok(src.includes("key: 'driveWildEngage'"), '野外区域迎敌 select 在位');
+  assert.ok(src.includes("key: 'driveBossEngage'"), 'BOSS区域迎敌 select 在位');
+  assert.ok(src.includes("driveWildEngage: 'evade'"), 'defaults 野外缺省主动避战');
+  assert.ok(src.includes("driveBossEngage: 'stand'"), 'defaults BOSS 缺省硬刚到底');
+  assert.ok(
+    src.includes("wildEngage: e.wildEngage === 'stand' ? 'stand' : 'evade'"),
+    'sanitizeDrive 野外档归一',
+  );
+  // 抓宠单键 select：不抓/至少1~4星五档，defaults 4，v2 migrate 保留旧抓宠意图
   assert.ok(src.includes("key: 'drivePetLevel'"), '抓宠等级 select 在位');
-  assert.ok(src.includes("label: '不抓宠'"), 'select 含不抓宠档');
+  assert.ok(src.includes("label: '不抓'"), 'select 含不抓档');
   assert.ok(src.includes("label: '至少4星'"), 'select 含至少4星档');
   assert.ok(src.includes('drivePetLevel: 4'), 'defaults 抓宠等级缺省 4');
-  assert.ok(src.includes('version: 2'), '配置版本 v2');
-  assert.ok(src.includes('migrate: function (c, from)'), 'v2 migrate 在位（旧档保留抓宠意图）');
+  assert.ok(src.includes('version: 4'), '配置版本 v4');
+  assert.ok(
+    src.includes('migrate: function (c, from)'),
+    'v4 migrate 在位（旧档保留抓宠/迎敌意愿）',
+  );
   // 拿满自动离场废弃：leave.js 删除；侦察改派生闸（drive.enabled && petLevel>0，无面板开关）
   assert.ok(!existsSync(path.join(featDir, 'leave.js')), 'leave.js 已删除（拿满自动离场废弃）');
   const scout = readFileSync(path.join(featDir, 'scout.js'), 'utf8');
@@ -465,13 +494,13 @@ test('E 点型闸：异点战斗读瓦片快照 pt（BOSS 点也拦）；点型�
   assert.equal(lostLogs(c.logs).length, 1, '点型读不到保持旧行为（⓪ 还有硬检查）');
 });
 
-test('警告验真：新鲜快照确证本点无敌方 UID → 忽略（BOSS 争夺计数/到点噪声）', () => {
+test('警告验真：176 平台新鲜快照确证无敌方 UID → 忽略（到点噪声）', () => {
   const { eng, logs } = mkEngineBase({
     startPoint: { x: 175, y: 177 },
-    pointType: 178,
+    pointType: 176,
     members: [],
   });
-  eng.onTilePush(tileEv(175, 177, 178, []));
+  eng.onTilePush(tileEv(175, 177, 176, []));
   eng.onWarnPush({ data: { num: 25 } });
   assert.equal(noFoeLogs(logs).length, 1, '空队快照 → 判误告忽略');
   assert.equal(eng.debugState().phase.threat, false, '威胁位不得置起');
@@ -516,30 +545,32 @@ test('警告验真 fail-safe：无快照/快照超龄 → 证据不足保守置�
   assert.equal(stale.eng.debugState().phase.threat, false, 'num=0 转移即消警');
 });
 
-test('攻击警告档位：pilot 读 drive.warnStand（stand 全点位硬刚 / transfer 仅营帐/普通平台安全），warn.js 已删', () => {
+test('迎敌档分域：pilot 按脚下点型读 drive.wildEngage/bossEngage（硬刚全点位不逃 / 避战仅营帐/普通平台安全），warn.js 已删', () => {
   const src = readFileSync(path.join(featDir, 'pilot.js'), 'utf8');
   assert.ok(
-    src.includes('const stand = !!((env.cfg().drive || {}).warnStand === true);'),
-    'pilot 读 driveWarnStand 档位',
+    src.includes("const stand = bossHere ? engage !== 'evade' : engage === 'stand';"),
+    'pilot 分域读迎敌档（BOSS 缺省硬刚/野外缺省避战）',
   );
   const safeExpr =
     'const safeHere = stand ? true : curPt === PAB_TENT || curPt === PAB_COMMON_PLANE;';
   assert.equal(src.split(safeExpr).length - 1, 2, '威胁块与 TO 到点 evade-first 两处同式');
-  assert.ok(src.includes('quiet = !stand;'), 'stand 档照常干活含 BOSS 档；transfer 档让路');
+  assert.ok(src.includes('quiet = !stand;'), '硬刚档照常干活含 BOSS 档；避战档让路');
   assert.ok(
     !src.includes('isBossish(curPt) && bossStand'),
-    '旧 BOSS 平台豁免已移除（transfer 真攻击即撤）',
+    '旧 BOSS 平台豁免写法不得回潮（分域后 BOSS 避战档真攻击即撤）',
   );
   assert.ok(!src.includes('cfg().warn'), '不再读 warn 面板配置');
   assert.ok(!existsSync(path.join(featDir, 'warn.js')), 'warn.js 已删除（并入 pilot 威胁块）');
   const idx = readFileSync(path.join(featDir, 'index.js'), 'utf8');
-  assert.ok(idx.includes("key: 'driveWarnStand'"), '面板只留硬刚到底 checkbox');
-  assert.ok(idx.includes('driveWarnStand: false'), '缺省立即转移');
+  assert.ok(idx.includes("key: 'driveWildEngage'"), '面板野外区域迎敌 select');
+  assert.ok(idx.includes("key: 'driveBossEngage'"), '面板 BOSS区域迎敌 select');
+  assert.ok(idx.includes("driveWildEngage: 'evade'"), '野外缺省主动避战');
+  assert.ok(idx.includes("driveBossEngage: 'stand'"), 'BOSS 缺省硬刚到底');
 });
 
 test('硬刚到底 stand 档：井位 173/捕获平台 172 也不逃（safeHere=stand?true 无点型限定）', () => {
   const src = readFileSync(path.join(featDir, 'pilot.js'), 'utf8');
-  // stand 分支 safeHere 恒 true：无任何 pt 守卫（含资源井/捕获平台/BOSS 平台，1115 用户拍板全点位口径）
+  // stand 分支 safeHere 恒 true：无任何 pt 守卫（域内全点位不逃，分域由 stand 变量本身承担）
   assert.ok(
     src.includes('stand ? true : curPt === PAB_TENT || curPt === PAB_COMMON_PLANE'),
     'stand 全点位不逃同式（井位/捕获平台不再例外）',

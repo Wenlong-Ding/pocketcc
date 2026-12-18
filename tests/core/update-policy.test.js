@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 globalThis.__PCC_VERSION__ = '1.4.0';
 globalThis.__OSS_BASE__ = 'https://pcc.example.test/ext/';
-globalThis.__UPDATE_KEY__ = 'k-test';
+globalThis.__UPDATE_PUBKEY__ = 'test-pubkey-for-configured';
 
 const U = await import('../../extension/src/core/update.js');
 
@@ -124,7 +124,7 @@ test('chooseReady：缓存与基线取版本高者，都为空回 none', () => {
   });
 });
 
-test('pickBundle：有更高版本才下载，已最新/锁定/无清单都保持不动', () => {
+test('pickBundle：有更高版本才下载，已最新/无清单都保持不动', () => {
   const latest = manifest();
   assert.deepEqual(U.pickBundle({ readyVer: '1.4.0', latest, shellVer: '1.0.0' }), {
     action: 'download',
@@ -136,11 +136,6 @@ test('pickBundle：有更高版本才下载，已最新/锁定/无清单都保�
   assert.equal(U.pickBundle({ readyVer: '1.5.0', latest, shellVer: '1.0.0' }).reason, 'uptodate');
   assert.equal(U.pickBundle({ readyVer: '1.6.0', latest, shellVer: '1.0.0' }).reason, 'uptodate');
   assert.equal(U.pickBundle({ readyVer: '1.4.0', latest: null }).reason, 'no-manifest');
-  // 用户锁定版本：清单再新也不动
-  assert.equal(
-    U.pickBundle({ readyVer: '1.4.0', latest, shellVer: '1.0.0', locked: true }).reason,
-    'locked',
-  );
 });
 
 test('pickBundle：shellMin 命中即判「必须换壳」，刷新无用故不给下载地址', () => {
@@ -260,18 +255,19 @@ test('tagsFor：latest 用顶层标签，versions 条目用自己的，查不到
   const latest = manifest({
     versions: [{ ver: '1.4.2', file: 'v.js', sha256: 'CC', hmac: 'DD' }],
   });
-  assert.deepEqual(U.tagsFor(latest, '1.5.0'), { sha256: 'aa', hmac: 'bb' });
-  assert.deepEqual(U.tagsFor(latest, '1.4.2'), { sha256: 'cc', hmac: 'dd' }); // 小写口径
-  assert.deepEqual(U.tagsFor(latest, '1.0.0'), { sha256: '', hmac: '' });
-  assert.deepEqual(U.tagsFor(null, '1.5.0'), { sha256: '', hmac: '' });
+  assert.deepEqual(U.tagsFor(latest, '1.5.0'), { sha256: 'aa', hmac: 'bb', sig: '' });
+  assert.deepEqual(U.tagsFor(latest, '1.4.2'), { sha256: 'cc', hmac: 'dd', sig: '' }); // 小写口径
+  assert.deepEqual(U.tagsFor(latest, '1.0.0'), { sha256: '', hmac: '', sig: '' });
+  assert.deepEqual(U.tagsFor(null, '1.5.0'), { sha256: '', hmac: '', sig: '' });
   // 带 file 时按名字精确定位（快照通道同号多份靠这一维分开）：先命中顶层，再命中条目
   assert.deepEqual(U.tagsFor(latest, 'whatever', 'pocketcc-remote-1.5.0.js'), {
     sha256: 'aa',
     hmac: 'bb',
+    sig: '',
   });
-  assert.deepEqual(U.tagsFor(latest, 'whatever', 'v.js'), { sha256: 'cc', hmac: 'dd' });
+  assert.deepEqual(U.tagsFor(latest, 'whatever', 'v.js'), { sha256: 'cc', hmac: 'dd', sig: '' });
   // file 对不上时回落到按版本，旧调用方式行为不变
-  assert.deepEqual(U.tagsFor(latest, '1.4.2', 'nope.js'), { sha256: 'cc', hmac: 'dd' });
+  assert.deepEqual(U.tagsFor(latest, '1.4.2', 'nope.js'), { sha256: 'cc', hmac: 'dd', sig: '' });
 });
 
 test('mergeVersions：同版本以新为准、降序排列、只留最近几条', () => {
@@ -302,6 +298,7 @@ test('makeLatest ↔ parseLatest：发布侧产物被客户端原样读回（清
     file: 'pocketcc-remote-1.5.0.js',
     sha256: 'DEADBEEF',
     hmac: 'CAFEBABE',
+    sig: 'c2lnbmF0dXJl',
     size: 1234,
     notes: '修了个坑',
     min: '1.2.0',
@@ -316,6 +313,7 @@ test('makeLatest ↔ parseLatest：发布侧产物被客户端原样读回（清
         notes: '修了个坑',
         sha256: 'DEADBEEF',
         hmac: 'CAFEBABE',
+        sig: 'c2lnbmF0dXJl',
       },
     ],
     publishedAt: '2026-04-18T09:30:00.000Z',
@@ -326,6 +324,8 @@ test('makeLatest ↔ parseLatest：发布侧产物被客户端原样读回（清
   assert.equal(back.file, 'pocketcc-remote-1.5.0.js');
   assert.equal(back.sha256, 'deadbeef'); // 摘要归小写，与构建侧同口径
   assert.equal(back.hmac, 'cafebabe');
+  assert.equal(back.sig, 'c2lnbmF0dXJl'); // 签名是 base64：只 trim，绝不改大小写
+  assert.equal(back.sigAlg, 'ecdsa-p256-sha256');
   assert.equal(back.size, 1234);
   assert.equal(back.notes, '修了个坑');
   assert.equal(back.min, '1.2.0');
@@ -335,7 +335,11 @@ test('makeLatest ↔ parseLatest：发布侧产物被客户端原样读回（清
     ['1.5.0', '1.4.0'],
   );
   // 客户端拿这份清单要能真跑出「下 1.5.0」的决策，并取到完整性标记与可拼地址
-  assert.deepEqual(U.tagsFor(back, '1.5.0'), { sha256: 'deadbeef', hmac: 'cafebabe' });
+  assert.deepEqual(U.tagsFor(back, '1.5.0'), {
+    sha256: 'deadbeef',
+    hmac: 'cafebabe',
+    sig: 'c2lnbmF0dXJl',
+  });
   const d = U.pickBundle({ readyVer: '1.4.0', latest: back, shellVer: '1.4.0' });
   assert.equal(d.action, 'download');
   assert.equal(
@@ -357,24 +361,30 @@ test('isRevoked：只把「清单已停止支持」类原因算作废，网络�
   assert.equal(U.isRevoked(''), false);
 });
 
+test('isIntegrityReason：完整性失败单独归一类（含新签名字口径与旧壳历史态）', () => {
+  for (const r of ['sha-mismatch', 'sig-mismatch', 'no-sig', 'no-key', 'no-tag', 'hmac-mismatch']) {
+    assert.equal(U.isIntegrityReason(r), true, r);
+  }
+  for (const r of ['network', 'timeout', 'fused', 'no-manifest', 'no-crypto', '']) {
+    assert.equal(U.isIntegrityReason(r), false, r);
+  }
+});
+
 test('shouldPromptUpdate/pendingNote：只在确有另一份发布物待刷新时开口', () => {
   const ctx = { state: U.STATE.READY, pendingId: '1.5.0' };
   assert.equal(U.shouldPromptUpdate(ctx), true);
   assert.equal(U.pendingNote(ctx), '新版 v1.5.0 已就绪，刷新页面即生效');
 
   assert.equal(U.shouldPromptUpdate({ ...ctx, pendingId: '' }), false);
-  assert.equal(U.shouldPromptUpdate({ ...ctx, locked: true }), false);
   assert.equal(U.shouldPromptUpdate({ ...ctx, dismissedId: '1.5.0' }), false);
   assert.equal(U.shouldPromptUpdate({ ...ctx, dismissedId: '1.4.9' }), true);
   assert.equal(U.shouldPromptUpdate({ ...ctx, state: U.STATE.UNCONFIGURED }), false);
-  assert.equal(U.pendingNote({ ...ctx, locked: true }), '');
 });
 
 test('shouldBadge：与小圆点同判据，但不看「稍后」（横幅可关，角标常驻）', () => {
   const ctx = { state: U.STATE.READY, pendingId: '1.5.0' };
   assert.equal(U.shouldBadge(ctx), true);
   assert.equal(U.shouldBadge({ ...ctx, dismissedId: '1.5.0' }), true, '点了「稍后」只是关掉横幅');
-  assert.equal(U.shouldBadge({ ...ctx, locked: true }), false);
   assert.equal(U.shouldBadge({ ...ctx, pendingId: '' }), false);
   assert.equal(U.shouldBadge({ ...ctx, state: U.STATE.UNCONFIGURED }), false);
 });

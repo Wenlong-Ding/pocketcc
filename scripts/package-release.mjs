@@ -9,6 +9,7 @@ import { readFile, writeFile, mkdir, cp, rm, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { hashDir } from './lib/hash-dir.mjs';
 
 /** @type {string} 仓库根目录（正斜杠、带尾斜杠） */
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -75,7 +76,7 @@ function runStep(script, args) {
 }
 
 // 1. 构建（release：minify、关 sourcemap、写版本 sidecar）；命令行透传：
-//    publish-oss.mjs 靠它把升级基址与 HMAC 密钥带进同一次构建，保证「OSS 正文」与「包内基线」逐字节一致。
+//    publish-oss.mjs 靠它把升级基址带进同一次构建，保证「OSS 正文」与「包内基线」逐字节一致（验签公钥来自源码常量，不需注入）。
 runStep('esbuild.config.mjs', ['--release', ...process.argv.slice(2)]);
 
 // 2. 读 sidecar 拿版本号与发布通道（由 esbuild 产出，本脚本消费后删除）
@@ -134,4 +135,22 @@ if (channel !== 'dev') {
 }
 await writeFile(`${outDir}/manifest.json`, JSON.stringify(manifest, null, 2) + '\n');
 
-console.log(`[package-release] 已生成 ${outDir}（v${builtVersion} · 通道 ${channel}）`);
+/**
+ * 壳安装包内容身份：对分发目录内全部文件按相对路径序依次喂入「路径\0内容\0」，算 sha256。
+ * 排除 dist/shell-id.json 自身（本文件在算完之后才写入，永不自指，重跑得到同一个 id）。
+ * 与 esbuild.config.mjs 给 dev 产物写的是同一套算法（scripts/lib/hash-dir.mjs）。
+ * @param {string} dir 分发目录绝对路径
+ * @returns {Promise<string>} 小写十六进制摘要
+ */
+function hashPackage(dir) {
+  return hashDir(dir, { skip: ['dist/shell-id.json'] });
+}
+
+// 6. 壳内容身份随包分发：运行中的壳用 chrome.runtime.getURL('dist/shell-id.json') 读它，
+//    与 shell.json 的 id 比对，回答「我装的到底是哪一份壳」——快照通道同号换包靠它识别。
+const shellId = await hashPackage(outDir);
+await writeFile(`${outDir}/dist/shell-id.json`, JSON.stringify({ id: shellId }, null, 2) + '\n');
+
+console.log(
+  `[package-release] 已生成 ${outDir}（v${builtVersion} · 通道 ${channel} · 壳身份 ${shellId.slice(0, 8)}）`,
+);

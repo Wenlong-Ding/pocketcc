@@ -10,21 +10,25 @@
 
 ## 文档索引
 
-| 文档                                       | 模块                      | 一句话职责                                                                                |
-| ------------------------------------------ | ------------------------- | ----------------------------------------------------------------------------------------- |
-| [core/battle.md](core/battle.md)           | `src/core/battle.js`      | 行军发包载荷构造（三场景：快速/普通/活动派兵）                                            |
-| [core/march.md](core/march.md)             | `src/core/march.js`       | 行军统一抽象（取列表/名额/发撤/生命周期），归一 8 个 feat                                 |
-| [core/item.md](core/item.md)               | `src/core/item.js`        | 物品查询/标识薄工具层（持有量/中文名/奖励解析），收口 4 个 feat                           |
-| [core/map.md](core/map.md)                 | `src/core/map.js`         | 世界地图常量真相+三系坐标转换+单窗 901 只读查询底座，收口 map-meta/coord 与 3 处 901 探针 |
-| [core/cycle.md](core/cycle.md)             | `src/core/cycle.js`       | A 原语：电平调和循环驱动器（单飞/合并/绝不停摆），已收口 P0 四 feat                       |
-| [core/snapshot-pool.md](core/snapshot-pool.md) | `src/core/snapshot-pool.js` | D 原语：快照观测池（边沿推送即事实、无重放读通道时的入池/键控去重/延迟消耗）              |
-| [core/resource.md](core/resource.md)       | `src/core/resource.js`    | 资源田编号真相+只读查询薄底座（groupType/族级天花板/`RESOURCE_MAX_LEVEL`）                |
-| [core/world-state.md](core/world-state.md) | `src/core/world/state.js` | 世界态归一层（Kind/Place/Phase/Gen），为 `world` 门控与跨服图降级提供单一真相             |
-| [core/reactor.md](core/reactor.md)         | `src/core/reactor.js`     | 功能调度中枢：spec 说明书驱动的生命周期装配、门控重算、`ctx.on.*` 退订托管                |
-| [core/net.md](core/net.md)                 | `src/core/net.js`         | 网络底座：双通道 hook + 三 bus 命名空间 + promise 发包 + req↔resp reqTime 配对            |
-| [core/registry.md](core/registry.md)       | `src/core/registry.js`    | 特征存储与运行时编排：descriptor 聚合 + 配置版本化（version/migrate/strictConfig）        |
-| [core/storage.md](core/storage.md)         | `src/core/storage.js`     | UID 隔离存储抽象：双 blob + slot + raw 通道 + 每 blob 串行队列 + 上下文失效降级           |
-| [core/ui.md](core/ui.md)                   | `src/core/acl/ui.js`      | 原生 UI 开关/回退：OpenUI/CloseUI 主路 + 组件 `close()` 逐层回退兜底（Esc 关窗/回退）     |
+| 文档                                           | 模块                        | 一句话职责                                                                                  |
+| ---------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------- |
+| [core/battle.md](core/battle.md)               | `src/core/battle.js`        | 行军发包载荷构造（三场景：快速/普通/活动派兵）                                              |
+| [core/march.md](core/march.md)                 | `src/core/march.js`         | 行军统一抽象（取列表/名额/发撤/生命周期），归一 8 个 feat                                   |
+| [core/item.md](core/item.md)                   | `src/core/item.js`          | 物品查询/标识薄工具层（持有量/中文名/奖励解析），收口 4 个 feat                             |
+| [core/map.md](core/map.md)                     | `src/core/map.js`           | 世界地图常量真相+三系坐标转换+单窗 901 只读查询底座，收口 map-meta/coord 与 3 处 901 探针   |
+| [core/cycle.md](core/cycle.md)                 | `src/core/cycle.js`         | A 原语：电平调和循环驱动器（单飞/合并/绝不停摆），已收口 P0 四 feat                         |
+| [core/activity-hub.md](core/activity-hub.md)   | `src/core/activity-hub.js`  | B 原语：活动感知总线（841 快照 + 10904/10912 合并 + 3103 重查），已收口 7 feat + city-award |
+| [core/claim-runner.md](core/claim-runner.md)   | `src/core/claim-runner.js`  | C 原语：活动领取执行器（协议分派/节奏/退避/回执分类），收口 feat 自建退避                   |
+| [core/snapshot-pool.md](core/snapshot-pool.md) | `src/core/snapshot-pool.js` | D 原语：快照观测池（边沿推送即事实、无重放读通道时的入池/键控去重/延迟消耗）                |
+| [core/resource.md](core/resource.md)           | `src/core/resource.js`      | 资源田编号真相+只读查询薄底座（groupType/族级天花板/`RESOURCE_MAX_LEVEL`）                  |
+| [core/world-state.md](core/world-state.md)     | `src/core/world/state.js`   | 世界态归一层（Kind/Place/Phase/Gen），为 `world` 门控与跨服图降级提供单一真相               |
+| [core/reactor.md](core/reactor.md)             | `src/core/reactor.js`       | 功能调度中枢：spec 说明书驱动的生命周期装配、门控重算、`ctx.on.*` 退订托管                  |
+| [core/net.md](core/net.md)                     | `src/core/net.js`           | 网络底座：双通道 hook + 三 bus 命名空间 + promise 发包 + req↔resp reqTime 配对              |
+| [core/registry.md](core/registry.md)           | `src/core/registry.js`      | 特征存储与运行时编排：descriptor 聚合 + 配置版本化（version/migrate/strictConfig）          |
+| [core/storage.md](core/storage.md)             | `src/core/storage.js`       | UID 隔离存储抽象：双 blob + slot + raw 通道 + 每 blob 串行队列 + 上下文失效降级             |
+| [core/ui.md](core/ui.md)                       | `src/core/acl/ui.js`        | 原生 UI 开关/回退：OpenUI/CloseUI 主路 + 组件 `close()` 逐层回退兜底（Esc 关窗/回退）       |
+
+> 跨模块 UI 约定：[ui-width.md](ui-width.md) —— 面板窄屏宽度契约（320/360 基准、比例定宽、`npm run ui-audit`）。
 
 （规划中：core/player.md——后续同类 API 改动时补。）
 
@@ -36,9 +40,18 @@
 > [`feat-战区宝藏.md`](feat-战区宝藏.md)（`src/feats/cq26/excav/index.js`，含「为什么不嗅探地图地块 / 不用 EventCenter」的通道选型取舍）、
 > [`feat-霜之密所抢购.md`](feat-霜之密所抢购.md)（`src/feats/cq26/shop/index.js`，含「为何 burst 必须 `gate:false` 裸发 + 本地镜像收敛」「push 与 status 1→2 同秒 ⇒ 无可提前量」的取舍）、
 > [`feat-机械制药.md`](feat-机械制药.md)（`src/feats/player/potion-craft/index.js`，制药 lane 单飞排产）、
-> [`feat-快速修理.md`](feat-快速修理.md)（`src/feats/player/quick-repair/index.js`，英雄免费快速修理 + 医院加速，含「只开免费线」灰度用法）、
+> [`feat-快速修理.md`](feat-快速修理.md)（引擎 `src/core/repair/` + feat `src/feats/player/quick-repair/index.js`，英雄免费快速修理 + 医院加速，含「只开免费线」灰度用法）、
+> [`feat-采集编队解锁.md`](feat-采集编队解锁.md)（`src/feats/player/gather-preset/`，军10 门控的客户端旁路 + 保存本地托管，含服务端「等级不足」实测与数据边界告知）、
+> [`feat-war-dock-mecha.md`](feat-war-dock-mecha.md)（`src/feats/battle/war-dock/mecha/`，世界地图内联**战备坞**的机甲部分：圆环表达维修剩余/出征血量，四手段维修确认气泡，三带吸附拖拽（贴边/居中跟随视口）+ 出征机甲点击定位（flyMarch 失败退回 flyTo 目标点）+ 无双额外机甲口径，含未实证项清单）、
+> [`feat-war-dock.md`](feat-war-dock.md)（**战备坞唯一权威文档，以 2026-12-16 代码为准**：产品定位与边界、六类槽功能地图、目录与数据流架构、槽位/分组数据模型与迁移、容器交互标准、槽内容契约、只算不发/单槽单飞/硬闸/对账的动作标准，以及新增槽类型的十二步加槽规范；配套 Skill `war-dock-slot-authoring`）、
+> [`feat-war-dock-replenish.md`](feat-war-dock-replenish.md)（战备坞兵种补员手段清单与设置规范分析稿：修复/兵卡/训练/合兵/雷神逐项协议、前置、成本与证据分级，含证据缺口与待确认项）、
+> [`feat-war-dock-p4.md`](feat-war-dock-p4.md)（战备坞 P4 补员计划与确认框口径与实现说明：输入就绪度、渠道试算、全链路即时硬闸、跨槽保护、计划对象、坞内确认气泡与降级，明确只算不发）、
+> [`feat-war-dock-p5.md`](feat-war-dock-p5.md)（战备坞 P5 发包与对账：渠道权限与证据门槛、计划 v2 可执行句柄、单槽单飞状态机、在途令牌、对账来源、分阶段验收与待确认项；**P5a 已落地**——修复执行委托 quickRepair + 计数对账）、
+> [`feat-红包自动领取.md`](feat-红包自动领取.md)（`src/feats/activity/red-bag/`，26FEB 联盟红包聊天边沿领取，含「841 无活动实例故不走 hub/9896」的取证状态表）、
 > [`feat-假面舞会.md`](feat-假面舞会.md)（`src/feats/activity/mask-dance/`，2026 万圣节基地宝箱领取，含「协议已实证 + 运行时缺口待探针」的取证状态表）、
-> [`feat-夺宝奇兵.md`](feat-夺宝奇兵.md)（`src/feats/activity/cs-hunt/`，事件/技能/组队/战斗装配四面板的逐行源码核验与方案定稿）。
+> [`feat-夺宝奇兵.md`](feat-夺宝奇兵.md)（`src/feats/activity/cs-hunt/`，事件/技能/组队/战斗装配四面板的逐行源码核验与方案定稿）、
+> [`快捷攻击-XL2钢铁战车.md`](快捷攻击-XL2钢铁战车.md)（`src/feats/battle/quick-attack/index.js` 注册表 `xl2` 场景，**不是独立 feat**：我方/敌方两个钢铁战车面板按 `_isEnemy` 分流 267/268，含录制逐键对过的载荷表与「未实证项」清单）、
+> [`feat-夺宝飞船轮次.md`](feat-夺宝飞船轮次.md)（`src/feats/system/map/` 夺宝飞船 tab 轮次列，三级时间锚点 139 arrive / 21380 entry / 雪花 t0 + 38/50/61s 区间推算，含外来船锚点覆盖率实测与降级链）。
 >
 > [`荒芜冰原-巨熊盛宴.md`](荒芜冰原-巨熊盛宴.md)（CQ26 **BWL 线**「巨熊盛宴」玩法说明，**纯逆向 + 录制实证、未实现 feat**）—— 阶段机（GATHER→FEED→SHOW，22032）+ 融冰 2103 / 小游戏 2129 / 礼盒 2106 / 密礼 2108·22064 / 能量喂养 22044 / **巨熊宝藏**（奖励宝箱 实体 315·2104/2105）逐条协议与实录数值；与采集线（NWL）互斥独立。
 >
@@ -52,11 +65,12 @@
 
 跨模块的架构级取舍——那些「后来者会问为什么不是另一种做法」且难以逆转的决定，一篇一个，按序编号，放 [`adr/`](adr/)：
 
-| 编号                                                     | 决定                                 | 状态           |
-| -------------------------------------------------------- | ------------------------------------ | -------------- |
-| [ADR-0001](adr/0001-uid-gated-build-distribution.md)     | 构建期按 UID 出授权包                | 已被 0002 取代 |
-| [ADR-0002](adr/0002-remote-bundle-delivery.md)           | 远程下发 bundle（薄壳 + OSS 远程体） | accepted       |
-| [ADR-0003](adr/0003-release-channels.md)                 | 发布通道是版本号之外的独立维度       | accepted       |
+| 编号                                                 | 决定                                              | 状态           |
+| ---------------------------------------------------- | ------------------------------------------------- | -------------- |
+| [ADR-0001](adr/0001-uid-gated-build-distribution.md) | 构建期按 UID 出授权包                             | 已被 0002 取代 |
+| [ADR-0002](adr/0002-remote-bundle-delivery.md)       | 远程下发 bundle（薄壳 + OSS 远程体）              | accepted       |
+| [ADR-0003](adr/0003-release-channels.md)             | 发布通道是版本号之外的独立维度                    | accepted       |
+| [ADR-0004](adr/0004-asymmetric-update-signing.md)    | 远程体验签改非对称（ECDSA P-256）与存量壳兼容迁移 | accepted       |
 
 与 `core/*.md`「一个 API 一篇」的分工：ADR 记的是**整体形态与有意反转**（为什么承担远程下发风险、为什么通道不能进版本号），API 文档记的是**模块内部的取舍**。新增一篇的格式与「什么时候值得写」见 skill `domain-modeling`。
 

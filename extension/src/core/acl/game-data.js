@@ -1,13 +1,23 @@
 /**
  * ACL 域切片 · 玩家/游戏数据只读面 + 配置数据表（core/acl/game-data.js）
+ *
+ * 兼收跨玩法共用的游戏域常量（如月卡档位 ID）：feat 之间禁止互相 import，共享 ID 只能下沉本层。
  * 原 core/game-api.js 的「玩家/游戏数据」区段（一键领取常量/helper + gameData 巨对象 + gameConf），
- * 按域拆分片7逐字迁出（行为零变化）。l10n 经同目录 import；本切片对外导出 gameData/gameConf，
- * 由 game-api re-export 保 69 处消费方路径不破，并继续在 game-api 尾部经 registerSharedValue 挂插槽。
+ * 按域拆分片7迁出；原迁移区段保持行为不变，后续能力在本切片内增量扩展。l10n 经同目录 import；
+ * 本切片对外导出 gameData/gameConf，由 game-api re-export 保 69 处消费方路径不破，
+ * 并继续在 game-api 尾部经 registerSharedValue 挂插槽。
  */
 import { game } from '../game.js';
 import { SYM, probe, ns, userData, setSharedCapsProbe } from '../acl-engine.js';
 import { l10n } from './l10n.js';
 import { bits } from './bits.js';
+
+/**
+ * 计时月卡「至尊月卡」商店档位 ID（公开客户端 ExchangeController.MONTHLYCARD_SHIT_ID_NEW）。
+ * 同一张卡同时承载每日礼包与广告 x2 特权；月卡 feat 与广告奖励 feat 共用，故下沉本层。
+ * @type {number}
+ */
+export const CARD_ID_MONTHLY = 5003;
 
 // ─────────────────────── 一键领取（TaskRelax 集中领取）开启闸只读枚举 ───────────────────────
 
@@ -19,6 +29,8 @@ const TASK_RELAX_ADVENTURE_CFG = 79092;
 const TASK_RELAX_ADVENTURE_GROUP = 3800;
 /** @type {number} 金币收割机建筑 type（getBuildingByType(6)） */
 const TASK_RELAX_HARVESTER_TYPE = 6;
+/** @type {number} DataConfig 5085：金币收割机每日免费「立即收取」次数基础值（CollectionMachine.cpnEnable 实证） */
+const COIN_MACHINE_FREE_CFG = 5085;
 /** @type {Object<string,number>} TaskRelaxType 枚举值（源码实证：11/21/22/31/41/42），仅记成员名→数值，游戏漂移时改此处 */
 const TASK_RELAX_TYPE = {
   ISLE: 11,
@@ -63,6 +75,21 @@ function mechaTowerOpen() {
   } catch (e) {
     return false;
   }
+}
+
+/**
+ * 城外观（城市皮肤）显示名（只读、查表）：SKIN 表行的 name 是 loc 键（形如 skin_name_1719000），经 l10n.text 译文。
+ * skinId 0 = 默认城皮（游戏侧不建行）；表行缺失/无 name/译文回落到键本身一律兜底「皮肤 <skinId>」，保证面板选项永不空标签。
+ * @param {number} skinId 城外观 id
+ * @returns {string} 显示名
+ */
+function castleFaceName(skinId) {
+  if (!(skinId > 0)) return '默认城皮';
+  var row = l10n.tableRow('SKIN', skinId);
+  var key = row && (row.name != null ? row.name : row.Name);
+  if (!key) return '皮肤 ' + skinId;
+  var t = l10n.text(String(key));
+  return t && t !== String(key) ? t : '皮肤 ' + skinId;
 }
 
 /**
@@ -114,6 +141,10 @@ function taskRelaxTypeOpen(type) {
  * @type {number}
  */
 const GAME_DAY_RESET_OFFSET = 57600;
+/** @type {number} 1970-01-01 为周四；以服务器本地日序推算周一零点 */
+const EPOCH_WEEKDAY = 3;
+/** @type {number} 一周秒数 */
+const WEEK_SECONDS = 7 * 86400;
 
 /**
  * @type {number} 排除捐赠的科技组 sid 10900（字典 alliance_tech_name10900=快速作战）：剩余捐赠次数走独立能量池
@@ -153,6 +184,181 @@ function diamondItemFaces() {
   return m;
 }
 
+/** @type {Object<number,string>} 金融中心购物车 tabType → 游戏配置表名（ ShoppingCollectTools.getShopCollectCfg 同口径） */
+const SHOPPING_CART_TABLES = {
+  2: 'SHOP',
+  3: 'VIP_SHOP',
+  4: 'LEGIONSHOP',
+  5: 'EXPEDITION_SHOP',
+  6: 'ISLAND_SHOP',
+  7: 'MINING',
+  12: 'csb_shop',
+  13: 'ALLIANCE_SHOP',
+  14: 'recovery_shop',
+  16: 'behemoth_shop',
+};
+
+/**
+ * 联盟商店折扣（万分比，只读）：游戏 AllianceShopData.getDiscount = 1e4 ×
+ * Buff.getBuffPercentValue(BuffType.AllianceDiscount)，再由 AllianceShopItemData.getBuyCommodityPrice
+ * 折进 price_shop 并向下取整。折扣本身是联盟 buff，不依赖联盟商店面板是否拉过数据。
+ * Buff 门面缺失/符号漂移返回 null：调用方必须 fail-closed——按原价误判余额会比少兑一项更糟。
+ * @returns {number|null} 万分比折扣（0 = 无折扣，属合法读数）；null = 读不到
+ */
+function allianceDiscountBps() {
+  var u = userData();
+  var B = u && u.Buff;
+  if (!B || typeof B.getBuffPercentValue !== 'function') return null;
+  var gd = probe(SYM.modules.gameDefine, () => ns(game.get(SYM.modules.gameDefine)));
+  var buffType = gd && gd.BuffType && gd.BuffType.AllianceDiscount;
+  if (!Number.isFinite(Number(buffType))) return null;
+  var pct;
+  try {
+    pct = Number(B.getBuffPercentValue(buffType));
+  } catch (e) {
+    return null;
+  }
+  return Number.isFinite(pct) ? 1e4 * pct : null;
+}
+
+/**
+ * 把购物车 4204 应答归一成纯规划输入；配置、货币、限购知识只留在 ACL。
+ * 不调用游戏 Update/init 方法，也不暴露 UserData 私有引用。type=13 联盟商店按游戏口径取
+ * 「限购商品 + buff 折扣价」：非限购商品游戏一键同样不买（getBuyLimit 回 -99），折扣读不到则
+ * fail-closed 跳过，不能按原价误兑。
+ * @param {*} singleShopData pbAck.shoppingCarInfo.singleShopData
+ * @returns {{items:Array<object>, skipped:Array<object>}|null} null=应答缺数组；items 保持游戏 Map 遍历顺序
+ */
+function normalizeShoppingCart(singleShopData) {
+  if (!Array.isArray(singleShopData)) return null;
+  var u = userData();
+  if (!u || !l10n.tableReady()) return null;
+  var items = [];
+  var skipped = [];
+  /** @type {Object<string,number>} 货币池快照；规划器按 items 顺序扣减 */
+  var balances = Object.create(null);
+  /** @type {Function} 读货币余额；Item 型按道具 ID，其余按 ShoppingCurrencyType */
+  function balanceOf(currencyType, currencyId) {
+    var key = currencyType + ':' + currencyId;
+    if (balances[key] != null) return balances[key];
+    var n = 0;
+    if (currencyType === 1) n = Number(u.Resource && u.Resource.Gold) || 0;
+    else if (currencyType === 2) n = Number(u.Resource && u.Resource.BountyMilitary) || 0;
+    else if (currencyType === 3) n = Number(u.Resource && u.Resource.AdventureCoin) || 0;
+    else if (currencyType === 4) n = Number(u.Resource && u.Resource.CsbRes) || 0;
+    else if (currencyType === 5) n = Number(u.IslandBattleData && u.IslandBattleData.points) || 0;
+    else if (currencyType === 7) n = Number(u.Resource && u.Resource.Honor) || 0;
+    else if (currencyType === 6) n = Number(callNumFn(u, 'getItemAmount', currencyId)) || 0;
+    balances[key] = n;
+    return n;
+  }
+  for (var i = 0; i < singleShopData.length; i++) {
+    var shop = singleShopData[i];
+    var shopType = Number(shop && shop.shopType) || 0;
+    var rows = shop && shop.productPurchasedData;
+    if (!Array.isArray(rows)) continue;
+    for (var j = 0; j < rows.length; j++) {
+      var row = rows[j];
+      var productId = bits.int64Str(row && row.productId);
+      if (!productId) continue;
+      var table = SHOPPING_CART_TABLES[shopType];
+      var cfg = table ? l10n.tableRow(table, productId) : null;
+      if (!cfg) {
+        skipped.push({ shopType: shopType, productId: productId, reason: 'shop-config-missing' });
+        continue;
+      }
+      // ShoppingCurrencyType 与 FinancialCenterTabType 不同：2/3 都是 Gold(1)，4/5/6/12 分别为 2/3/5/4，13 为 Honor(7)。
+      var currencyType = { 2: 1, 3: 1, 4: 2, 5: 3, 6: 5, 12: 4, 13: 7 }[shopType] || 0;
+      var currencyId = 0;
+      var price = Number(cfg.price_shop) || 0;
+      var limit = Number(cfg.buy_limit);
+      if (shopType === 14) {
+        currencyType = 6;
+        var recycleCfg = l10n.tableRow('DATACONFIG', 2181903);
+        currencyId = Number(recycleCfg && recycleCfg.value) || 0;
+      } else if (shopType === 16) {
+        currencyType = 6;
+        currencyId = Number(cfg.costItemId) || 0;
+        price = Number(cfg.costItemNum) || 0;
+        var timeLimit = cfg.timeBuyLimit ? String(cfg.timeBuyLimit).split(',') : [];
+        limit = timeLimit.length ? Number(timeLimit[1]) || 0 : Number(cfg.buy_limit) || 0;
+      } else if (shopType === 7) {
+        currencyType = 6;
+        limit = Number(cfg.limit) > 0 ? Number(cfg.limit) : -1;
+        var needs = cfg.needItem ? String(cfg.needItem).split(',') : [];
+        for (var k = 0; k < needs.length; k++) {
+          var pair = needs[k].split('|');
+          if (pair.length === 2) {
+            currencyId = Number(pair[0]) || 0;
+            price = Number(pair[1]) || 0;
+          }
+        }
+      } else if (shopType === 13) {
+        // 联盟商店只读口径：限购额度取 timeBuyLimit 第二段（与 buy_limit 二选一，同 AllianceShopItemData）；
+        // 非限购商品游戏一键同样不买（getBuyLimit 回 -99 → 余量恒负），这里直接归入 skipped 留痕。
+        var allianceTimeLimit = cfg.timeBuyLimit ? String(cfg.timeBuyLimit).split(',') : [];
+        if (!(Number(cfg.buy_limit) > 0) && !allianceTimeLimit.length) {
+          skipped.push({
+            shopType: shopType,
+            productId: productId,
+            reason: 'alliance-not-limit-commodity',
+          });
+          continue;
+        }
+        limit = allianceTimeLimit.length
+          ? Number(allianceTimeLimit[1]) || 0
+          : Number(cfg.buy_limit);
+        var discountBps = allianceDiscountBps();
+        if (discountBps == null) {
+          skipped.push({
+            shopType: shopType,
+            productId: productId,
+            reason: 'alliance-discount-unavailable',
+          });
+          continue;
+        }
+        // 逐字复刻 getBuyCommodityPrice 的算式与取整方向，保证面板价与规划价同源。
+        price = discountBps > 0 ? Math.floor(price - price * (discountBps / 1e4)) : price;
+      } else if ((shopType === 2 || shopType === 3) && productId === '13') {
+        // 游戏 ItemShopCollect/VipShopCollect 对 shopId=13 叠加 ShopBuyGold buff。
+        var gd = probe(SYM.modules.gameDefine, () => ns(game.get(SYM.modules.gameDefine)));
+        var buffType = gd && gd.BuffType && gd.BuffType.ShopBuyGold;
+        var buffed = NaN;
+        try {
+          if (u.Buff && typeof u.Buff.getValueWithBuff === 'function')
+            buffed = Number(u.Buff.getValueWithBuff(limit, buffType, true));
+        } catch (e) {
+          buffed = NaN;
+        }
+        if (!Number.isFinite(Number(buffType)) || !Number.isFinite(buffed)) {
+          skipped.push({
+            shopType: shopType,
+            productId: productId,
+            reason: 'shop-buff-unavailable',
+          });
+          continue;
+        }
+        limit = buffed;
+      }
+      if (!Number.isFinite(limit) && limit !== -1) {
+        skipped.push({ shopType: shopType, productId: productId, reason: 'buy-limit-missing' });
+        continue;
+      }
+      items.push({
+        shopType: shopType,
+        productId: productId,
+        purchasedBuyNum: Number(row.purchasedBuyNum) || 0,
+        chooseNum: Number(row.chooseNum) || 0,
+        price: price,
+        buyLimit: limit,
+        currencyKey: currencyType + ':' + currencyId,
+        balance: balanceOf(currencyType, currencyId),
+      });
+    }
+  }
+  return { items: items, skipped: skipped };
+}
+
 export const gameData = {
   /** 当前服务器时间（秒），实时取值不缓存；取不到返回 0 */
   serverTime() {
@@ -173,6 +379,184 @@ export const gameData = {
     if (!t) return 0;
     var dayStart = t - ((t - GAME_DAY_RESET_OFFSET) % 86400);
     return dayStart + 86400;
+  },
+  /**
+   * 服务器本地墙钟「今日 0 点」绝对毫秒（日界口径同 nextDailyResetTs，UTC 16:00 日界线）。
+   * 纯时钟换算、不依赖任何功能的每日刷新点是否已同步——面板时段归属/进度游标用它做日帧，
+   * 未同步到刷新点时不会退化到 UTC 日界（否则 UTC+8 玩家的日内偏移会整体偏 8 小时）。
+   * @param {number} [nowMs] 参考时刻（毫秒，epoch）；缺省取当前服务器钟
+   * @returns {number} 绝对毫秒；时钟不可用（0）返回 0
+   */
+  serverDayStartMs(nowMs) {
+    var t = nowMs == null ? gameData.serverTime() * 1000 : Number(nowMs) || 0;
+    if (!t) return 0;
+    var dayMs = 86400000;
+    return t - ((((t - GAME_DAY_RESET_OFFSET * 1000) % dayMs) + dayMs) % dayMs);
+  },
+  /**
+   * 下一个服务器本地「周一 0 点」的绝对秒；与每日日界共用 UTC+8 偏移。
+   * 1970-01-01 为周四，因此 dayIndex 减 3 后对 7 取余即距本周一的天数。
+   * @param {number} [fromTs] 参考服务器秒（缺省取当前 ServerTime）
+   * @returns {number} 下一个周界秒；时钟不可用返回 0
+   */
+  nextWeeklyResetTs(fromTs) {
+    var t = fromTs == null ? gameData.serverTime() : Number(fromTs) || 0;
+    if (!t) return 0;
+    var dayIndex = Math.floor((t - GAME_DAY_RESET_OFFSET) / 86400);
+    var sinceMonday = (((dayIndex - EPOCH_WEEKDAY) % 7) + 7) % 7;
+    return (dayIndex - sinceMonday) * 86400 + GAME_DAY_RESET_OFFSET + WEEK_SECONDS;
+  },
+  /**
+   * 军级/VIP 每日免费礼包只读状态（UserData.VipLevel/VipRewardCdTime）。
+   * @returns {{level:number, cooldownTs:number}|null} level=0 是有效 VIP0；字段缺失才返回 null
+   */
+  vipDailyGift() {
+    var u = userData();
+    if (!u || u.VipLevel == null || u.VipRewardCdTime == null) return null;
+    return {
+      level: Number(u.VipLevel) || 0,
+      cooldownTs: Number(u.VipRewardCdTime) || 0,
+    };
+  },
+  /**
+   * 金币收割机每日免费「立即收取」次数上限（只读）：DATACONFIG 5085 + BuffType.CoinMachineAddFreeTimes 加成
+   * （源码 CollectionMachine.cpnEnable：`Number(getDataConfigData(5085)) + UserData.Buff.getBuffAddValue(...)`）。
+   * 这是判断 1802 是否花钻石的唯一依据：已用免费次数 < 本上限才 0 钻石。
+   * @returns {number} 上限；任一环读不到返回 -1（调用方 fail-closed，绝不发 1802）
+   */
+  coinMachineFreeMax() {
+    var raw = gameConf.dataConfig(COIN_MACHINE_FREE_CFG);
+    if (String(raw) === '') return -1;
+    var base = Number(raw);
+    if (!Number.isFinite(base)) return -1;
+    var gd = probe(SYM.modules.gameDefine, () => ns(game.get(SYM.modules.gameDefine)));
+    var bt = gd && gd.BuffType && gd.BuffType.CoinMachineAddFreeTimes;
+    if (bt == null) return -1;
+    var u = userData();
+    var B = u && u[SYM.dataProps.buffPool];
+    if (!B || typeof B.getBuffAddValue !== 'function') return -1;
+    var bonus;
+    try {
+      bonus = Number(B.getBuffAddValue(bt)) || 0;
+    } catch (e) {
+      return -1;
+    }
+    return Math.max(0, base + Math.max(0, bonus));
+  },
+  /**
+   * 购物车 4204 应答的只读规划投影（配置/限购/货币均归一为标量）。
+   * @param {*} singleShopData pbAck.shoppingCarInfo.singleShopData
+   * @returns {{items:Array<object>, skipped:Array<object>}|null}
+   */
+  shoppingCart(singleShopData) {
+    return normalizeShoppingCart(singleShopData);
+  },
+  /**
+   * 套装金币 3963 应答的免费额度只读投影。
+   * @param {*} info pbAck.decorationContentShopGetInfo
+   * @returns {{canGetFreeNum:number}|null} 字段缺失返回 null，0 是服务端明确无免费额度
+   */
+  decorationFreeGift(info) {
+    if (!info || info.canGetFreeNum == null) return null;
+    var n = Number(info.canGetFreeNum);
+    if (!Number.isFinite(n)) return null;
+    return { canGetFreeNum: Math.max(0, Math.floor(n)) };
+  },
+  /**
+   * 计时月卡状态（只读 UserData.TimeCards；游戏 updateTimeCards 的标量投影）。
+   * 月卡 UI 直接消费 cardId/endTime/nextRewardTime；ID 按字符串读，时刻按 epoch 秒归一，
+   * 不把游戏私有对象或引用暴露给玩法层。未登录/数据未同步返回 []。
+   * @returns {{cardId:string, endTime:number, nextRewardTime:number}[]}
+   */
+  timeCards() {
+    var u = userData();
+    var list = u && u.TimeCards;
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      var id = bits.int64Str(c && c.cardId);
+      if (!id) continue;
+      out.push({
+        cardId: id,
+        endTime: bits.int64ToNum(c.endTime),
+        nextRewardTime: bits.int64ToNum(c.nextRewardTime),
+      });
+    }
+    return out;
+  },
+  /**
+   * 按 ID 查一张计时月卡（只读，timeCards 的字符串精确匹配）。
+   * @param {number|string} cardId 商店档位 ID（如当前计时月卡 5003）
+   * @returns {{cardId:string, endTime:number, nextRewardTime:number}|null}
+   */
+  monthlyCard(cardId) {
+    var want = bits.int64Str(cardId);
+    if (!want) return null;
+    var list = gameData.timeCards();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].cardId === want) return list[i];
+    }
+    return null;
+  },
+  /**
+   * 每日悬赏任务只读投影（UserData.DailyQuests，登录下发 + 游戏侧 push 维护）。
+   * 只暴露标量，不把 QuestData 私有对象/引用交给玩法层；ID 按字符串读避免 64 位精度问题。
+   * 配置三标量取自任务实例 q.Data getter（DAILYTASK / dailyTask_v2 换表由游戏自动处理，扩展无需读表）：
+   * condition（条件码，203=采集资源）、conditionId（资源类型）、conditionNum（目标量）；
+   * getter 可能抛错（表未就绪）→ try/catch 归 0，既有 id/progress/state 投影不受影响。
+   * @returns {{id:string, progress:number, state:number, condition:number, conditionId:number, conditionNum:number}[]}
+   */
+  dailyQuests() {
+    var u = userData();
+    var list = u && u.DailyQuests;
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var q = list[i];
+      var id = bits.int64Str(q && q.Id);
+      if (!id) continue;
+      var cfg;
+      try {
+        cfg = q && q.Data;
+      } catch (e) {
+        cfg = null;
+      }
+      out.push({
+        id: id,
+        progress: Number(q && q.Num) || 0,
+        state: Number(q && q.State) || 0,
+        condition: Number(cfg && cfg.condition) || 0,
+        conditionId: Number(cfg && cfg.condition_id) || 0,
+        conditionNum: Number(cfg && cfg.condition_num) || 0,
+      });
+    }
+    return out;
+  },
+  /**
+   * 每日任务完成数（UserData.getDailyQuestFinishCount）；不可读时返回 0。
+   * @returns {number}
+   */
+  dailyQuestFinishCount() {
+    var u = userData();
+    if (!u || typeof u.getDailyQuestFinishCount !== 'function') return 0;
+    try {
+      return Number(u.getDailyQuestFinishCount()) || 0;
+    } catch (e) {
+      return 0;
+    }
+  },
+  /**
+   * 每日任务宝箱状态只读投影（UserData.dailyQuestBoxStateArray，索引 0 对应 boxId=1）。
+   * @returns {number[]}
+   */
+  dailyQuestBoxStates() {
+    var u = userData();
+    var list = u && u.dailyQuestBoxStateArray;
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) out.push(Number(list[i]) || 0);
+    return out;
   },
   /** 本人 StrUid（快速登录模式下与数字 UID 不同）；取不到返回 '' */
   strUid() {
@@ -269,6 +653,27 @@ export const gameData = {
     }
   },
   /**
+   * 一键治疗重伤（降级合成）只读可用性。逐字源码 HospitalComponentNew.updateOneClickDownActive：
+   * Level >= DATACONFIG 45001004（缺省 80）且 serverTransferRange 命中 DATACONFIG 45001005 白名单
+   * 且 FunctionOn(quick_downgrade_synthesis)。本方法只判账号/区服闸，目标军种是否有伤兵由调用方数。
+   * @returns {{ok:boolean, reason:string}}
+   */
+  quickDowngradeGate() {
+    var u = userData();
+    if (!u) return { ok: false, reason: '账号数据未就绪' };
+    var minLevel = Number(gameConf.dataConfig(45001004) || 80) || 80;
+    if (!(Number(u.Level) >= minLevel)) return { ok: false, reason: '等级未达一键治疗门槛' };
+    var white = String(gameConf.dataConfig(45001005) || '');
+    var range = String(u.serverTransferRange == null ? '' : u.serverTransferRange);
+    if (!white || white.split(',').indexOf(range) < 0) {
+      return { ok: false, reason: '当前区服未开放一键治疗' };
+    }
+    if (!gameData.functionOn('quick_downgrade_synthesis')) {
+      return { ok: false, reason: '一键治疗开关未开启' };
+    }
+    return { ok: true, reason: '' };
+  },
+  /**
    * 本人基地世界坐标（UserData.WorldCoord，口径同 NWorldMapUIComponent 的小地图定位）。
    * @returns {{x:number, y:number}|null} 取不到/字段不全返回 null
    */
@@ -357,6 +762,37 @@ export const gameData = {
     }
   },
   /**
+   * 雷神特训增益读数（只读）：等级偏移/批量加值按 Buff.getBuffAddValue，
+   * 加速与资源减免按 Buff.getBuffPercentValue（小数比例）。
+   * 池/枚举缺失按 0——方向保守：批量与加速读小只会少排/多估时长，减免读小只会高估成本，
+   * 都只会少花不会多花（最终仍以服务器回执为准）。
+   * @returns {{levelAdd:number, batchAdd:number, speedPct:number, resPct:number, elemPct:number}}
+   */
+  thorTrainingBuffs() {
+    var out = { levelAdd: 0, batchAdd: 0, speedPct: 0, resPct: 0, elemPct: 0 };
+    var u = userData();
+    var B = u && u[SYM.dataProps.buffPool];
+    var gd = probe(SYM.modules.gameDefine, () => ns(game.get(SYM.modules.gameDefine)));
+    var T = gd && gd.BuffType;
+    if (!B || !T) return out;
+    function read(fn, name) {
+      var id = Number(T[name]);
+      if (!Number.isFinite(id) || typeof B[fn] !== 'function') return 0;
+      try {
+        var v = Number(B[fn](id));
+        return Number.isFinite(v) ? v : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+    out.levelAdd = read('getBuffAddValue', 'ThorArmyLevel');
+    out.batchAdd = read('getBuffAddValue', 'AddProductionThorArmyCount');
+    out.speedPct = read('getBuffPercentValue', 'PromoteProductionThorArmySpeed');
+    out.resPct = read('getBuffPercentValue', 'ReduceProductionThorArmyRes');
+    out.elemPct = read('getBuffPercentValue', 'ReduceProductionThorArmyElem');
+    return out;
+  },
+  /**
    * 是否处于战争狂热（禁止开盾窗口）：复刻游戏 getWarFeverState，三个狂热阶段 stateId 任一命中即真。
    * 探测不可用（Buff 符号漂移）时返回 false——放行开盾尝试，交由 910 status=3+war_fever_003 权威裁决。
    * @returns {boolean}
@@ -376,6 +812,69 @@ export const gameData = {
    */
   shieldActive() {
     return gameData.buffStateEndTime(50001) > (gameData.serverTime() | 0);
+  },
+  /**
+   * 本人护盾结束时刻（只读，epoch 秒）：以 UserData.ShieldTime 为准（登录种值；916 拉取 / 10172 推送经 UpdateShieldTime 刷新），
+   * 缺失或非正时回退 buffStateEndTime(50001)。>1e11 按毫秒折回秒（与 buffStateEndTime 同口径）。
+   * @returns {number} 结束时刻（epoch 秒）；0=无盾/取不到
+   */
+  shieldTime() {
+    var u = userData();
+    var t = u ? Number(u.ShieldTime) || 0 : 0;
+    if (t > 0) return t > 1e11 ? Math.floor(t / 1000) : t;
+    return gameData.buffStateEndTime(50001);
+  },
+  /**
+   * 城皮技能冷却/当日次数（只读，内存态）：UserData.getCitySkillDataById(skinId) → {cdTime, count}。
+   * 口径同游戏 PlayerSkillCastleItem（CDTime=冷却结束秒，Count=当日已用次数，仅作展示不做插件侧门控）。
+   * @param {number} skinId 城皮 id
+   * @returns {{cdTime:number, count:number}|null} 无记录/门面不可用返回 null（≠ 从未使用）
+   */
+  citySkillState(skinId) {
+    var u = userData();
+    if (!u || typeof u.getCitySkillDataById !== 'function') return null;
+    try {
+      var d = u.getCitySkillDataById(+skinId);
+      if (!d) return null;
+      return { cdTime: Number(d.CDTime) || 0, count: Number(d.Count) || 0 };
+    } catch (e) {
+      return null;
+    }
+  },
+  /**
+   * 城皮技能「效果生效中」状态（只读）：BuffPool.StatePool 中 SourceType=1(CitySkill) 且 SourceId=skinId 的状态项。
+   * 源码实证 TimeLimitBuffNode.dealCitySkill：城皮 buff 的 SourceId 即城皮 id（getCitySkillIcon(e.SourceId)），
+   * EndTime/StartTime 为服务器秒；EndTime=-1 表示常驻。
+   * @param {number} skinId 城皮 id
+   * @returns {{startTime:number, endTime:number}|null} 无生效效果/门面不可用返回 null
+   */
+  citySkillBuff(skinId) {
+    var u = userData();
+    var B = u && u[SYM.dataProps.buffPool];
+    if (!B) return null;
+    var pool = B.StatePool;
+    if (!pool) return null;
+    var now = gameData.serverTime() | 0;
+    var best = null;
+    try {
+      for (var k in pool) {
+        if (!Object.prototype.hasOwnProperty.call(pool, k)) continue;
+        var st = pool[k];
+        if (!st || Number(st.SourceType) !== 1) continue;
+        if ((Number(st.SourceId) | 0) !== (+skinId | 0)) continue;
+        var end = Number(st.EndTime) || 0;
+        if (end > 1e11) end = Math.floor(end / 1000);
+        if (end !== -1 && !(end > now)) continue;
+        if (!best || end > best.endTime) {
+          var start = Number(st.StartTime) || 0;
+          if (start > 1e11) start = Math.floor(start / 1000);
+          best = { startTime: start, endTime: end };
+        }
+      }
+    } catch (e) {
+      return null;
+    }
+    return best;
   },
   /**
    * 游戏权威「能否开盾」闸（只读、抑制 UI：checkShieldEnable(false)）——命中狂热/危险区/跨服限制时返回 false，一次覆盖三重判定。
@@ -449,6 +948,34 @@ export const gameData = {
   usingCastleFace() {
     var u = userData();
     return u && u.UsingCastleFace != null ? u.UsingCastleFace : null;
+  },
+  /**
+   * 本人有效城外观（城市皮肤）清单（只读、同步、**不发包**）：逐项读 UserData.MyCastleFace，只留「仍在有效期内」的 skinId。
+   * 拥有口径同游戏 PlayerSkillCastleItem（报文实证 dashcam 20261126T011550-城皮切换：854 应答 list[] 同字段）：
+   * `endTime === -1`（永久）或 `endTime > ServerTime`。名称取 SKIN 表行的 loc 键（形如 skin_name_1719000）经 l10n 译文。
+   * 之所以不读 854 GET_MY_CASTLE_FACE：它是面板 options 求值链上的一环（buildPanelHTML 同步跑），在这里发包等于每个页面会话无条件多发一发。
+   * @returns {Array<{skinId:number, name:string, endTime:number}>} 按 skinId 升序；数据源缺失返回 []（含 skinId 0 默认城皮，若下发）
+   */
+  castleFaces() {
+    var u = userData();
+    var map = u && u[SYM.dataProps.castleFace];
+    if (!map || typeof map !== 'object') return [];
+    var now = gameData.serverTime() | 0;
+    var out = [];
+    for (var k in map) {
+      var d = map[k];
+      if (!d || typeof d !== 'object') continue;
+      var skinId = Number(k);
+      if (!isFinite(skinId) || skinId < 0) continue;
+      var end = Number(d.endTime != null ? d.endTime : d.EndTime);
+      if (!isFinite(end)) end = 0;
+      if (!(end === -1 || (end > 0 && now > 0 && end > now))) continue;
+      out.push({ skinId: skinId | 0, name: castleFaceName(skinId | 0), endTime: end });
+    }
+    out.sort(function (a, b) {
+      return a.skinId - b.skinId;
+    });
+    return out;
   },
   /**
    * 联盟堡垒领地（禁迁区）原始条目只读快照：NWorldMapTerritoryModel 单例的 AllianceTerritory（随视口加载、出视口被 purge，故易失）。
@@ -680,6 +1207,45 @@ export const gameData = {
     return Number.isFinite(n) ? n : null;
   },
   /**
+   * 特惠礼包（gift points，商城 102096 页签）两个 UserData 字段的只读快照。
+   * 来源：登录全量下发 + push 10053 PUSH_USER_DATA_COMMON 回写（领取后推 "1"，服务器每日 0 点推
+   *   limitedTimeOfferScoreFreeReward:"0" 重置可领，20261117 00:00:02 实证）。
+   * 口径：服务器侧 0=可领 / 1=已领，客户端 UserData 存的是翻转后的值 `o<=0?1:0`
+   *   （游戏 LimitedTimeOfferScoreCellComponent._freeRewardValid 同判据）→ freeRewardReady = 本地字段 > 0。
+   *   score 为档位进度值（跨周不清零，实证），只增不减，服务器权威。
+   * 拿不到 UserData 返回全 null（fail-closed：调用方据此不判可领、不误发 742/743）。
+   * @returns {{score:number|null, freeRewardReady:boolean|null, freeRewardRaw:number|null}}
+   */
+  limitedTimeOffer() {
+    var u = userData();
+    if (!u) return { score: null, freeRewardReady: null, freeRewardRaw: null };
+    var score = null;
+    var raw = null;
+    try {
+      var s = u.limitedTimeOfferScore;
+      if (s != null && s !== '') {
+        var sn = Number(s);
+        if (Number.isFinite(sn)) score = sn;
+      }
+    } catch (e) {
+      score = null;
+    }
+    try {
+      var f = u.limitedTimeOfferScoreFreeReward;
+      if (f != null && f !== '') {
+        var fn = Number(f);
+        if (Number.isFinite(fn)) raw = fn;
+      }
+    } catch (e) {
+      raw = null;
+    }
+    return {
+      score: score,
+      freeRewardReady: raw == null ? null : raw > 0,
+      freeRewardRaw: raw,
+    };
+  },
+  /**
    * 联盟机甲本地态快照（Alliance.AllianceBossData 的 getter，游戏由 push 10435 / 1160 / 1161 应答刷新）。
    * 口径提醒：todayTime / todayFree 两字段由 updateData 的 `null != e.todayTime` 守卫单独维护，
    * 而 push 10435 的载荷里没有它们（只有 allianceBoss 一块）→ 未开面板时恒为构造默认 0，不可据此判免费。
@@ -864,6 +1430,128 @@ export const gameData = {
     }
   },
   /**
+   * 联盟技能（Alliance Skill）本地态快照：联盟科技面板第二个 TAB，全盟共享的「充能技能」。
+   * 成员捐金币给技能充能（1198 ALLIANCE_SKILL_DONATE），能量满后由有权限的官员释放（1105，脚本不碰），释放后进入冷却。
+   * 数据源 Alliance.AllianceSkillData：1197 GET_ALLIANCE_SKILL 应答的 stateArr 填充、push 10363 增量刷新；
+   * 本方法只读内存、不发包，静态配置（charge_energy / cd_times / singletime_energy）读 alliance_skill 表。
+   *
+   * 可捐口径逐条复刻 AllianceSkillitem.onSetData + cpnUpdate1000MS 的捐赠按钮分支：
+   *   ① 已解锁：getSkillData(id) 命中；服务器未下发 stateId 但 checkIsOpen(id) 通过时，游戏会就地造
+   *      {energy:0,startTime:0} 默认态（该态同样可捐），此处同构复刻，不把「服务器没下发」误判成未解锁；
+   *   ② 能量未满：energy < charge_energy（满了按钮换成「释放技能」，只能官员点，脚本无从代劳）；
+   *   ③ 不在冷却中：startTime/1000 + 60*cd_times <= serverTime()（冷却中整个 btnNode 隐藏）。
+   * donateTarget：玩家经 1199 设的「荐」（state.recommend）须自身可捐才采纳，否则回退首个可捐项；皆无返回 null。
+   * budget：目标在「不把能量捐溢出」前提下还能捐几枚（ceil((charge-energy)/singletime_energy)）——
+   *   本地 skillData.energy 只靠 push 10363 刷新（实证 1198 应答后约 1.4 秒才到），单 tick 连捐期间不重读，
+   *   不设此闸会在推送到达前把能量捐溢出、白挨服务端拒。
+   *   singletime_energy 配 0 时无法预估单枚增量，回 null（=不预判，调用方按池子余量走、交服务端裁决）。
+   * nextDonateableTs：全部技能都不可捐时最早解禁的服务器秒（冷却结束时刻），供 feat 精准唤醒；可捐时为 0。
+   *   能量满的技能要等官员释放，没有可预测的解禁时间，不计入。
+   * costCoin 与科技共用 scienceData.getCostCoin()（PLAYER_LEVEL.donation_gold，弹窗实证同一单价）。
+   * emptyReason：无可捐目标的空因（'' = 正常有目标；'table-empty' = ALLIANCE_SKILL 表未加载；
+   *   'no-unlocked' = 表有行但无已解锁技能）。让上层日志能区分「配置没就绪」与「技能还没解锁」，
+   *   而不都是一个笼统的 no target（本链有 4 道闸，静默早退会让人误判脚本没跑）。
+   * @returns {object|null} {items,firstDonateable,donateTarget,donateRecommended,budget,costCoin,nextDonateableTs,emptyReason}；数据源缺失返回 null
+   */
+  allianceSkill() {
+    var u = userData();
+    var a = u && u.Alliance;
+    var src = a && a[SYM.dataProps.allianceSkill];
+    if (!src || typeof src.getSkillData !== 'function') return null;
+    // 降级返回统一出口：表空与无已解锁技能都降为一个带空因的空快照，不返回 null
+    var emptySnap = function (reason) {
+      return {
+        items: [],
+        firstDonateable: null,
+        donateTarget: null,
+        donateRecommended: false,
+        budget: 0,
+        costCoin: 0,
+        nextDonateableTs: 0,
+        emptyReason: reason,
+      };
+    };
+    try {
+      var rows = l10n.tableRows('ALLIANCE_SKILL');
+      if (!rows.length) return emptySnap('table-empty');
+      var now = gameData.serverTime();
+      var sd = a[SYM.dataProps.allianceScience];
+      var costCoin = sd && typeof sd.getCostCoin === 'function' ? Number(sd.getCostCoin()) || 0 : 0;
+      var items = [];
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var id = Number(row && row.id) || 0;
+        if (id <= 0) continue;
+        var st = src.getSkillData(id);
+        if (!st && typeof src.checkIsOpen === 'function' && src.checkIsOpen(id)) {
+          st = { stateId: id, energy: 0, startTime: 0, recommend: false };
+        }
+        if (!st) continue; // 未解锁（表行存在但前置科技等级/联盟成就等级不足）
+        var need = Number(row.charge_energy) || 0;
+        var energy = Number(st.energy) || 0;
+        var cdEnd = Number(st.startTime) / 1000 + 60 * (Number(row.cd_times) || 0);
+        var full = need > 0 && energy >= need;
+        var cooling = now > 0 && cdEnd > now;
+        items.push({
+          id: id,
+          name: l10n.text(String(row.name || '')),
+          energy: energy,
+          chargeEnergy: need,
+          singletimeEnergy: Number(row.singletime_energy) || 0,
+          cdEndTs: cdEnd,
+          full: full,
+          cooling: cooling,
+          donateable: !full && !cooling,
+          recommended: !!st.recommend,
+        });
+      }
+      if (!items.length) return emptySnap('no-unlocked');
+      items.sort(function (x, y) {
+        return x.id - y.id;
+      });
+      // 目标合成放在排序之后：回退首项按 id 升序取，保证与表行原始顺序无关
+      var first = null,
+        recTarget = null,
+        nextTs = 0;
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (!it.donateable) {
+          if (it.cooling && (!nextTs || it.cdEndTs < nextTs)) nextTs = it.cdEndTs;
+          continue;
+        }
+        if (!first) first = { id: it.id, name: it.name };
+        if (it.recommended && !recTarget) recTarget = { id: it.id, name: it.name };
+      }
+      var target = recTarget || first;
+      var budget = 0;
+      if (target) {
+        var hit = null;
+        for (var k = 0; k < items.length; k++) {
+          if (items[k].id === target.id) hit = items[k];
+        }
+        var gap = hit ? hit.chargeEnergy - hit.energy : 0;
+        budget =
+          hit && gap > 0
+            ? hit.singletimeEnergy > 0
+              ? Math.ceil(gap / hit.singletimeEnergy)
+              : null
+            : 0;
+      }
+      return {
+        items: items,
+        firstDonateable: first,
+        donateTarget: target,
+        donateRecommended: !!recTarget,
+        budget: budget,
+        costCoin: costCoin,
+        nextDonateableTs: target ? 0 : nextTs,
+        emptyReason: '',
+      };
+    } catch (e) {
+      return null;
+    }
+  },
+  /**
    * 联盟守卫（巨兽，AllianceBehemoth）本地态快照：只读守卫养成数据，产出可捐列表供 feat 逐条判定。
    * 数据由游戏登录/联盟刷新链（UserData.getAllianceBehemothData → 7101）填充，本方法不发包、只读内存。
    * open：功能开启闸（在盟 && FunctionOn(alliance_behemoth) && UserData.behemothIsOpen）；关则不披露 items。
@@ -956,6 +1644,38 @@ export const gameData = {
     if (!u || typeof u.FunctionOn !== 'function') return null;
     try {
       return !!u.FunctionOn(k);
+    } catch (e) {
+      return null;
+    }
+  },
+  /**
+   * 活动是否开启（只读）：ActivityController.Instance.getActivityList() 里找匹配项，并用 checkActivityIsOpen(id) 复核在期。
+   * 口径与活动型 feat 自己的筛法同源（海上夺宝/重装母舰按 showUiType、领域寻宝按 type）；只读，不调任何 send/update 方法。
+   * 面板可用性（core/ui/availability.js）经 feat 的 spec.available 消费本方法做「活动未开启 → 置灰」。
+   * @param {'showUiType'|'type'} field 活动对象的匹配字段
+   * @param {string|number} value 字段期望值
+   * @returns {boolean|null} true=有在期活动 / false=明确没有 / null=控制器或方法缺失（无从判定，调用方按放行处理）
+   */
+  activityIsOpen(field, value) {
+    var ctrl = probe('ActivityController.Instance', () => {
+      var m = game.get('ActivityController');
+      return (m && m.ActivityController && m.ActivityController.Instance) || null;
+    });
+    if (
+      !ctrl ||
+      typeof ctrl.getActivityList !== 'function' ||
+      typeof ctrl.checkActivityIsOpen !== 'function'
+    ) {
+      return null;
+    }
+    try {
+      var list = ctrl.getActivityList();
+      if (!Array.isArray(list)) return null;
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (a && a[field] === value && ctrl.checkActivityIsOpen(a.id) === true) return true;
+      }
+      return false;
     } catch (e) {
       return null;
     }
@@ -1276,6 +1996,108 @@ export const gameData = {
     var u = userData();
     if (!u) return { used: 0, max: 0 };
     return { used: Number(u.myMarchNum) || 0, max: Number(u.myMarchNumMAX) || 0 };
+  },
+  /**
+   * 某个世界点上的驻军队伍数（只读，WorldSiteDetailPanel 同口径）。
+   * 数据源 UserData.getMarchDataById(pointId) = `_WorldMarch[pointId]`，由 push WorldPointMarch /
+   *   WorldCityPointMarch 灌入（parseMarchList(defenseMarchList)）；服务端没下发过该点时回 null。
+   * 三态：number=队伍数（含 0）/ null=该点数据未下发或符号缺失（**调用方不得当 0 计**，否则会把
+   *   「未知」当成「空」而多发一波、或当成「已满」而永久不发）。
+   * @param {number|string} pointId 世界点 pointId（遗迹 SiteData.PointId 同源）
+   * @returns {number|null}
+   */
+  pointMarchCount(pointId) {
+    if (pointId == null || pointId === '') return null;
+    var u = userData();
+    if (!u || typeof u.getMarchDataById !== 'function') return null;
+    var arr;
+    try {
+      arr = u.getMarchDataById(pointId);
+    } catch (e) {
+      return null;
+    }
+    // 游戏 parseMarchList 在 defenseMarchList 为空时返回 null（不是 []）——同样归入「未知」。
+    return Array.isArray(arr) ? arr.length : null;
+  },
+  /**
+   * 遗迹队伍数上限（cohort_num）：逐字复刻 WorldSiteDetailPanel.getMarchLimit 的口径——
+   *   仅当 ConquerorTools.isMapBuildingOpen(1, siteId) 为真（新规则征服者建筑开放）时才查
+   *   `conqueror_battle_building` / `eni_conqueror_battle_building`（getForceFightBTableName 按服务器
+   *   类型二选一）里 `type===1 && relevancy_id===siteId` 行的 cohort_num。
+   * 口径差异提醒：这是**队伍数**上限（vs 城市/塔/固定建筑的士兵数 force_capacity）；老版遗迹
+   *   （relicRuleVersion!==1，isMapBuildingOpen=false）没有队伍数上限，回 null。
+   * @param {number|string} siteId 遗迹配置 id（SiteData.Id，**不是** PointId）
+   * @returns {number|null} 上限；null=无上限/不可判定（调用方按不设闸处理）
+   */
+  siteMarchLimit(siteId) {
+    var id = Number(siteId) || 0;
+    if (!id) return null;
+    var ct = probe('ConquerorTools', () => {
+      var m = game.get('ConquerorTools');
+      return (m && (m.default || m.ConquerorTools)) || null;
+    });
+    if (!ct || typeof ct.isMapBuildingOpen !== 'function') return null;
+    var open;
+    try {
+      open = !!ct.isMapBuildingOpen(1, id);
+    } catch (e) {
+      return null;
+    }
+    if (!open) return null;
+    var tableName;
+    try {
+      tableName = String(ct.getForceFightBTableName() || '');
+    } catch (e) {
+      return null;
+    }
+    if (!tableName) return null;
+    var rows = l10n.tableRows(tableName);
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!r) continue;
+      // 游戏侧是严格 ===（type 数值、relevancy_id 数值）；这里 Number 归一化，防某一版把 relevancy_id 下发成串
+      if (Number(r.type) !== 1 || Number(r.relevancy_id) !== id) continue;
+      var n = Number(r.cohort_num);
+      return isFinite(n) && n > 0 ? n : null; // 行在但上限非正 = 该建筑无队伍数上限
+    }
+    return null;
+  },
+  /**
+   * 是否拥有某个建筑（只读，UserData.getBuildingByBuildingId；游戏 NWorldCityPopup.onBtn_Assistance
+   *   用 `Obj.isEmpty(getBuildingByBuildingId(2501))` 拦「没建援军营地不许增援」）。
+   * 三态：true/false 明确，null=符号缺失（调用方按放行处理，不因读不到把增援按死）。
+   * @param {number|string} buildingId 建筑 id（2501=援军/集结类建筑）
+   * @returns {boolean|null}
+   */
+  hasBuilding(buildingId) {
+    var u = userData();
+    if (!u || typeof u.getBuildingByBuildingId !== 'function') return null;
+    try {
+      return !!u.getBuildingByBuildingId(buildingId);
+    } catch (e) {
+      return null;
+    }
+  },
+  /**
+   * 联盟保卫战（activitytype=26 的 alMonsterSiege 玩法）是否开放：逐字复刻 WorldSiteDetailPanel
+   *   ViewType=3 的自拦——`getActivityByActivitytype(26)` 存在、`alMonsterSiege` 在、且
+   *   `nextTime !== 2147483647`（INT32_MAX = 未排期哨兵）。
+   * 三态：true/false 明确，null=控制器/方法缺失（调用方按放行处理）。
+   * @returns {boolean|null}
+   */
+  alMonsterSiegeOpen() {
+    var ctrl = probe('ActivityController.Instance', () => {
+      var m = game.get('ActivityController');
+      return (m && m.ActivityController && m.ActivityController.Instance) || null;
+    });
+    if (!ctrl || typeof ctrl.getActivityByActivitytype !== 'function') return null;
+    try {
+      var d = ctrl.getActivityByActivitytype(26);
+      if (!d || !d.alMonsterSiege) return false;
+      return Number(d.alMonsterSiege.nextTime) !== 2147483647;
+    } catch (e) {
+      return null;
+    }
   },
 
   // ── CQ26 印石清剿 ──────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 ---
 name: pocketcc-extension
-description: pocketcc Chrome MV3 扩展侧工程规范，覆盖 feat 新增/修改、reactor 生命周期、网络层与推送订阅、日志分级、UID 隔离存储、调度原语 createCycle、壳/远程体两层分发与升级通道、JSDoc 与私有成员代码风格。当在 extension/ 目录下新增或修改玩法（feat）、核心模块（core）、菜单、面板 UI、升级通道，或用户提到 reactor、sendPBV2、ctx.on.push、createCycle、manifest、发版时使用。
+description: pocketcc Chrome MV3 扩展侧工程规范，覆盖 feat 新增/修改、reactor 生命周期、网络层与推送订阅、活动感知总线 activity-hub、领取执行器 claim-runner、日志分级、UID 隔离存储、调度原语 createCycle、壳/远程体两层分发与升级通道、JSDoc 与私有成员代码风格。当在 extension/ 目录下新增或修改玩法（feat）、核心模块（core）、菜单、面板 UI、升级通道，或用户提到 reactor、sendPBV2、ctx.on.push、createCycle、activity-hub、claim-runner、841/10904/10912/3103、manifest、发版时使用。
 ---
 
 # pocketcc 扩展工程规范
@@ -8,6 +8,7 @@ description: pocketcc Chrome MV3 扩展侧工程规范，覆盖 feat 新增/修�
 ## 构建与验证
 
 - 改动后必须跑 `npm run build`（esbuild 六入口 IIFE，target chrome110：壳侧 shell/bridge/background/anti-throttle/popup + 远程体 remote）与 `npm run lint`；结构性改动再跑 `npm run arch` / `test` / `ui-snapshot`。
+- 字段 render / 面板 CSS 改动再跑 `npm run ui-audit`，在审计页的 320/360 两档确认 0 FAIL（判据与定宽规则见 `extension/docs/ui-width.md`；新字段类型必须同时补 `scripts/ui-snapshot.mjs` 的 CASES）。
 - `extension/dist/` 是构建产物，禁止手工编辑或直接改它来"调试"。
 - 新增入口需同时修改 `esbuild.config.mjs` 的 builds 数组（壳侧进 `shellGroup`、玩法侧进 `remoteGroup`）与 `extension/manifest.json`。
 
@@ -18,7 +19,7 @@ description: pocketcc Chrome MV3 扩展侧工程规范，覆盖 feat 新增/修�
 - 升级判据（版本比较、清单解析、地址拼接、就绪选择、下载决策、验签、提示口径）**全部收口 `core/update.js` 的纯函数**，`background.js` 只做 I/O 与定时；新判据先写成纯函数并补 `tests/core/update-*.test.js`，不在 SW 里就地判断。快照通道的身份判据另有用例锁定（`tests/core/update-snapshot-identity.test.js`、`tests/core/ui/update-display-snapshot.test.js`：靠构建前设 `globalThis.__PCC_CHANNEL__` 取快照态实例）。
 - 升级相关的缓存与偏好走 `chrome.storage.local` 顶层字面键（`pccupd<通道后缀>:bundle|state|pref`，正式通道无后缀），**刻意绕开 `core/storage.js` 的 UID 命名空间**：升级态是全局的，按 UID 存会换号即丢且重复占空间。
 - 两条语义纪律：启动路径绝不阻塞网络（壳只 exec 本地已就绪的最优版本，检查结果只写缓存）；「已下载」不等于「已生效」（运行期不热替换，提示统一为「刷新页面即生效」，默认不自动 reload）。
-- dev 构建注入空 `__OSS_BASE__` / `__UPDATE_KEY__` = 整条远程通道短路，只跑本地产物；发布构建的基址唯一真相是 `esbuild.config.mjs` 顶部 `UPDATE_BASES`（按通道取），密钥只来自 `PCC_UPDATE_KEY` 环境变量（不入库、面板上也不给可编辑入口）。
+- dev 构建注入空 `__OSS_BASE__` = 整条远程通道短路，只跑本地产物；发布构建的基址唯一真相是 `esbuild.config.mjs` 顶部 `UPDATE_BASES`（按通道取）。验签是**非对称**的（ECDSA P-256）：客户端只内置公钥 `core/update-keys.js` 的 `UPDATE_PUBKEY_SPKI`（公开常量、入库），私钥 `.update-sign-key.pem` 只在发布端（gitignore，`gen-update-sign-key.mjs` 生成、`--sign-key=` / `PCC_SIGN_KEY_FILE` 可覆写）；`publish-oss.mjs` 发布前自检「私钥导出公钥 == 内置公钥」。清单双写 `sig`（新壳，sign `${ver}\n${sha256}`，P1363 base64）与 `hmac`（仅为已分发的 1.0.0 旧壳保留，发布仍需 HMAC 兼容钥：`.update-hmac-key` 或 `PCC_UPDATE_KEY`）。**迁移顺序硬纪律：先发带 `sig` 的清单、再发新壳**（反序会让新壳 `no-sig` 熔断）；旧壳清零前 `hmac`/`PCC_UPDATE_KEY` 不得停发/更换。理由见 `extension/docs/adr/0004-asymmetric-update-signing.md`。
 - **版本号 = 三段纯数字 X.Y.Z，壳与远程体共用同一套语义**：`X` 架构上有重大调整（含存储结构不兼容）、`Y` 重大功能新增或删除、`Z` 小功能与漏洞修复。唯一真相源是根 `package.json` 的 `version`（构建会自动同步进 `extension/manifest.json`，**不要手改 manifest 的版本**）；**正式通道**内一号一正文，同号重发就 `Z++`；**快照通道**比发布身份 `版本号@摘要前 8 位`（`1.0.0@03b39054`），同号换正文即会推更新，不必抬号（正文文件名同步带摘要段，见 `extension/README.md`「快照通道的发布身份」）。壳号只能 ≤ 远程体号（两者同源一个 `version`，壳靠重新出壳才前进），面板上两者不同号属正常。
 - **发布通道（dev / snapshot / release）是版本号之外的独立维度**（`__PCC_CHANNEL__`）：三档各持一组 `manifest.key` ⇒ 三个扩展 ID ⇒ 数据天然隔离。通道**绝不进版本号**（`cmpVer('1.0.0-dev','1.0.0') === 0`，会静默不更新）。理由与代价见 `extension/docs/adr/0003-release-channels.md`。三档显示名在 `chrome://extensions` 上分开（tracked manifest 写「口袋控制中心（开发版）」，出包时 `PKG_NAMES` 按通道覆写成「（快照版）」/无后缀）；名字与 ID 无关（ID 只由 key 派生），改名字不换实例。两条发布通道的产物统一收在 `extension/out/<通道>/{pocketcc-extension（壳）, oss（待上传件）}` 这个分发出口下，dev 不出包；构建输出 `extension/dist/` **刻意不在 out 里**（路径写死在 tracked manifest、Chrome 直读，并与壳内那层 `dist/` 逐字节对应）。
 - 凡「按扩展实例命名」的符号（postMessage 协议名、存储键前缀、字面缓存键）一律从 `core/constants.js` 的 `CHAN_SUFFIX` / `NS` / `STORAGE_ROOT` 派生，**不得写死字面量**（漏一处就是两条通道在同一页互踩）；闸门在 `tests/core/channel-isolation.test.js`。正式通道刻意留空后缀（存量零迁移），不得改。
@@ -67,6 +68,28 @@ background.js(SW) = 唯一出网口：dashcam fetch 转发 + 升级状态机
 - 不要在 feat 里手写 `scheduleCycle/triggerCycle/doCycle` 样板；间隔决策（退避曲线、idle 降频）留在调用方 `run()` 返回值里。
 - 一次性任务/无周期重排需求不套 createCycle。
 
+## 活动感知与领取（hub + runner 双原语）
+
+活动类 feat（任何需要活动实例状态的玩法）的感知与领取必须走两条 core 总线，**feat 内不得再出现 841 发送、10904/10912 订阅、aid 反查、3103 发送**（grep 门槛：`grep -rn "10904\|10912\|841\|3103" extension/src/feats` 仅剩注释）。设计取舍与迁移台账见 `extension/docs/core/activity-hub.md`、`extension/docs/core/claim-runner.md`。
+
+**感知：`core/activity-hub.js`（共享快照）**
+
+- `install` 只取依赖；`run(ctx)` 里 `attach({label, scanIntervalMs})` + `watch(match, onChange, {label})`，`pause` 里**手动**调 `unwatch/detach`（hub 引用不归 reactor 托管，漏放会带病常驻）。
+- `scanIntervalMs` 是兜底档位而非主触发：声明 `0`=只搭车他人周期 + 首扫；`30s`=推送不稳时的兜底（super-value-gift）；`5min`=低频对账（city-award）。hub 取订阅者最小非零值。
+- `watch` 的 `match` 只做「是不是本玩法活动」的认出（showUiType/type），`onChange` 只做业务判定 + `cycle.kick()`；红点/可领判据留在 feat，不进 core。
+- hub 回调是 per-activity 的（一次 841 首扫/周期扫描 = 快照内每个活动各回调一次，`reason=scan`；watch 首挂 `reason=watch`）：`onChange` 对这两类不打逐条日志，只在 `push-activity/push-extra/refresh` 时留痕，否则 30s 档位每轮刷 30+ 行。
+- 读活动用 `get/getByType/getByUiType/list`；快照是整表替换，不保留已结束活动。
+
+**领取：`core/claim-runner.js`（动作管线）**
+
+- `createClaimRunner({log, actionGapMs, ...})` 每 feat 一个实例；`install` 里 `register(cmd, {protocol, body, key, label})` 覆盖全部领取协议。
+- `claim({cmd, aid, targetId, body, signal})` 返回 `status`: `ok/rejected/transient/suppressed/unregistered/aborted`；分流：`rejected`→`suppress`（业务拒绝固定退避）、`transient/aborted`→停止本轮、`suppressed`→跳过。
+- 权威确认：`refreshEx(aid, {force:true})` 的 **`fresh` 区分两件事**——`fresh=false`（3103 失败/被拒/畸形）只 retry 不计退避；`fresh=true` 但仍有可领项才 `noProgress`（20s×2^n 封顶 5min）。`refresh` 单看对象无法区分，确认链一律用 `refreshEx`。
+- 确认推进后 `confirm` 清退避；`run()` 每次 activate 先 `reset()`；`cycleRun` 开头用 `prune` 按「活动仍开放且仍有可领项」裁剪。
+- 退避键保持 `cmd:aid[:targetId]` 稳定格式（prune 按此解析）；842/3140 的 body 保留原始 ID 类型（数字 aid/tid 不转串）。
+
+**单测范式（node:test）**：hub 是单例——patch `netApi.sendGuarded` 让 hub 走测试的 sent/respond；每轮用 `detach→attach→await scan()` 重启绕过 2s 扫描节流（等价旧版每轮 841）；runner 注入 `{actionGapMs: 0, now: () => 服务器秒*1000}`，禁止真实 sleep（跨用例时间回退曾触发 21s 挂起，`reset()` 已兜底）。参考 `tests/core/activity-hub.test.js`、`tests/feats/super-value-gift.test.js`。
+
 ## 日志规范
 
 分级判据按顺序走（完整契约见 `core/log.js` 顶部注释）：
@@ -107,5 +130,7 @@ debug 故障可诊断条款：
 - [ ] 新 feat 在面板出现且开关生效（install/run/pause 走 reactor）
 - [ ] 未直接触碰游戏符号名/`game.get`（走了 ACL）
 - [ ] 报文订阅经 `ctx.on.push/resp/req`，退订由 reactor 托管；req↔resp 配对按 `Event.reqTime` 而非顺序猜测
+- [ ] 活动类 feat 的感知/领取全部走 hub + runner：无自建 841/3103/10904/10912、无自建退避，hub attach/watch 在 pause 已释放，runner 在 run 时 reset
 - [ ] 生命周期定时器走 `ctx.setTimeout/setInterval` 托管、在飞休眠传 `ctx.signal`；`run()` 里新建的引擎实例/裸定时器已存引用，并有 `pause` 钩子收尾
 - [ ] 关键决策与协议形态在文件头注释标注了报文实证来源
+- [ ] UI 字段/布局改动已过 `npm run ui-audit`：320/360 两档 0 FAIL（卡内横滑仅限已声明的二维表）

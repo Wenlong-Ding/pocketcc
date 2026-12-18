@@ -129,7 +129,11 @@ export class ShopEngine {
   #loadedXY = '';
   /** @type {Object<number,number>} specId → 本会话已购件数（我们自己的进度账，权威于 getTime 做「还差多少」） */
   #bought = {};
-  /** @type {Object<number,1>} 本会话已买满/无法继续而降级的 specId（不再重复尝试，防逐拍重发） */
+  /**
+   * @type {Object<number,1>} 本**店**已买满/确实不可得的 specId（防逐拍重发）。
+   *   四家店货品独立 → 到店 8540 装载时整体清空（#sendInfo），只在本店本次停靠内有效；
+   *   「余额不足」等暂时态**不写 done**（余额会随打野/拾取增长，下拍/换店要能重试）。
+   */
   #done = {};
   /** @type {Object<string,1>} 已打过的 info 提示键（防刷屏） */
   #told = {};
@@ -253,21 +257,34 @@ export class ShopEngine {
     if (g.edge('realm-off', !env.realmActive(), 'not in pab realm')) return tuning.shopSweepMs;
     // 换场复位先于一切业务闸：引擎长期存活跨场，不复位则刷新预算/进度账/去重表跨场累计
     this.#syncMatch(env.secret.getRoomBaseInfo());
+    // 终局闸：大BOSS 死局收场后本场一律不再买（含已停在店里的情况）——用户口径「打完大BOSS就不再从商店自动购买」。
+    if (
+      g.edge(
+        'endgame',
+        typeof env.endgameActive === 'function' && env.endgameActive(),
+        'final BOSS dead, shop purchases stopped for this match',
+      )
+    )
+      return tuning.shopSweepMs;
     const sc = env.cfg().shop;
     // 补货总闸（只管低保之外的补货）：
     //   ① 持有清单里任一行勾了「店」渠道（sc.enabled）→ 用户显式要求的补货；
     //   ② **自动驾驶开着（drive.enabled）** → 车会自己开到店，不买白跑一趟；自动驾驶即「替我开去商店」的
-    //      意图表达，故没勾「店」渠道时也允许到店自动购买。
+    //      意图表达，故没勾「店」渠道时也允许到店自动购买；
+    //   ③ **香肠（41011）低于默认目标** → 独立的香肠补满档（不再要求自动驾驶：停店即买，见 #grabSausage）。
     //   低保（type3）前置闸**不受本总闸约束**——系统默认行为，队长/队员同权（见 #floorOwedWhy）。
     const dv = env.cfg().drive;
     const autoBuy = !!(dv && dv.enabled);
-    const restock = !!(sc && sc.enabled) || autoBuy;
+    const sausageTarget = Number(tuning.driveSausageTarget) || 0;
+    const sausageNeed =
+      sausageTarget > 0 && env.secret.getItemNumById(ITEM_SAUSAGE) < sausageTarget;
+    const restock = !!(sc && sc.enabled) || autoBuy || sausageNeed;
     const floorOwed = this.#floorOwedQuick();
     if (
       g.edge(
         'master-off',
         !restock && !floorOwed,
-        'pickItems no shop channel, drive off, floor secured',
+        'pickItems no shop channel, drive off, sausage full, floor secured',
       )
     ) {
       return tuning.shopSweepMs;
@@ -277,12 +294,12 @@ export class ShopEngine {
       this.#loadedXY = '';
       g.edge('docked', false, '');
       // 没停在商店点：
-      //   · 自动驾驶开着 **或低保还欠** → **短轮询**：车随时可能到店（队员由队长带到店也是同一个驻留窗），
+      //   · 自动驾驶开着 / 香肠缺口 / 低保还欠 → **短轮询**：车随时可能到店（队员由队长带到店也是同一个驻留窗），
       //     而到店只停 driveShopDwellMs（默认 25s），本引擎若睡满 shopSweepMs（10 分钟）就错过了整个驻留窗
       //     = 用户口径「到店也不买货」；
-      //   · 手动档且低保已买到 → 保守长睡，等玩家把队开到店里再醒（本引擎绝不主动开车）。
+      //   · 手动档且香肠已满、低保已买到 → 保守长睡，等玩家把队开到店里再醒（本引擎绝不主动开车）。
       //   闸名用 not-docked：实战最高危路径「到店也不买」就靠这条 + detail 定性。
-      const shortPoll = autoBuy || floorOwed;
+      const shortPoll = autoBuy || sausageNeed || floorOwed;
       g.edge(
         'not-docked',
         true,
@@ -375,6 +392,8 @@ export class ShopEngine {
       if (!env.alive()) return;
       if (isOk(r)) {
         const items = this.#parseItems(r);
+        // 四家店货品独立：降级账按店记，到店重开（余额/额度/携带余量都可能已变）
+        this.#done = {};
         this.#items = items;
         this.#loadedXY = xy;
         // 刷店预算**不在这里归零**（根因 F：刷新应答也会回到本路，归零等于预算无限）：按店计、会话级不重置
@@ -462,13 +481,16 @@ export class ShopEngine {
       return false;
     }
     const buyBalance = env.secret.getItemNumById(cur0.buyId);
-    // drive 模式下香肠(41011) 由 #grabSausage 独占补满（含 driveSausageRefreshMax 预算刷店）；
-    //   通用清单不得重复处理该品目——否则 #grabSausage soldOut 不再置 done 后，本路径的裸
-    //   #sendRefresh 会绕过预算把刷币刷干（手动档 #grabSausage 空转，故仅在 drive 开启时让位）。
+    // 香肠(41011) 由 #grabSausage 独占补满（含 driveSausageRefreshMax 预算刷店），低于默认目标时生效
+    //   （不再要求自动驾驶：停店即买）；通用清单不得重复处理该品目——否则 #grabSausage soldOut 不再置 done 后，
+    //   本路径的裸 #sendRefresh 会绕过预算把刷币刷干。持有已达标时交回通用清单（尊重用户更大的目标）。
+    const sausageTarget = Number(tuning.driveSausageTarget) || 0;
+    const sausageManaged =
+      sausageTarget > 0 && env.secret.getItemNumById(ITEM_SAUSAGE) < sausageTarget;
+    // 补货总闸（低保之外的部分）：清单任一行勾「店」或自动驾驶开启或香肠待补；三者皆无 → 本轮补货不动作。
     const driveOn = !!(env.cfg().drive && env.cfg().drive.enabled);
-    // 补货总闸（低保之外的部分）：清单任一行勾「店」或自动驾驶开启；两者皆无 → 本轮补货不动作。
     const sc = env.cfg().shop;
-    if (!(sc && sc.enabled) && !driveOn) return false;
+    if (!(sc && sc.enabled) && !driveOn && !sausageManaged) return false;
     if (this.#grabSausage(cur, buyBalance)) return true;
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
@@ -477,7 +499,7 @@ export class ShopEngine {
       if (!e || Number(e.shop) !== 1) continue; // 只看商店补货渠道勾选
       const itemId = Number(k.slice(KEY_ITEM.length));
       if (!(itemId > 0)) continue;
-      if (driveOn && itemId === ITEM_SAUSAGE) continue; // 香肠由 #grabSausage 预算化独占，见上
+      if (sausageManaged && itemId === ITEM_SAUSAGE) continue; // 香肠由 #grabSausage 预算化独占，见上
       const specs = this.#specsOf(itemId);
       if (!specs.length) continue;
       /** @type {number[]} 本店在售且本会话未降级的货行 */
@@ -508,8 +530,7 @@ export class ShopEngine {
       }
       if (buyBalance <= 0) {
         this.#note('broke' + itemId, 'shop: item ' + itemId + ' no buy currency, skip.');
-        for (let j = 0; j < live.length; j++) this.#done[live[j]] = 1; // 缺购买币——本轮降级，下次轮巡再试
-        continue;
+        continue; // 缺购买币是暂时态（晶块会增长）：不写 done，下拍/换店可重试
       }
       for (let j = 0; j < live.length; j++) {
         const spec = live[j];
@@ -531,8 +552,22 @@ export class ShopEngine {
           this.#done[spec] = 1; // 携带已满（T 已达）且无额度可刷空间，本行降级
           continue;
         }
-        if (cost <= 0 || buyBalance < cost) {
-          this.#done[spec] = 1; // 该货行买不起（缺购买币）——本行降级，试下一行
+        if (cost <= 0) {
+          this.#done[spec] = 1; // 货表异常（无价）——本行降级
+          continue;
+        }
+        if (buyBalance < cost) {
+          // 暂时买不起（余额会增长）：本轮跳过、不写 done，换店/余额恢复后再试（同 #grabType3 note=broke 口径）
+          this.#note(
+            'broke' + itemId,
+            'shop: item ' +
+              itemId +
+              ' unaffordable (have ' +
+              buyBalance +
+              ' < cost ' +
+              cost +
+              '), wait balance.',
+          );
           continue;
         }
         if (quotaLeft <= 0) {
@@ -791,16 +826,15 @@ export class ShopEngine {
 
   /**
    * 香肠（41011 全素香肠）的**默认补满**：目标持有量 `tuning.driveSausageTarget`(10)。
-   *   只在**自动驾驶开着**时生效（手动档不篡改用户意图）：人已停在本店、背包香肠不足目标就买一笔，
-   *   直到买满或本店额度耗尽。香肠是投喂 BOSS 的硬通货，故不受持有清单「店」勾选控制。
+   *   与自动驾驶解耦：队伍停在商店就补到目标（不要求 drive.enabled 或持有清单勾选），
+   *   直到买满或本店额度耗尽。香肠是投喂 BOSS 的硬通货，故不受持有清单「店」勾选控制；
+   *   终局（大BOSS 死后）由 #tick 的 endgame 闸整体停购。
    * @param {{x:number,y:number,key:string}} cur 当前商店点
    * @param {number} buyBalance 购买币余额
    * @returns {boolean} true=这一拍发出了一笔购买
    */
   #grabSausage(cur, buyBalance) {
     const env = this.#env;
-    const dv = env.cfg().drive;
-    if (!dv || !dv.enabled) return false;
     const target = Number(tuning.driveSausageTarget) || 0;
     if (!(target > 0)) return false;
     const have = env.secret.getItemNumById(ITEM_SAUSAGE);
@@ -832,8 +866,25 @@ export class ShopEngine {
         continue;
       }
       const cost = Number(row.cost) || 0;
-      if (cost <= 0 || buyBalance < cost) {
-        this.#done[spec] = 1; // 买不起——本店降级（缺购买币：刷新不改变余额，不再刷）
+      if (cost <= 0) {
+        this.#done[spec] = 1; // 货表异常（无价）——本店降级
+        continue;
+      }
+      if (buyBalance < cost) {
+        // 暂时买不起（余额会随打野/拾取增长）：本轮跳过、**不写 done**（写了会锁死本场后续店铺）。
+        //   本行在架且未降级 → 已置 onShelf，下面的刷新分支不会触发（刷新不改变余额）。
+        this.#note(
+          'sausage-broke|' + cur.key + '|' + spec,
+          'shop: sausage spec ' +
+            spec +
+            ' unaffordable at ' +
+            cur.key +
+            ' (have ' +
+            buyBalance +
+            ' < cost ' +
+            cost +
+            '), wait balance.',
+        );
         continue;
       }
       const getTime = this.#items[spec] || 0;
@@ -1006,6 +1057,8 @@ export class ShopEngine {
           const sSpecs = this.#specsOf(ITEM_SAUSAGE) || [];
           let onShelf = false;
           for (let i = 0; i < sSpecs.length; i++) {
+            // 与 #grabSausage 同口径：已降级的货行不算命中，否则 miss 恒清零、止损永不触发（会烧干刷新预算）
+            if (this.#done[sSpecs[i]]) continue;
             if (sSpecs[i] in this.#items) {
               onShelf = true;
               break;
@@ -1145,6 +1198,7 @@ export class ShopEngine {
     this.#gates.reset();
     this.#cycle = createCycle({
       log: env.log,
+      label: 'shop',
       alive: function () {
         return self.#active && env.alive();
       },

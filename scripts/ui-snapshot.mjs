@@ -204,10 +204,50 @@ const CASES = [
     },
   },
   {
+    // 队列技能：只锁收起骨架（render 不调 fd.get，展开 body 由 assemble 懒渲染，非纯函数不进快照）
+    name: 'queueskills',
+    fid: 'snap-queueskills',
+    f: {
+      fields: [{ key: '_skillInfo', type: 'queueskills', label: '队列技能', hint: '出发瞬间快照' }],
+    },
+    cfg: {},
+  },
+  {
     name: 'timeranges',
     fid: 'snap-timeranges',
     f: { fields: [{ key: 'times', type: 'timeranges', label: '下田时段' }] },
     cfg: { times: [{ start: '09:00', end: '18:00' }] },
+  },
+  {
+    // 只锁自定义策略（最宽：两个时间框 + 间隔 + 删除），默认/固定由卡内刷新渲染
+    name: 'scansched',
+    fid: 'snap-scansched',
+    f: {
+      fields: [
+        {
+          key: 'sched',
+          type: 'scansched',
+          label: '扫描时段',
+          // 热力条数据源：固定段表 + 快照时刻 14:00 + 固定 atMs，四档色/空档/游标全部锁进快照
+          track: () => ({
+            segs: [
+              { s: 0, e: 1800, iv: 4 },
+              { s: 1800, e: 3600, iv: 10 },
+              { s: 3600, e: 7200, iv: 15 },
+              { s: 7200, e: 50400, iv: 45 },
+              { s: 50400, e: 72000, iv: 15 },
+            ],
+            nowSec: 50400,
+            atMs: 0,
+          }),
+        },
+      ],
+    },
+    cfg: {
+      scanMode: 'custom',
+      scanFixedIv: 30,
+      scanSegs: [{ start: '00:10', end: '02:00', iv: 10 }],
+    },
   },
   {
     name: 'huntlist',
@@ -219,13 +259,21 @@ const CASES = [
           type: 'huntlist',
           label: '怪物清单',
           todayText: () => '3',
+          levelBounds: () => ({
+            min: 1,
+            max: 5,
+            step: 1,
+            defMin: 1,
+            defMax: 5,
+            hint: '系统范围 1–5',
+          }),
           catalog: [
             {
               key: 'm1',
               label: '野怪',
               groupType: 1,
-              pointType: 2,
-              level: 5,
+              pointType: 1,
+              levelMode: 'dynamic',
               defaultCount: 0,
               defaultMode: 'a',
               defaultOn: true,
@@ -364,11 +412,20 @@ const CASES = [
         {
           key: 'rg',
           type: 'rallygrid',
-          cols: ['目标', '延迟入队(秒)', '每日上限', '今日已打', ''],
+          cols: ['目标', '编队', '延迟(秒)', '上限', '今日', ''],
           rows: [
             {
               name: '战锤',
               enableKey: 'rgOn',
+              preset: {
+                key: 'rgPreset',
+                title: '出兵方式',
+                options: [
+                  { value: 0, label: '单兵' },
+                  { value: 1, label: '编队1' },
+                  { value: 3, label: '编队3' },
+                ],
+              },
               delay: { key: 'rgDelay', min: 0, step: 1 },
               limit: { key: 'rgLimit', zeroUnlimited: true },
               count: { key: 'rgCount', get: () => '2' },
@@ -377,6 +434,15 @@ const CASES = [
               // 学习行：触发×删除按钮路径，与上行隐形占位槽对拍末列对齐
               name: '雷达集结怪#94',
               enableKey: 'rgOn2',
+              preset: {
+                key: 'rgPreset2',
+                title: '出兵方式',
+                options: [
+                  { value: 0, label: '单兵' },
+                  { value: 1, label: '编队1' },
+                  { value: 3, label: '编队3' },
+                ],
+              },
               delay: { key: 'rgDelay2', min: 0, step: 1 },
               limit: { key: 'rgLimit2', zeroUnlimited: true },
               count: { key: 'rgCount2', get: () => '0' },
@@ -387,7 +453,34 @@ const CASES = [
         },
       ],
     },
-    cfg: { rgDelay: 5, rgLimit: 0, rgOn: true, rgDelay2: 0, rgLimit2: 10, rgOn2: true },
+    cfg: {
+      rgPreset: 3,
+      rgDelay: 5,
+      rgLimit: 0,
+      rgOn: true,
+      rgPreset2: 0,
+      rgDelay2: 0,
+      rgLimit2: 10,
+      rgOn2: true,
+    },
+  },
+  {
+    // 矩阵下拉（快速修理）：3 列 × 2 行，窄屏表宽是紧约束，纳入布局审计
+    name: 'matrixselect',
+    fid: 'snap-matrixselect',
+    f: {
+      fields: [
+        {
+          key: 'matrix',
+          type: 'matrixselect',
+          label: '维修矩阵',
+          codes: [11, 12, 13, 21, 22, 23],
+          matrix: { cols: ['陆军', '海军', '空军'], rows: ['普通', '雷神'] },
+          hint: '每格选择维修档位',
+        },
+      ],
+    },
+    cfg: { matrix: { 11: 1, 12: 0, 13: 2, 21: 0, 22: 3, 23: 1 } },
   },
   // ── 数字兜底（type 未命中任一注册表 → renderNumber） ──
   {
@@ -550,12 +643,200 @@ const CASES = [
           section: '折叠组',
           secCollapsible: true,
           secCollapsed: true,
+          secSummary: () => '1/2',
         },
         { key: 'd', label: '丁', min: 0, step: 1, showIf: (c) => c.c },
         { key: 'e', type: 'checkbox', label: '戊', section: '第三组' },
       ],
     },
     cfg: { a: true, b: 1, c: false, d: 2, e: true },
+  },
+  {
+    // 战备坞槽位清单：圆形图标网格 + 序号角标 + 角标 × + 选中槽详情；
+    // 候选表由 fd 注入（同真实 feat 契约），合成数据覆盖机甲/兵种两类与停用态。
+    name: 'dockslots',
+    fid: 'snap-dockslots',
+    f: {
+      fields: [
+        {
+          key: 'slots',
+          type: 'dockslots',
+          label: '坞槽',
+          max: 6,
+          hint: '槽位顺序即大地图坞槽顺序；机甲/兵种同一对象只能占一个槽。',
+          mechaList: () => [
+            { ref: 11, name: '猛虎机甲', level: 30, iconPath: '', meta: '可战' },
+            { ref: 12, name: '雷神机甲', level: 25, iconPath: '', meta: '损坏' },
+          ],
+          troopList: (showUnowned) =>
+            [
+              {
+                ref: 10101,
+                name: '轻步兵',
+                level: 100,
+                iconPath: '',
+                type: 101,
+                combat: 120,
+                owned: true,
+                meta: '陆军 Lv1 · 可战 120',
+              },
+              {
+                ref: 10201,
+                name: '驱逐舰',
+                level: 1,
+                iconPath: '',
+                type: 201,
+                combat: 0,
+                owned: false,
+                meta: '海军 Lv1 · 可战 0',
+              },
+            ].filter((it) => showUnowned || it.owned),
+          metaOf: (s) =>
+            s.kind === 'troop' ? '可战 120 / 目标 130' : s.ref === 11 ? '可战' : '损坏',
+          ringOf: (s) =>
+            s.kind === 'troop'
+              ? { cur: 120, goal: 130, tone: 'warn' }
+              : { cur: 1, goal: 1, tone: s.ref === 11 ? 'ok' : 'bad' },
+        },
+      ],
+    },
+    cfg: {
+      slots: [
+        { id: 's1', kind: 'mecha', ref: 11, enabled: true, target: 0 },
+        { id: 's2', kind: 'troop', ref: 10101, enabled: true, target: 130 },
+        { id: 's3', kind: 'mecha', ref: 12, enabled: false, target: 0 },
+      ],
+    },
+  },
+  {
+    // 坞槽（城皮技能/阿米药剂/护盾）：五类候选分组 + 道具类选中详情文案 + 护盾 src 去重键；
+    // 合成 groups 与真实 feat dockGroups() 同形（候选自带 kind/src）。
+    name: 'dockslots-kinds',
+    fid: 'snap-dockslots-kinds',
+    f: {
+      fields: [
+        {
+          key: 'slots',
+          type: 'dockslots',
+          label: '坞槽',
+          max: 6,
+          hint: '槽位顺序即大地图坞槽顺序；机甲/兵种同一对象只能占一个槽。',
+          groups: () => [
+            {
+              key: 'mecha',
+              label: '机甲',
+              items: [{ ref: 11, name: '猛虎机甲', level: 30, iconPath: '', meta: '可战' }],
+            },
+            {
+              key: 'troop',
+              label: '兵种',
+              items: [
+                {
+                  ref: 10101,
+                  name: '轻步兵',
+                  level: 100,
+                  iconPath: '',
+                  type: 101,
+                  combat: 120,
+                  owned: true,
+                  meta: '陆军 Lv1 · 可战 120',
+                },
+              ],
+            },
+            {
+              key: 'citySkill',
+              label: '城皮技能',
+              items: [
+                {
+                  kind: 'citySkill',
+                  ref: 7001,
+                  name: '烈焰风暴',
+                  iconPath: '',
+                  level: 0,
+                  meta: '可释放',
+                },
+                {
+                  kind: 'citySkill',
+                  ref: 7002,
+                  name: '寒冰护城',
+                  iconPath: '',
+                  level: 0,
+                  meta: '冷却中',
+                },
+              ],
+            },
+            {
+              key: 'potion',
+              label: '阿米的药剂',
+              items: [
+                {
+                  kind: 'potion',
+                  ref: 5101101,
+                  name: '狂热涂纹',
+                  iconPath: '',
+                  level: 0,
+                  meta: '持有 ×3',
+                },
+                {
+                  kind: 'potion',
+                  ref: 5101102,
+                  name: '自然涂纹',
+                  iconPath: '',
+                  level: 0,
+                  meta: '生效 12:34',
+                },
+              ],
+            },
+            {
+              key: 'shield',
+              label: '护盾',
+              items: [
+                {
+                  kind: 'shield',
+                  src: 'item',
+                  ref: 91001,
+                  name: '8 小时和平护盾',
+                  iconPath: '',
+                  level: 0,
+                  meta: '持有 ×1',
+                },
+                {
+                  kind: 'shield',
+                  src: 'skill',
+                  ref: 30001,
+                  name: '能量罩',
+                  iconPath: '',
+                  level: 0,
+                  meta: '可释放',
+                },
+              ],
+            },
+          ],
+          metaOf: (s) =>
+            s.kind === 'citySkill'
+              ? '可释放 · 今日剩余 2 次'
+              : s.kind === 'potion'
+                ? '生效中 · 剩余 12:34'
+                : s.kind === 'shield'
+                  ? '护盾生效 · 剩余 1:02:03'
+                  : '可战',
+          ringOf: (s) =>
+            s.kind === 'potion'
+              ? { cur: 754, goal: 1800, tone: 'ok' }
+              : s.kind === 'shield' && s.src === 'skill'
+                ? { cur: 1, goal: 2, tone: 'warn' }
+                : { cur: 1, goal: 1, tone: 'ok' },
+        },
+      ],
+    },
+    cfg: {
+      slots: [
+        { id: 's1', kind: 'citySkill', ref: 7001, enabled: true, target: 0 },
+        { id: 's2', kind: 'potion', ref: 5101101, enabled: true, target: 0 },
+        { id: 's3', kind: 'shield', src: 'item', ref: 91001, enabled: true, target: 0 },
+        { id: 's4', kind: 'troop', ref: 10101, enabled: true, target: 130 },
+      ],
+    },
   },
 ];
 
@@ -578,7 +859,7 @@ CASES.push({
 
 // ───────────── 升级通道展示层（render 钩子，不走 descriptor）─────────────
 // 合成快照写死时间/摘要串，使夹具不随环境变化；面板上这些展示的唯一数据源就是后台快照，
-// 所以拿快照的几种典型形态（就绪 / 锁定 / 已停用 / 验签未过 / 熔断）逐一摆平即可覆盖全部门面文案分支。
+// 所以拿快照的几种典型形态（就绪 / 已停用 / 验签未过 / 熔断）逐一摆平即可覆盖全部门面文案分支。
 const UPD_TS = Date.UTC(2026, 3, 18, 9, 30); // 固定到分钟：面板「最近检查」行当场可核
 const UPD_SHA = '9f2c1b7ad4e80635f1cc07e2b83a4d6e5f70a9c1b2d3e4f506172839a0b1c2d3';
 const UPD_BASE_SHA = '11aa22bb33cc44dd55ee66ff77aa88bb99cc00dd11ee22ff33aa44bb55cc66dd';
@@ -598,7 +879,6 @@ const UPD_READY = {
   notes: '',
   shellVer: '1.3.0',
   autoCheck: true,
-  locked: false,
   dismissedId: '',
   blockedId: '',
   fuseTripped: false,
@@ -611,11 +891,6 @@ CASES.push(
   {
     name: 'upd-banner-ready',
     render: () => buildUpdateBanner(UPD_READY),
-  },
-  {
-    // 锁定此版本后不应再有任何横幅（空文件本身就是断言）
-    name: 'upd-banner-locked',
-    render: () => buildUpdateBanner(Object.assign({}, UPD_READY, { locked: true })),
   },
   {
     name: 'upd-banner-revoked',

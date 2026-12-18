@@ -24,6 +24,13 @@ export const CMD_PUSH_ALLIANCE_RECORD = 10452;
 export const CMD_ALLIANCE_RECORD_DATA = 1193;
 /** @type {number} push PUSH_ALLIANCE_RECORD：联盟记录增量推送（新建成机械田即时并入活表） */
 export const PUSH_ALLIANCE_RECORD = 10452;
+/**
+ * @type {number} push PUSH_UPDATA_DAILY_REQUEST：每日任务进度增量推送（悬赏下田的进度唤醒源；
+ * 游戏侧已自行更新 UserData.DailyQuests，扩展只当「可能变了」的信号）。实测多随采集行军到家到达。
+ */
+export const CMD_PUSH_DAILY_UPDATE = 10720;
+/** @type {number} push PUSH_DAILY_QUEST_ALL_INFO：每日任务全量推送（登录/换日；同样只作唤醒信号） */
+export const CMD_PUSH_DAILY_ALL = 10704;
 /** @type {number} RequestId.STUDY_HERO_SKILL：英雄学习技能（装书）{heroId,index,itemId,isBuffSlot,skillsIndex}；
  * 账目按 (heroId,itemId) 一份账：新登记扣账、同英雄跨组平装同款同档放行不扣账（20261121 温泰实验直证）；
  * 同英雄已有同族更高档时装低档被拒（应答 data="hero_skill_equip001" 裸串且无 10906 跟随） */
@@ -37,5 +44,8 @@ export const CMD_CHANGE_HERO_SKILLS_INDEX = 1345;
 /** @type {number} push PUSH_HERO_INFO：英雄数据全量推送（897/898/1345 受理后 <100ms，hero 含 firstSkills/subSkills/skillsIndex）
  * ——装配/切组的确认通道，实测 66~104ms，事件驱动替代盲等 */
 export const PUSH_HERO_INFO = 10906;
-/** @type {number} push PUSH_TOOL：背包物品数量推送 {itemId,amount}（897 新登记扣账 / 898 最后注销还账的回写） */
+/**
+ * @public 协议字典出口：scripts/verify-manifests 以动态 import 读取，静态分析不可见。
+ * @type {number} push PUSH_TOOL：背包物品数量推送 {itemId,amount}（897 新登记扣账 / 898 最后注销还账的回写）
+ */
 export const PUSH_TOOL = 10401;

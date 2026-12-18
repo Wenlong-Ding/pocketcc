@@ -4,13 +4,23 @@ import { configs, findFeature } from '../registry.js';
 import { MENU } from '../menu.js';
 import { list as hotkeyList } from '../hotkeys.js';
 import { gameData } from '../game-api.js';
-import { identityOf, revision, shouldPromptUpdate } from '../update.js';
+import {
+  identityOf,
+  isIntegrityReason,
+  revision,
+  shellRemindView,
+  shellUpdateView,
+  shouldPromptUpdate,
+} from '../update.js';
 import { CHANNEL_NAME } from '../constants.js';
+import { SHELL_REMIND } from '../shell-remind.js';
+import { hostKind } from '../host.js';
 import { runSource, updateSnapshot } from '../update-client.js';
 import { escAttr, findFieldDescriptor } from './dom.js';
 import { cardHead, buildFieldsHTML, refreshFieldBox } from './fields.js';
 import { getTypeModule, assembleTypeModules, syncTypeModules } from './field-types/index.js';
 import { assembleCtx } from './field-types/ctx.js';
+import { availabilityOf } from './availability.js';
 
 /**
  * 左 TAB 的活动闸门注册表：menu.js 类别节点的 `gate` 名 -> 判据（返回假则该 TAB 不可点）。
@@ -35,6 +45,7 @@ const KIND_ZH = {
   kvk_c4: '天梯·四国',
   kvk_c8: '天梯·八国',
   kvk_c8s2: '天梯·八国S2',
+  csb: '跨服天梯',
   cnc: '征服者·异能',
   cnc25: '征服者2025',
   adp_war: '联盟对决',
@@ -170,6 +181,18 @@ function renderGroupCard(node) {
 }
 
 /**
+ * 行内「唤出」按钮 HTML：feature 声明了 panelOpen 才出（聊天窗口/全局地图/镜头跳转）。
+ * 手机无物理键盘，快捷键唤不出浮层——按钮给触屏一条路（点击调 panelOpen，由 feat 开浮层并收起面板）。
+ * @param {object|undefined} f feature descriptor
+ * @param {string} fid 功能 id
+ * @returns {string}
+ */
+function panelOpenBtn(f, fid) {
+  if (!f || typeof f.panelOpen !== 'function') return '';
+  return `<button type="button" class="pc-sec-open" data-fid="${escAttr(fid)}" title="唤出浮层并收起面板（需先启用本功能）">唤出</button>`;
+}
+
+/**
  * 功能卡片：启用 checkbox（pc-en，直驱本功能 enabled）；showFields 时可展开详细字段。
  * @param {object} node menu.js 功能节点
  * @returns {string}
@@ -181,12 +204,33 @@ function renderFeatureCard(node) {
   const expandable = !!node.showFields && !!f;
   const label = node.label || (f && f.label) || fid;
   const chk = `<input type="checkbox" class="pc-en" data-id="${fid}" aria-label="启用 ${escAttr(label)}" ${c.enabled ? 'checked' : ''}>`;
-  const head = cardHead(label, chk, expandable);
+  const head = cardHead(label, chk, expandable, panelOpenBtn(f, fid));
   if (!expandable) return `<div class="pc-sec" data-fid="${fid}">${head}</div>`;
   const fields = buildFieldsHTML(fid, f);
   return (
     `<div class="pc-sec" data-fid="${fid}">${head}` +
     `<div class="pc-sec-body" hidden>${fields || '<div class="pc-empty">无可调参数</div>'}</div></div>`
+  );
+}
+
+/** @type {string} 战斗模式总开关挂载的类别 id（全局面板态，不属 feat；作为该类别第一项卡片） */
+const MODE_PANE_ID = 'battle';
+
+/**
+ * 战斗设置首项：战斗模式总开关卡片。
+ * 战斗模式是全局面板态（不属 feat、不落盘、F8 与图标/门控同源同步），卡片只出面开关；
+ * 语义说明（日常任务暂停、战斗功能保留）收进 title 悬停提示，不单占一行高度。
+ * @returns {string}
+ */
+function renderCombatCard() {
+  return (
+    `<div class="pc-sec pc-modecard" title="开启后全部日常任务暂停，战斗功能保持运行；图标转红。快捷键 F8。">` +
+    cardHead(
+      '战斗模式',
+      '<input type="checkbox" id="pc-combat" aria-label="战斗模式（F8）">',
+      false,
+    ) +
+    `</div>`
   );
 }
 
@@ -250,10 +294,12 @@ export function fmtCheckedAt(ts) {
 
 /**
  * 面板横幅要说什么（纯判据，不碰 DOM）：无话可说回 null。
- * 三类可见提示互斥，优先级：已停止支持（必须换壳）> 验签未通过（被篡改的唯一信号）> 新版已就绪待刷新。
+ * 互斥提示的优先级：已停止支持（必须换壳）> 验签未通过（被篡改的唯一信号）> 新版已就绪待刷新
+ *   > 壳有新版本（shell.json）> 1.0.0 壳内置提醒。
+ * 壳提示排在「待刷新」之后：刷新是马上能生效的动作，先让它走；壳要用户手动下载替换，晚一步不丢。
  * @param {object|null} snap 后台升级快照
  * @param {{note?:string}} [cfg] cfg.note：调用方附加口径（如降级跑基线那句）
- * @returns {{tone:'warn'|'ready', text:string, canReload:boolean, dismissId:string}|null}
+ * @returns {{tone:'warn'|'ready', text:string, canReload:boolean, dismissId:string, shell?:{ver:string,file:string,notes:string}, remind?:{ver:string,url:string,notes:string}}|null}
  */
 export function updateBannerView(snap, cfg) {
   const extra = (cfg && cfg.note) || '';
@@ -271,11 +317,7 @@ export function updateBannerView(snap, cfg) {
       dismissId: '',
     };
   }
-  if (
-    snap.reason === 'sha-mismatch' ||
-    snap.reason === 'hmac-mismatch' ||
-    snap.reason === 'no-tag'
-  ) {
+  if (isIntegrityReason(snap.reason)) {
     return {
       tone: 'warn',
       text: `更新包校验未通过，仍在使用 v${snap.runningVer || '?'}${extra}`,
@@ -287,7 +329,6 @@ export function updateBannerView(snap, cfg) {
     shouldPromptUpdate({
       state: snap.state,
       pendingId: snap.pendingId,
-      locked: snap.locked,
       dismissedId: snap.dismissedId,
     })
   ) {
@@ -296,6 +337,40 @@ export function updateBannerView(snap, cfg) {
       text: `新版 v${snap.pendingId} 已下载完成，刷新页面即生效${extra}`,
       canReload: true,
       dismissId: String(snap.pendingId || ''),
+    };
+  }
+  const shellUpd = shellUpdateView({
+    shellVer: snap.shellVer,
+    shellId: snap.shellId,
+    shellLatest: snap.shellLatest,
+    shellLatestId: snap.shellLatestId,
+    shellFile: snap.shellFile,
+    shellNotes: snap.shellNotes,
+  });
+  // 「稍后」按发布身份记账（独立于远程体的发布身份）：同一份壳不再弹，换包（含快照同号换包）自然会再提
+  if (shellUpd && String(snap.shellDismissedId || '') !== shellUpd.ver) {
+    return {
+      tone: 'warn',
+      text: `扩展壳 v${shellUpd.ver} 可更新：下载解压替换原目录后，到扩展页重新加载`,
+      canReload: false,
+      dismissId: '',
+      shell: shellUpd,
+    };
+  }
+  // 1.0.0 壳的内置提醒：它的 SW 不拉 shell.json，壳版事实只能随正文常量化下发；
+  // 1.0.1 起壳自带检测（上面的 shellUpd 分支），本分支对达标版本恒为 null。刻意不设「稍后」：升级前横幅常驻。
+  // 只对浏览器扩展宿主生效：安卓 App 的壳随 APK 冻结，更新走 APK，弹「解压替换扩展目录」是错误指引。
+  const remind =
+    hostKind() === 'ext'
+      ? shellRemindView({ shellVer: snap.shellVer, target: SHELL_REMIND })
+      : null;
+  if (remind) {
+    return {
+      tone: 'warn',
+      text: `扩展壳 v${remind.ver} 可更新：下载解压替换原目录后，到扩展页重新加载${extra}`,
+      canReload: false,
+      dismissId: '',
+      remind,
     };
   }
   if (extra)
@@ -315,8 +390,18 @@ export function buildUpdateBanner(snap, cfg) {
   const acts = [];
   if (v.canReload) acts.push('<button class="pc-btn pc-upd-go" type="button">立即刷新</button>');
   if (v.dismissId) acts.push('<button class="pc-btn pc-upd-later" type="button">稍后</button>');
-  if (v.tone === 'ready')
-    acts.push('<button class="pc-btn pc-upd-lock" type="button">锁定此版本</button>');
+  if (v.shell) {
+    acts.push(
+      `<button class="pc-btn pc-upd-shell" type="button">下载 v${escAttr(v.shell.ver)}</button>`,
+    );
+    acts.push('<button class="pc-btn pc-upd-later-shell" type="button">稍后</button>');
+  }
+  // 1.0.0 壳的内置提醒：只给下载、不设「稍后」（这批提醒要强硬，升级前横幅常驻）
+  if (v.remind) {
+    acts.push(
+      `<button class="pc-btn pc-upd-remind" type="button"${v.remind.url ? ` data-url="${escAttr(v.remind.url)}"` : ''}>下载 v${escAttr(v.remind.ver)}</button>`,
+    );
+  }
   return (
     `<div class="pc-upd" data-tone="${v.tone}" role="${v.tone === 'warn' ? 'alert' : 'status'}">` +
     `<div class="pc-upd-msg">${escAttr(v.text)}</div>` +
@@ -335,12 +420,37 @@ function updateSysBody(s, r) {
   const row = (label, value, title) =>
     `<div class="pc-urow">${'<span class="pc-ulab">' + escAttr(label) + '</span>'}` +
     `<span class="pc-uv"${title ? ` title="${escAttr(title)}"` : ''}>${escAttr(value)}</span></div>`;
+  // 更新说明：notes 是发布者写给用户的整句话，允许换行展开（与只读值行的单行省略区分）；空值不出行
+  const noteRow = (label, text) =>
+    `<div class="pc-urow"><span class="pc-ulab">${escAttr(label)}</span>` +
+    `<span class="pc-unote">${escAttr(text)}</span></div>`;
   const fromZh = SOURCE_ZH[r.from] || r.from || SOURCE_ZH.none;
-  const shell = s.shellVer ? `v${s.shellVer}` : '—';
-  // 三个版本读数统一走 identityOf：正式通道就是版本号（一字不变），快照通道挂上摘要前 8 位，
-  // 于是「1.0.0」不再等于「说不清是哪一份」，报障时念得出正文、也对得上 OSS 上的文件名。
-  const running = r.ver
-    ? `v${identityOf(r.ver, s.runningSha)}（${fromZh}${r.degraded ? '，本次已回退本地版本' : ''}）`
+  // 安卓 App 的壳随 APK 冻结：版本号加标注，报障时「壳 v1.0.1」不再和扩展的同号壳混淆
+  const nativeHost = hostKind() === 'android';
+  const shellUpd = shellUpdateView({
+    shellVer: s.shellVer,
+    shellId: s.shellId,
+    shellLatest: s.shellLatest,
+    shellLatestId: s.shellLatestId,
+    shellFile: s.shellFile,
+    shellNotes: s.shellNotes,
+  });
+  // 1.0.0 壳的内置提醒（与 shellUpd 互斥：那是装了 1.0.1 起的新壳才有的清单事实）；
+  // 安卓壳的更新走 APK（原生自更新），不弹扩展换壳这条
+  const remind = nativeHost
+    ? null
+    : shellRemindView({ shellVer: s.shellVer, target: SHELL_REMIND });
+  // 壳身份与远程体同一套发布身份策略：正式通道就是版本号（一字不变），快照通道挂壳包内容摘要前 8 位；
+  // 旧壳没有 dist/shell-id.json 时 identityOf 退化为纯版本号——宁可不标，也不猜。
+  const shellIdent = s.shellVer
+    ? `v${identityOf(s.shellVer, s.shellId)}${nativeHost ? '（安卓）' : ''}`
+    : '—';
+  const shellTarget = shellUpd ? shellUpd.ver : remind ? remind.ver : '';
+  // 本次页面执行的远程体：版本号 + 正文摘要。壳交接缺 r.ver 时回退正文自身的构建版本，
+  // 至少答得出「跑的是哪一版」；来源写「未知」，不把缺交接伪装成未就绪。
+  const runVer = r.ver || revision();
+  const running = runVer
+    ? `v${identityOf(runVer, s.runningSha)}（${r.ver ? fromZh : SOURCE_ZH.unknown}${r.degraded ? '，本次已回退本地版本' : ''}）`
     : SOURCE_ZH.none;
   const ready = s.readyVer ? `v${identityOf(s.readyVer, s.readySha)}` : SOURCE_ZH.none;
   const pending = s.pendingId ? `v${s.pendingId}（刷新即生效）` : '无';
@@ -350,21 +460,33 @@ function updateSysBody(s, r) {
     CHANNEL_NAME === 'release'
       ? ''
       : row('发布通道', CHANNEL_NAME, '非正式构建，数据与正式版互不相通');
+  // 两边的「壳」语义不同：安卓是 APK 冻结的一份、扩展是可单独替换的一份；写明环境，报障一眼可辨
+  const hostRow = row(
+    '运行环境',
+    nativeHost ? '安卓 App' : '浏览器扩展',
+    nativeHost
+      ? '壳随 APK 打包冻结，换壳须换 APK（应用内更新）；远程体照常热更'
+      : '壳与远程体各自热更：壳走 shell.json / 内置提醒，远程体自动跟随',
+  );
+  // 身份行可见值只留 8 位特征码（与比对口径同宽），完整摘要收进 title：窄屏被单行省略时悬停仍可核对全串。
+  const shellTitle =
+    '本机安装的扩展壳；快照通道以 版本号@壳包内容摘要前 8 位 标识（旧壳无 shell-id.json 时只显示版本号）' +
+    (s.shellId ? `；完整摘要 ${s.shellId}` : '');
+  const runTitle =
+    '本次页面正在执行的远程体；快照通道以 版本号@正文 sha256 前 8 位 标识' +
+    (s.runningSha ? `；完整摘要 ${s.runningSha}` : '');
+  const readyTitle =
+    '下次刷新会执行的远程体（缓存与基线取高）' + (s.readySha ? `；完整摘要 ${s.readySha}` : '');
   return (
-    row('版本', `壳 ${shell} · 远程体 v${revision()}`, '壳与远程体各自版本，不同属正常') +
+    row('壳版本', shellIdent + (shellTarget ? ` · 可升 v${shellTarget}` : ''), shellTitle) +
+    (shellUpd && shellUpd.notes ? noteRow('壳更新说明', shellUpd.notes) : '') +
+    (remind && remind.notes ? noteRow('壳更新说明', remind.notes) : '') +
+    row('远程体版本', running, runTitle) +
+    (s.pendingId && s.notes ? noteRow('远程体说明', s.notes) : '') +
+    row('本地已就绪', ready, readyTitle) +
+    row('待生效', pending, '与「远程体版本」不同时，刷新页面即切换') +
     chan +
-    row('正在运行', running, '本次页面执行的远程体来源；快照通道另挂正文摘要前 8 位') +
-    row(
-      '本地已就绪',
-      ready,
-      '下次刷新会执行的版本（缓存与基线取高）；摘要与「正在运行」不同即为另一份正文',
-    ) +
-    row('待生效', pending) +
-    row(
-      '就绪包摘要',
-      s.readySha ? s.readySha.slice(0, 12) : '—',
-      '本地就绪那份正文的 sha256 前 12 位（排查用：与清单里的 sha256、正文文件名里那段同源）',
-    ) +
+    hostRow +
     row(
       '最近检查',
       `${fmtCheckedAt(s.checkedAt)}${s.lastErr ? ' · 失败：' + s.lastErr : ''}${fuse}`,
@@ -374,6 +496,11 @@ function updateSysBody(s, r) {
       s.autoCheck === false ? '' : ' checked'
     }></label>` +
     '<div class="pc-upd-btns">' +
+    (shellUpd
+      ? `<button class="pc-btn pc-upd-shell" type="button">下载新壳 v${escAttr(shellUpd.ver)}</button>`
+      : remind
+        ? `<button class="pc-btn pc-upd-remind" type="button"${remind.url ? ` data-url="${escAttr(remind.url)}"` : ''}>下载新壳 v${escAttr(remind.ver)}</button>`
+        : '') +
     '<button class="pc-btn" id="pc-upd-check" type="button">检查更新</button>' +
     '<button class="pc-btn" id="pc-upd-clear" type="button">清除已下载包</button>' +
     '</div>'
@@ -448,15 +575,17 @@ function renderCategoryPane(cat, active) {
           : renderFeatureCard(n),
     )
     .join('');
+  const modeCard = cat.id === MODE_PANE_ID ? renderCombatCard() : '';
   const extra =
     cat.id === LOGOUT_PANE_ID
       ? `${buildUpdateSys(updateSnapshot(), runSource())}${buildSettingsSys()}<button class="pc-btn pc-btn-danger" id="pc-logout">登出 / 换号</button>`
       : '';
-  return `<div class="pc-pane" id="pc-pane-${cat.id}" role="tabpanel" aria-labelledby="pc-tab-${cat.id}" tabindex="0" data-pane="${cat.id}"${active ? '' : ' hidden'}>${cards || '<div class="pc-empty">无内容</div>'}${extra}</div>`;
+  return `<div class="pc-pane" id="pc-pane-${cat.id}" role="tabpanel" aria-labelledby="pc-tab-${cat.id}" tabindex="0" data-pane="${cat.id}"${active ? '' : ' hidden'}>${modeCard}${cards || '<div class="pc-empty">无内容</div>'}${extra}</div>`;
 }
 
 /**
- * 面板主体 HTML：标题 + 战斗模式开关 + 左 TAB 条 + 右内容区
+ * 面板主体 HTML：标题 + 头部胶囊行（世界态/钻石）+ TAB 条/内容区
+ * （战斗模式开关不在这里：它是战斗设置 pane 的第一张卡片，标题行不再和它抢宽度）
  * @returns {string}
  */
 export function buildPanelHTML() {
@@ -472,9 +601,10 @@ export function buildPanelHTML() {
         <div class="pc-gem" id="pc-gem"></div>
       </div>
       <div id="pc-upd-banner"></div>
-      <label class="pc-mode"><span>战斗模式</span><input type="checkbox" id="pc-combat"></label>
       <div class="pc-tabs">
-        <div class="pc-tabbar" role="tablist" aria-orientation="vertical" aria-label="功能分类">${tabs}</div>
+        <div class="pc-tabscroll">
+          <div class="pc-tabbar" role="tablist" aria-orientation="vertical" aria-label="功能分类">${tabs}</div>
+        </div>
         <div class="pc-tabpanes">${panes}</div>
       </div>`;
 }
@@ -530,6 +660,24 @@ export function refreshTabGates(panel) {
 }
 
 /**
+ * 重算功能卡片 / 组内子项的可用性：当前跑不起来的 feat 整卡置灰，悬停 title 说明原因。
+ * 判据口径见 ui/availability.js（feat 自有 available + world/mode 门控同源镜像）。
+ * **纯视觉提示，不禁用任何控件**：活动没开也可以先启用、先把参数配好，活动开启后自动生效
+ * （reactor 侧的 world/mode 门控与 feat 自身运行期闸门照常把关，提前启用不会越权发写请求）。
+ * 行级定位优先 `.pc-row`（组内子项），否则回退 `.pc-sec`（独立功能卡）。
+ * @param {Element} panel 面板根
+ */
+export function refreshFeatureAvailability(panel) {
+  panel.querySelectorAll('.pc-en').forEach((cb) => {
+    const a = availabilityOf(findFeature(cb.dataset.id));
+    const host = cb.closest('.pc-row') || cb.closest('.pc-sec');
+    if (!host) return;
+    host.classList.toggle('pc-off', a.off);
+    host.title = a.off ? `${a.reason}（仍可启用并提前配置，开启后自动生效）` : '';
+  });
+}
+
+/**
  * 重建某个功能卡片的字段区 DOM（**行集**变了才需要：只刷值不改结构看不见新增行）。
  * 面板原本是「一次性渲染 + 只刷值」模型，而集结目标 / 打野清单的行集现在来自运行时反查游戏表 + 推送自学习：
  *   不重建 DOM 就少一行，用户视角即「日志说加了、面板里没看到」。
@@ -575,6 +723,8 @@ export function rerenderFeatureCard(root, fid, rewire) {
  *   （.pc-hlstat ← fd.todayText）、itemlist「总数量/已抢」（.pc-istock/.pc-ibought ← fd.stockText/boughtText）各由所属 module 自持；
  *   无 module/无钩子的子描述符（ctrlrow text cell 走 text module、rallygrid count 无 type）落 fd.get 兜底。
  * 清单页脚汇总（.pc-isummary ← fd.summary(items,state,cfg)）单列一条通路（汇总跟快照/额度走）。
+ * 函数式 options 的下拉（select.pc-fsel）同拍重算选项集/置灰并保留已选值：选项随活动数据变
+ *   （如异能秘境「参赛场次」周日置灰），只刷文本会让面板开着时置灰永不自愈。
  * 这些都是「值随数据变、行结构不变」的格：只改文本，绝不整块重刷（itemlist 的拖拽/勾选监听绑在行节点上）。
  * 面板打开 / 卡片展开 / 切 TAB / 功能侧 ui.refresh 时调用，无需定时器（避免常驻轮询）。
  * @param {Element} root 扫描范围（面板或单个 pane/body）
@@ -597,6 +747,18 @@ export function refreshTexts(root) {
     if (!fd.get) return;
     const next = String(fd.get(configs[f.id]) || '');
     if (span.textContent !== next) span.textContent = next;
+  });
+  // 函数式 options 的下拉：按当前配置重算选项集/文案/disabled，保留已选值（静态数组是常量，跳过）。
+  //   子下拉（.pc-ftri）由所属容器整块重刷，不在此列；正在操作的下拉不打断（与 rerenderFeatureCard 焦点闸同口径）。
+  const activeEl = root.getRootNode && root.getRootNode().activeElement;
+  root.querySelectorAll('select.pc-fsel:not(.pc-ftri)').forEach((sel) => {
+    if (sel === activeEl) return;
+    const f = findFeature(sel.dataset.id);
+    if (!f) return;
+    const fd = findFieldDescriptor(f, sel.dataset.key);
+    if (!fd || typeof fd.options !== 'function') return;
+    const mod = getTypeModule(fd.type);
+    if (mod && typeof mod.refresh === 'function') mod.refresh(sel, { f, fd, c: configs[f.id] });
   });
   // 清单页脚汇总：快照/额度变了就要重算（勾选变更时 itemlist module 走同一个 fd.summary，两条通路同口径）
   root.querySelectorAll('.pc-isummary').forEach((div) => {

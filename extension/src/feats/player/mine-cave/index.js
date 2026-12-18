@@ -96,8 +96,8 @@ const env = {
   myUid,
   pokePanel,
   tuning: {
-    // 跨引擎共享的领域调参（非用户设置）：hotSlots = 每日热点时段 [start,end) 小时，
-    // ①盟友频率与②世界刷新权重必须同源，否则两侧口径会漂移。
+    // 跨引擎共享的领域调参（非用户设置）：hotSlots = 每日热点时段 [start,end) 小时。
+    // 仅 ① 盟友刷新频率使用；② 裂隙刷新已改为按自动刷新倒计时驱动，不再读。
     hotSlots: [
       [0, 1],
       [12, 13],
@@ -199,7 +199,10 @@ reactor.register({
         if (!s) return '—';
         if (!aliveFn()) return '未启动';
         if (!s.hasSnap) return s.running ? '读池中…' : '待首轮 7415 应答';
-        return '偷 ' + s.stealDone + '/' + s.stealMax + ' - 封 ' + s.packDone + '/' + s.packMax;
+        var rf = ' - 刷 ' + s.refreshLeft + (s.refreshMax > 0 ? '/' + s.refreshMax : '');
+        return (
+          '偷 ' + s.stealDone + '/' + s.stealMax + ' - 封 ' + s.packDone + '/' + s.packMax + rf
+        );
       },
     },
     {
@@ -207,7 +210,7 @@ reactor.register({
       label: '采集规则',
       type: 'minerules',
       section: '筛选',
-      hint: '每条精确匹配：矿种（必选）+ 等级 + 星级（等级/星级可选「不限」）；不添加规则=不采，每条需勾选后才生效',
+      hint: '每条精确匹配：矿种（必选）+ 等级 + 星级（等级/星级可选「不限」）；不添加规则=不采，行存在即生效',
       options: function () {
         var specs = gameData.mineSpecs();
         var list = [];

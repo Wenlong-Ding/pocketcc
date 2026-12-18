@@ -141,7 +141,7 @@ createCycle 兜底档：活动进行中 `active` 短间隔仅做**只读状态�
 
 ```
 mode            : 'auto'            // 角色自动判定：isTeamLeader()→队长，否则队员
-targetMemberNum : 5                 // 凑够此人数队长即开车（≤ max_ppl_num，下限由服务器判）
+targetMemberNum : 5                 // 凑够此人数且全员派兵队长才开车（≤ max_ppl_num；不足（含仅队长 1 人）绝不发起）
 rolePool        : [ {uid, name, prefer:'leader'|'member'|'both'} ]   // 队员池
 needRewardAsMember : false          // 队员默认是否要奖励（false=陪跑，省次数；true 仅在 huntCount>0 生效）
 useBeaconWhenShort : false           // 勾选：次数不足(huntCount<=0)时自动消耗定位信标(itemId 47001001)补次数；适用两处：队长建队前、队员切「要奖励」前。未勾选则照旧跳过并 info 一次
@@ -201,7 +201,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 > **selfMarchId 零值守卫**（报头实证实录报文）：`bits.int64Str(Long(0,0))` 返回字符串 `'0'` 是 JS truthy，旧版误判为「已在行军」导致跳过 7519。修复后加 `&& t.selfMarchId !== '0'` 排除零值。仅非零 marchId 才代表游戏侧有在途行军。
 
-> **队长召集出发的硬条件（用户口径）**：7527 由队长主动发起需**同时**满足①等待人数到齐（`memberCount >= targetMemberNum`）②全员完成出兵（每个成员 `marchId` 非零，即都派兵到集结点）；任一角色收到 21372 召集（或已在 ready 名单）后表态同意。旧「队长自己派完兵即召集、人数交服务端裁决」的口径已作废——它会在人未齐/队员未出兵时过早发 7527。
+> **队长召集出发的硬条件（用户口径）**：7527 由队长主动发起需**同时**满足①等待人数到齐（`memberCount >= targetMemberNum`）②全员完成出兵（每个成员 `marchId` 非零，即都派兵到集结点）；任一角色收到 21372 召集（或已在 ready 名单）后表态同意。旧「队长自己派完兵即召集、人数交服务端裁决」的口径已作废——它会在人未齐/队员未出兵时过早发 7527。凑人超时（面板 `waitMin`）只打等待留痕，不再放宽人数发起：1 人队发 7527 会被服务器回 `system_131840`（游戏侧误显「次数不足」，实为人数低于 `min_ppl_num=2`）。
 >
 > **服务器实证（实录报文）**：真人队长在**自己尚未发 7519 派兵**时过早发 7527，被回 `code=3 d=common_159995`（约 +38.5s 失败）；直到 +133s 补发 7519 派兵后，+154.9s 再发 7527 才 `code=0` 受理。即 **7527 须待本队（含队长自身）7519 派兵落地后方可成功**——引擎 `tick` 步 4 的 `allMarched`（`marchedCount === memberCount`，其值来自 7519 经 21373/21371 回填的 marchId）闸天然满足此前置，规避了真人这个过早召集被拒。
 
@@ -542,7 +542,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **选场景算法（先知感知，1-based indexDecide）**：`revealed` = play 态 eventSpecIdList 非 0 位；非空 → revealed 里按 [1002 rollDice,1004 pickSkill] 优先取，两者都不在 → hidden 随机（1006 nothing 永不选）；`revealed` 空 → 等 show（全 6 位明文）按 [1002,1004,1001,1003,1005] 优先、跳 1006。硬约束 `DECIDE_MIN_MS=10s`（等人用先知探测）/ `DECIDE_TIMEOUT_MS=20s`（主表 `event_decide_time`）内完成，撞上限按当前可见兜底选一个、不越窗。
 
-**幂等与生命周期**：`#done` 记 `${round}:{decide|seq:copy|seq:transfer|seq:prophet|reward|dice|skill|code|def:*|flush:*}`；treasureId 变更 `#resetFor` 全清 per-round（含 `#peerViews/#codeBcast/#refreshCount/#enterAt`）；`TeamEngine.stop()` 调 `FlowEngine.reset()` 并摘 `#chatUnsub`，防 resume 后拿陈旧快照重发写请求。
+**幂等与生命周期**：`#done` 记 `${round}:{decide|seq:copy|seq:transfer|seq:prophet|reward|dice|skill|code|def:*|flush:*}`；treasureId 变更 `#resetFor` 全清 per-round（含 `#peerMsgs/#codeBcast/#refreshCount/#enterAt`）；`TeamEngine.stop()` 调 `FlowEngine.reset()` 并摘 `#chatUnsub`，防 resume 后拿陈旧快照重发写请求。
 
 **自查**：`npm run build` OK、`npm run lint` 0 error（cs-hunt 目录 0 告警，全仓仅 10 条未触及文件的既有告警）、`npm run arch` 无违规（**112 modules**，scenes/* 归 intra-feat 允许）、Prettier 通过。
 
@@ -765,15 +765,16 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 ### 22.3 引擎注入：单点 #cfg() + 按局锁存
 
-- `TeamEngine.#cfg()` 是有效 mode 的**唯一注入点**：base=resolveMode；有队时按 team.id 锁存（`#modeTeamId/#modeVal`，首次见队解析一次），队伍清空解锁、无队期每拍实时解析；`#helperForced`（满次自动转陪跑）再叠其上。返回浅拷贝不改面板引用。
-- **按局锁存的必要性**：一局可跨场次边界（如 12:55 开跑 13:10 结束）、跑中改面板也不得漂移——否则 flow 的 isMain/7534-7535 闸会在局中翻转。END 计数 `bumpDailyRun` 用当局锁存模式，语义正确。stop() 复位 `#modeTeamId`。
-- 下游零改动：`#noTeam` 建队/找队分叉、7520 op:1/op:2 表态、每日上限闸、`engine-flow.js`（isMain/护奖/幸运/末回合陪跑排除项）全经 `#cfg()`（flow 经 `#flowHost().cfg()`）自动跟随。
+- `TeamEngine.#cfg()` 是有效 mode 的**唯一注入点**：base=resolveMode；有队时按 team.id 锁存（`#modeTeamId/#modeVal`，首次见队解析一次），队伍清空解锁、无队期每拍实时解析；`#helperForced`（自动转陪跑）再叠其上。返回浅拷贝不改面板引用。
+- **按局锁存的必要性**：一局可跨场次边界（如 12:55 开跑 13:10 结束）、跑中改面板也不得漂移——否则 flow 的 isMain/7534-7535 闸会在局中翻转。stop() 复位 `#modeTeamId`。
+- **自动转陪跑（用户口径 2026-11-28）**：面板勾选「自动转陪跑」（位于「次数不足用信标补」下方）后，主跑次数已明确耗尽（`#count===0`；null=未知不切）且无法信标补次数（未勾 `useBeaconWhenShort` 或信标库存为 0）→ 无队期置 `#helperForced` 转陪跑找队；次数恢复（21375 >0）/信标可补/开关关/本场模式本就是陪跑 → tick 顶自动复位回主跑。旧「每日局数上限」配置与计数（`csHunt.daily`）已删除。
+- 下游零改动：`#noTeam` 建队/找队分叉、7520 op:1/op:2 表态、自动转陪跑闸、`engine-flow.js`（isMain/护奖/幸运/末回合陪跑排除项）全经 `#cfg()`（flow 经 `#flowHost().cfg()`）自动跟随。
 - tick 顶 `#helperForced` 复位条件的「主设置陪跑」判据同步改为 resolveMode 有效 base（场次切到陪跑格时强制位正确复位）。
 - `snapshot()` 增补 `session`（当前场次）与 `mode`（有效模式，与 #cfg() 同源）；面板状态行：统一模式「玩法模式：主跑（要奖励）」，矩阵模式「玩法模式：按场次矩阵（主设置兜底：主跑）｜本场 周五·第二场 → 陪跑」，未在场次时提示「到点按对应格子运行」。run() 日志追加 `bySession=on/off` 与 sessionModes 矩阵摘要；首次锁存留 info `session mode latched for team <id>: <mode> (session=<label>)`。
 
 ### 22.4 叠加顺序与兜底
 
-有效模式 = `满次强制(helper) > 场次格覆盖(main/helper，仅开关开) > 主设置(cfg.mode)`。开关关、格子=follow（未播种残留）、时段表未知、窗外、非活动星期、同日超 3 场 → 沿用主设置（窗外写包本就被 §14/§15 双闸拦截，兜底只影响展示与决策语义）。
+有效模式 = `自动转陪跑强制(helper) > 场次格覆盖(main/helper，仅开关开) > 主设置(cfg.mode)`。开关关、格子=follow（未播种残留）、时段表未知、窗外、非活动星期、同日超 3 场 → 沿用主设置（窗外写包本就被 §14/§15 双闸拦截，兜底只影响展示与决策语义）。
 
 ## 23. 幸运降临补上「场景无关」的溢出消耗路（用户口径，2026-11-22）
 
@@ -812,3 +813,140 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 **收益账**：稳态下 8 人池一圈 = 8 × 20s = 160s（旧为 40s），7530 频率降到首档的 1/4；同时保留逐成员轮转，新开车队伍最迟 160s 内会被搜到（另受 21371/21373 推送即时 `#wake` 补扫加速）。
 
 **日志**：升档时 info 一行 `join-team: pool swept N round(s) with no joinable team, back off next search to Xs (cap 20s)`；真机按 `pool swept` 关键字即可核对退避是否按档上行。
+
+## 25. 队伍失联自愈与启动时序（真机事故修复，2026-11-27）
+
+**事故一（僵尸队刷屏）**：凌晨场陪跑入队后被踢（21373 type=2 移除本人），引擎不认"服务器已无本队"，对死队每 15s 空打 7519，拒因 `update_0013=team not exist or not leader`；11:00 开赛时同一实例继续打，游戏 UI 持续报错。**事故二（启动竞态）**：停启 feat 后 `#slots` 尚未落地时 7501 resp 先 `#wake()` 重入 tick，`#cfg()` 按"时段未知"兜底主设置 → 陪跑被识别成主跑发了 7521 建队。
+
+**修复一：队伍失联双通道清队**（`engine-team.js`）：
+
+- 21373 `type=2` 且 `member.uid===myUid` 且 teamId 匹配 → `#onTeamChange({team:null})` 清队（与游戏客户端 `updateTeamMemberChange` 移除本人即清 team 同律，type 语义见 `constants.TEAM_MEMBER_OP`）；type=1/3 只 wake 不清。
+- 7501 应答无 `team` 而本地有队 → 按服务器快照清队。**在途防护**：新增 `#infoSentAt`（refreshInfo 实际发出时才记），仅当 `#infoSentAt>=#teamSince`（该次请求晚于本端看到队伍）才采信"无队"，防建队应答与在途 7501 交错误清刚建的队。
+
+**修复二：启动时序与 stale cfg**：
+
+- 7501 resp 改为**先**落 `#openFlag/#slots` **再** `#wake()`（`open` 变化或时段表首落时），wake 同步重入 tick 时 `#cfg()` 已能解析正确场次。
+- tick 顶部不再预取 cfg：无队分支在 gate 放行**之后**、有队分支在 `#team` 确定之后才 `#cfg()`——gate/await 期间落地的 slots 与首队都能赶上同拍解析，按局锁存也在该点完成。
+
+**修复三：7519 拒后退避 + 自愈**：
+
+- `#marchRetryAt`：被拒后 `ACTIVE_TICK_MS`（15s）内 `#marchFull` 直接返回，挡 21373 密集推送 wake 抖动造成的同秒连发（实录 04:44:43 同秒 3 发）；成功/换队/清队/stop 复位。
+- 拒因命中 `TEAM_STALE_REASONS={update_0013, ava_team_tips_011}` → `#lastInfoAt=0`，下一拍立即强拉 7501 走清队通道；7521 被拒 `ava_team_tips_011` 置回城闸时同样置 0，不必等 5 分钟超时。
+
+**验证**：mock 仿真（21373 type=2 清队 / type=3 不清 / 7501 无 team 在途防护与清队 / wake 时 session 已可解析）全过；`arch`、`lint`（本次文件 0 告警）、979 单测、`build`、`verify:cs-hunt` 对拍（含引擎装配冒烟）全绿。日志关键字：`removed from team`（被踢清队）、`absent from 7501 snapshot`（快照清队）、`full march rejected ... (retry in 15s)`（拒后退避）。
+
+## 27. eventSpecId 换赛季前缀 400xxx 致场景全不执行（真机事故修复，2026-11-27）
+
+**事故现象**：玩家 `16115296833878` 2026-11-27 19:21 场「密码大爆炸」全程没有输入密码（未发 7537）；同一场第 2 回合「这次我最大」也没掷骰（未发 7535），但建队/出征/选场景/开技能背包全部正常。
+
+**录制证据**（`dashcam/store/rec/16115296833878/dashcam-rec-20261127T191810-*.part.ndjson`）：
+
+- `21376 status=2 eventSpecId=400301 eventCodeBoxInfo.codeNum=[1,-1,9,7,8]`，177s `phase=play` → 237s `phase=show` → 243s 转 `status=3 FIGHT`，约 66s 窗口内本端 **0 笔 7537**；
+- 第 2 回合代码为 `400201`（rollDice，本人轮值），同样 **0 笔 7535**；
+- 全部 cs-hunt 写动作只有 `7501/7523/7527/7528/7531/7532/7550/7578`，没有任何场景动作；日志 CSHUNT 只有 `next check`，无场景分支留痕。
+
+**根因**：`cross_treasure_event.eventSpecId` 编码为 `<套装><族><序号>`（6 位），本场活动换到第 4 套 → `400301`。旧分派表 `SCENES[Math.floor(eventSpecId/100)]` 只认 `1001..1006`，`4003` 查不到 → `#handleEvent` 静默 `return`，六个场景（codeBox/rollDice/pickReward/pickSkill/defPVE/nothing）全部不执行。同口径失配还波及：
+
+- `chooseProphet/chooseFromFull/fallbackIndex` 的族比较（`1002/1004/1006`）→ 选场景策略退化成纯随机；
+- `api.readRewardPool` 的奖励池族标记（幸运池面板勾选失效）。
+
+**修复**：
+
+- `constants.js` 新增 `eventFam(specId) = Math.floor(id/100) % 10`（族号 1..6，`1003xx` 与 `4003xx` 同键），族判定统一走它；
+- `engine-flow.js` 执行阶段改为**按 eventInfo 载荷槽分派**（`eventCodeBoxInfo` / `eventRollDiceInfo` / …，槽名与编号解耦、换前缀不受影响），槽名缺失才按 `eventFam` 族号兜底；择场景三个函数的 prefer 表改族号 `[2,4] / [2,4,1,3,5]`、nothing 比较 `6`；
+- `api.js readRewardPool` 用 `%10` 取族；
+- 场景模块头注释补 `1003xx/4003xx` 双前缀说明；
+- `#handleEvent` 两者皆不中时留一次 `event: no scene for spec=... round=... keys=[...]` info 告警（round:spec 去重），换季再遇新前缀可直接从日志定位，不再静默零动作。
+
+**全链路核对（不只密码大爆炸）**：本场录制 8 回合共 8 个事件（`400301`×2 / `400201`×3 / `400302` / `400401` / `400101`），本端 **0 笔场景动作**（7534/7535/7537/7538 全缺）、**0 笔 7551**；`7550` 三次应答 `skillBackpack` 三表皆空——因 pickSkill 场景不执行，科技从无来源，WAIT 转换/复制、DECIDE 先知、FIGHT 保命/急救、末回合清空全部无料可烧。核对结论：所有科技路径都汇聚到同一根因（场景不执行），修复分派后逐项恢复：
+
+| 路径                               | 触发条件                | 受 400xxx 影响                   | 修复后               |
+| ---------------------------------- | ----------------------- | -------------------------------- | -------------------- |
+| EVENT 六场景分派                   | `event*Info` 槽 / 族号  | 全 miss 静默 return              | 槽名优先 + 族号兜底  |
+| DECIDE show 择场景                 | 族 prefer `[2,4,1,3,5]` | prefer 全 miss（仅随机兜底存活） | 恢复优先族           |
+| DECIDE play 先知揭示择场景         | 族 prefer `[2,4]`       | 全 miss                          | 恢复                 |
+| WAIT 数据转换 24 / 完美镜像 22     | 背包持有                | 背包空（pickSkill 不执行）       | pickSkill 供包后恢复 |
+| DECIDE 先知 9                      | 背包 + 队长             | 同上                             | 同上                 |
+| rollDice 幸运 18 / codeBox 幸运 18 | 场景执行 + 勾选池       | 场景不执行                       | 恢复                 |
+| pickSkill 刷新 23                  | 场景执行                | 不执行                           | 恢复                 |
+| FIGHT 保命/急救/增益               | 背包持有                | 无料                             | 恢复                 |
+| 末回合清空 / 溢出烧                | 背包持有                | 无料                             | 恢复                 |
+| 面板幸运池 scenes                  | `readRewardPool` 族     | 400xxx 无 scenes                 | `%10` 修正           |
+
+**验证**：新增 `tests/feats/cs-hunt-event-fam.test.js`（旧前缀/新前缀/非法值 3 组断言）；以本场真实 eventInfo 做离线仿真（mock FlowEngine host，不连游戏）：`400301→7537`（等 15s 穷举首候选 `[1,0,9,7,8]`）、`400201→7535`、`400401→7538 pos=3`（池序命中先知 9）、`400101→7534`，四类场景全部发动作；非事件态 `round1 WAIT` 探索技能 0 写动作（空背包合理）。本次录制跑 `verify:cs-hunt` 全绿（写动作 6 笔配对 6/6）；`eslint` 0 problem、`prettier` 通过、`arch` 无违规（314 modules）、`build` OK、982 单测全过。
+
+**排查提示**：场景不动作时先 grep 录制的 `eventSpecId` 与 `event*Info` 槽——只要槽名存在，修复后的引擎必进对应 scene；若日志出现 `event: no scene for spec=...`，说明又换了不认识的槽/族，按告警里的 `keys=[...]` 补映射即可。
+
+## 28. 密码大爆炸 2 人队「只报一位数字」与单人/多人报错二次修正（用户反馈，2026-12-11，真机聊天截图）
+
+**现象**：2 人队 `eventCodeBoxInfo.codeNum[5]` 本端恒为 4 明文 + 1 掩码，队友往往**只把自己那一位数字发到频道 17**（截图实证：一方发 `435-0`，另一方只发 `1`）。旧解析 `parseCodeViews` 要求段长 ≥ 5，`1` 被整条丢弃 → 汇总缺 1 位 → 等满 15s 退化成 10 次穷举，60s 窗内既慢又可能撞错。队友手输还可能报错后再发一条纠正（先 `1` 后 `9`，或先整串视图后改一位），旧的「先到先得」合并会把错数字钉死。
+
+**修法**（`codebox.js` + `engine-flow.js`，纯函数 + 收端聚合）：
+
+- `parseCodeSegments(text)` 取代 `parseCodeViews`：切段后产出两类有序片段——**完整视图**（沿用「≥5 且尾部全掩码」判据与截齐 5）与**局部数字串**（1~4 位、含数字即可，ASCII/全角/中文数字均可；数字可被标点/掩码符号包裹，见 §29）。超长数字串/英文单词/纯掩码段仍丢弃（§16.6/§16.7 的防污染不变量不变）。数字、空白、句读标点、符号包裹均由 `digitValue`/`CODE_SEP_RE` 统一归一，用户随手输入无需约定格式。
+- `alignPartial(digits, own)`：局部数字串按顺序填进**本端视图的未知位**，仅当「数字个数 = 本端未知位数」才成立——2 人队本端恰 1 掩码，队友一个数字即补全；5 人队本端 4 掩码而队友只报 1 位时对不齐，整条弃（等完整视图），宁缺勿猜，避免错位填数直接提交错码。
+- `mergePeerMsgs(entries, own)`：整回合队友条目**跨发送者按消息时间全局排序**（`onChatPush` 携带 `from.uid`、同 id 去重），同一位置**后说覆盖先说**——**单人报错后二次修正与多人各自修正同一规则**：同一人先报 `1` 再纠正 `9` 以 `9` 为准；不同人对同一位置冲突时同样以后到者为准。裸数字修正优先按**该队友上一份完整视图报过的已知位**对位（5 人队每人只认自己那一位），该队友尚无完整视图时才退回本端未知位对位（2 人队截图场景）；本端已知位恒优先，队友数字不写入。历史重放不会把旧消息排到新消息之后。
+- 修正后合并视图变化 → `solveCandidates(merged)` 产生新候选（`#codeTried` 已含旧错码，不会重提），7537 可继续提交直至命中；`uidWinMap[我]=true` 停手逻辑不变。
+
+**验证**：新增 `tests/feats/cs-hunt-codebox.test.js`（17 例：完整视图切段/局部数字串全角空白标点归一/噪声丢弃/对位个数不符即弃/2 人队补位与两次修正/先整串后修正/5 人队对不齐弃与按己方已知位修正/多人跨发送者后说覆盖/多队友互补/本端优先/广播契约；另含 §29 的符号包裹、中文数字、整串后裸数字修正）。`node --test tests/feats/cs-hunt-codebox.test.js` 17/17 通过，`eslint`/`prettier` 干净。
+
+## 29. 密码手输异常三问：符号包裹、中文数字、整串后裸数字修正（2026-12-11）
+
+**问题与口径**（用户逐条提问）：
+
+1. **数字被符号包裹**：`1。`（已按 `。` 切段成立）、`-1`（横线打头）、`=1`、`1?`、`???8`。旧实现只收「逐位皆数字」的短段，`-1` 这类**数字与掩码混排的短段整条丢弃**，数字丢失。现改为 `extractDigits`：短段内**数字照收、标点/符号与 x/o 占位跳过**，出现其它文字字母才判噪声；提取位数仍须 < 5（`1-2-3-4-5-6` 之流按超长丢弃）。`-1` 按裸数字 `1` 理解（密码位不存在负数，横线只可能是手误/列表符号），语义与「横线占位 + 数字」无歧义冲突时以数字为准。
+2. **中文数字**：`一`/`九`/`〇`/`零`，乃至整串 `四三五零一`、混掩码 `四三五？一`。原先把所有汉字当分隔符，中文数字被切掉。现 `digitValue` 覆盖 `〇零一二三四五六七八九`（`〇` 与 `零` 同为 0），`CODE_SEP_RE` 的汉字分支用负向前瞻把中文数字排除在分隔符外。**只收 0..9 单字**，`十/百/千/两` 不收——它们不是单格数字，收进来会把「十」误读成 10/1 之类。代价是「第一」「一起」里的「一」会被当成数字 1（频道 17 本就是报码频道，且后说覆盖/本端已知位优先会兜住多数误报），属于用户要求的「随手输入也要认」的取舍。
+3. **多人整串后裸数字修正**：`---9-` 后发现错，再发 `8` 意为 `---8-`。该场景已由 `mergePeerMsgs` 的 `knownPos` 机制覆盖：完整视图记录**该发送者本次已知位顺序**（这里是第 4 位），随后的裸数字按此位序落位并在时间序上覆盖旧值。本次补了专项测试钉住该行为（2 人队的「先整串 4 位、后裸 1 位纠正」仍按本端唯一未知位对位，不会串位）。
+
+**验证**：`cs-hunt-codebox.test.js` 增加「符号包裹提取」「中文数字」「5 人队整串后裸数字修正」三组断言，17/17 通过；`npm run lint`/`arch`/`build`/`npm test` 全绿（见提交说明）。
+
+## 30. 历史录制回归：密码解析与真实轮次对拍（2026-12-11）
+
+**口径**：用 `dashcam/store/rec` 全部含 `eventCodeBoxInfo` 的 28 个录制做只读回归（脚本 `.replaytmp/codebox-parity.mjs`），核对 152 个唯一 `treasureId/round` 轮次：
+
+- **视图回环**：每轮本端 `codeNum` 经 `viewToStr` 生成 5 位广播文本，再交 `parseCodeSegments` 解析——`152/152` 逐位还原（含 `-` 掩码位）。
+- **真实广播文本**：录制里 174 条频道 17 的 `PostChatMsg` 中，147 条是本端密码广播，全部解析出完整视图且与本轮本端视图一致（`147/147`，0 不一致）；其余 27 条是同一频道的人类闲聊。
+- **7537 提交一致性**：175 笔提交逐笔核对本端已知位——`175/175` 一致，0 违例；其中 75 笔落在穷举候选内，100 笔本端掩码位 >2，必然是聊天汇总补全后提交（证明当时的直播合并链路确实工作）。
+- **轮次结果**：152 轮中 147 轮有广播、146 轮命中（`s=0`）；6 轮无提交（也无广播，均为陪跑/未进 codeBox 场景），不存在“提交了但没命中”的轮次。29 笔失败提交均发生在最终命中之前。
+
+**限制（重要）**：dashcam 只记录了本端出站 `PostChatMsg` 与 `ChatRoomChange`，**没有任何入站 `chatpush`**，因此「队友只报一位」「报错后裸数字二次修正」这些**入站文本路径无法用现有录制回放**，只能由 §28/§29 的单测覆盖。录制中那 3 条被中文数字规则解析出数字片段的闲聊（「我缺一个…」「最后一把…」「我20改…」）都是**本端自己发出的消息**，`onChatPush` 的 `isSelf` 闸会过滤，未造成污染；同一句若由队友发出则存在误填风险，若要收紧可对「含散文汉字的短数字片段」降级（完整视图不受影响），当前按用户“随手输入也要认”的口径保留。
+
+**验证**：`npm run verify:cs-hunt` 全绿（写动作 10 笔、关键不变量全 PASS）；本回归为只读分析，不改仓库代码。
+
+## 31. `-1---` 视图识别与等待时长口径（用户确认，2026-12-11）
+
+**等待时长**：进 codeBox 场景后，汇总仍有未知位时等队友视图的时长**维持 15s**（`PEER_WAIT_MS`；曾按“2 人队只差 1 位、10 次穷举”试改 10s，用户确认回退）。代价是 `15s 等待 + 约 32s 穷举` 的尾部会更贴近 ~60s 事件窗，但换来队友读码/手打更充裕的时间；且**更晚的回复不会丢**——每拍重算 `merged`，一旦汇总满就直接提交精确码（`#codeTried` 保证已试候选不重提），不会因为已开始穷举而卡死。
+
+**`-1---` 识别**：`parseCodeSegments('-1---')` → `{view:[-1,1,-1,-1,-1]}`（5 字符直接按完整视图收取，不会被 §29 的「短段数字提取」误读成裸数字 `1`）。2 人队中该位正是本端唯一掩码时，`merge` 直接补全；若队友已知位恰好落在本端已知位（非互补、异常视图），不写入新信息、本端视图不变；带说明文字（如「我这里是-1---」）也能切出该视图。先发 `-1---` 再发裸数字纠正时，裸数字仍按该队友报过的已知位落位。
+
+**验证**：`cs-hunt-codebox.test.js` 新增 2 例（`-1---` 补位/非互补位无信息/带文字切段；`-1---` 后裸数字纠正），19/19 通过。
+
+## 32. 夺宝飞船：自动建造（运材料）+ 个人奖励自动领取（2026-12-14，报文实证）
+
+**需求**（用户口径）：夺宝奇兵菜单新增两块——① 夺宝飞船建造（把夺宝材料运到飞船）；② 个人奖励自动领取。
+
+**报文与协议**（录制 `dashcam/store/rec/11819197501063/dashcam-rec-20261214T1812xx-夺宝材料运输.ndjson` 三份 + 18:18 长录制）：
+
+| 协议                                                | 形态与语义                                                                                                                                                  | 实证                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 7989 GET_SNATCH_TREASURE_SHIP_INFO                  | V1 send，req `{}`；resp 直接是信息体 `{x,y,canMarch,myScore,myServerScore,receiveList,overReceive,…}`。x/y=飞船地块；myScore=个人交付材料累计；receiveList=已领个人档 specId；overReceive=已领无限宝箱次数 | 多份录制逐条                                                      |
+| 902 MARCH_WORLD_POINT（marchType=160）              | `{marchType:160,x,y,armyList:[],armyListNew:[],heroList:[],trapList:[],ext:{treasureShipNum:N}}`；N=本次运往飞船的材料数（客户端运输滑条默认全量）           | 三份录制 N=1/1/14/33；运 14/33 后 myScore 4→18→51                 |
+| 7991 RECEIVE_SNATCH_TREASURE_SHIP_REWARD            | V1 send，req `{specId}`；specId=treasure_build_personal_reward 行 id，-1=无限个人宝箱。resp `{reward}`（客户端以 reward 存在判成功）                          | 公开客户端 CSHuntController.receiveSnatchPersonalReward 逐字       |
+| 21454 SNATCH_TREASURE_SHIP_RED_POINT                | push `{redCount}`；客户端 handler `updateRewardRed(redCount)`，红点=可领个人奖励数                                                                           | 长录制 18:31 运送 33 材料后推 `{"redCount":2}`                     |
+
+**配置表**（公开客户端 SnatchTreasureRewardNode / WorldCrossServerShipPanel 读法逐字）：
+
+- `treasure_ship_para[1]`：`ship_material_item`（材料道具 id，实机活动 extras 同值 77001010）、`material_march_num`（在途运输上限）、`ship_material_limit_day`（材料当日获取上限，实机 60；达到后当日不再掉料，服务器 0 点重置，本模块不据此限制运输量）、`infinite_personal_box = "预览奖励|每档分 t|上限 o"`。
+- `treasure_build_personal_reward`：`id` / `treasure_build_personal_score`（个人积分门槛）/ `ship_personal_reward`（奖励）。
+
+**实现**（`index.js` 装配 + `ship.js` 流程 + `ship-model.js` 纯函数）：
+
+- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。「玩法状态」区只读展示夺宝次数与飞船材料；飞船材料显示**今日已送材料个数**（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
+- 调和拍（独立 createCycle）：每 5min 一拍；21454 红点推送、配置/页面恢复可提前唤醒。每拍 7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
+- 建造闸（2026-12-15 用户口径：有材料就发，检测降到 5min）：`canMarch`（客户端仅周一至周四开放运输）&& 背包材料 > 0 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输。成功发车后 5min 内不再发（防红点/领奖唤醒时提前补发）；刷新页面会重置该内存冷却，但在途 856 闸仍防重复。
+- 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms。
+- 安全：7989 被拒（活动未开/已结束）退避 5min 且本拍不动作；902/7991 拒退避 5min；只发 7989/902/7991，不调游戏写方法。
+
+**与现有功能边界**：活动 BP 的「积分奖励一键领取」（1777）与任务 842 已由「超值活动一键领取」全局处理（录制里可见其自动链路），本功能只负责飞船面板的「个人奖励」（7991 档位 + 无限宝箱）。
+
+**验证**：`tests/feats/cs-hunt-ship.test.js` 覆盖档位解析/宝箱配置/可领计划/畸形 fail-closed，`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过。

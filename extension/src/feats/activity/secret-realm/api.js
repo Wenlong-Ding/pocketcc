@@ -77,6 +77,91 @@ function secretRet(code, data, reason) {
 }
 
 /**
+ * 最近一次由本端拉取/推送落地 的活动快照（9470 应答或 21538）；游戏 `baseActivityInfo` 的默认空壳时兜底。
+ * @type {object|null}
+ */
+var activityCache = null;
+/**
+ * activityCache 的落地时刻（ms）：与游戏池内容最后一次变化时刻对比，决定面板/引擎信谁
+ *   （见 activitySnapshot）。parseActivityInfo 的 at 是「本次解析时刻」，不能拿来判游戏池新旧。
+ * @type {number}
+ */
+var activityCacheAt = 0;
+/**
+ * 游戏 baseActivityInfo 最近一次观测到的内容指纹与变化时刻。
+ *   该池只由游戏内 UI 拉 9470（PabActivityTimeBar/PabActivityCompoent）或 21538 推送写入，
+ *   本端引擎自己的 9470 只落 activityCache、不写池；故用「内容变了才记时刻」识别池的刷新。
+ * @type {string}
+ */
+var liveSig = '';
+/** @type {number} */
+var liveChangedAt = 0;
+
+/**
+ * Int64/数值统一转毫秒（游戏实体是 protobuf Long，`toNumber()` 可用；测试桩可能直接给数字）。
+ * 不用 Number(Long)：会丢精度且 Long 桩可能刻意让 Number 路径抛错。
+ * @param {*} v Long/数字/null
+ * @returns {number} 取不到回 0
+ */
+function msValue(v) {
+  if (v == null) return 0;
+  try {
+    if (typeof v.toNumber === 'function') return Math.floor(v.toNumber());
+  } catch (e) {
+    /* 非 Long 形态，落到 Number */
+  }
+  var n = Number(v);
+  return isFinite(n) ? Math.floor(n) : 0;
+}
+
+/**
+ * 游戏常量模块的枚举体（游戏 bundle 的命名导出形态：`a.NRequestIdV2=枚举`、无 default）。
+ * ns() 只认 default，对这类模块会原样返回命名空间壳，壳上没有枚举键；
+ * 先按同名成员取，再退回 ns()/模块本体，兼容两种导出风格。
+ * @param {object|null} mod game.get 结果
+ * @param {string} name 命名导出的成员名（与模块同名）
+ * @returns {object} 枚举体（缺失回空对象）
+ */
+function namedEnums(mod, name) {
+  var v = ns(mod);
+  if (v && v[name] != null) return v[name];
+  if (mod && mod[name] != null) return mod[name];
+  return v || {};
+}
+
+/**
+ * 归一游戏 `baseActivityInfo`（或 9470/21538 的 info）为纯数字快照。
+ * 字段口径见源码 PabActivityTimeBar：startTimeMs/endTime/battleTimeMsList/prepareTimeSec/fightDurationSec/currStageEndTimeMs。
+ * @param {object|null} info 游戏活动信息对象
+ * @returns {{type:number,state:number,startMs:number,endMs:number,fightMs:number,stageEndMs:number,battlesMs:number[],prepareSec:number,fightDurSec:number,at:number}|null}
+ */
+function parseActivityInfo(info) {
+  if (!info || typeof info !== 'object') return null;
+  var battles = [];
+  if (Array.isArray(info.battleTimeMsList)) {
+    for (var i = 0; i < info.battleTimeMsList.length; i++) {
+      var b = msValue(info.battleTimeMsList[i]);
+      if (b > 0) battles.push(b);
+    }
+    battles.sort(function (a, b) {
+      return a - b;
+    });
+  }
+  return {
+    type: Number(info.type) || 0,
+    state: Number(info.state) || 0,
+    startMs: msValue(info.startTimeMs),
+    endMs: msValue(info.endTime),
+    fightMs: msValue(info.fightTime),
+    stageEndMs: msValue(info.currStageEndTimeMs),
+    battlesMs: battles,
+    prepareSec: Number(info.prepareTimeSec) || 0,
+    fightDurSec: Number(info.fightDurationSec) || 0,
+    at: Date.now(),
+  };
+}
+
+/**
  * 异能秘境能力组（均只读/发包，不改写游戏数据）：
  *   - 秘境协议发送走 TMWatchNetMgr 独立通道（主 pocketcc.net 在 isPabBattleMap 下发不出去），此处 promise 化并归一 Ret；
  *   - isPabBattleMap 为「是否在秘境地图」唯一真相（场景名仍是 NWorldMap，不可靠），仅作场景门控用；
@@ -496,6 +581,191 @@ export const secretRealm = {
       }
     }
     return out;
+  },
+  /**
+   * Int64/字符串 UID 的精确文本口径。禁止 Number()：14 位账号 ID 会丢精度。
+   * @param {*} uid protobuf Int64、字符串或普通数字
+   * @returns {string} 空值回空串
+   */
+  uidText(uid) {
+    if (uid == null) return '';
+    try {
+      return String(uid);
+    } catch (e) {
+      return '';
+    }
+  },
+  /**
+   * 当前活动协议号。请求号（含主通道 RequestId.PAB_TEAM_MARCH）均经
+   * PabController.getV1RequestReplaceId 按活动重映射；推送号取 NResponseIdV2。
+   * 任一符号漂移回 0，TeamEngine 因协议不齐而休眠，绝不硬编码跨活动发包。
+   * @returns {{create:number,info:number,teams:number,apply:number,applyList:number,approve:number,march:number,go:number,pushTeam:number,pushMember:number,pushApply:number,infoGet:number,pushInfo:number}}
+   */
+  teamProtocols() {
+    var p = secretRealm.getPabController();
+    var out = {
+      create: 0,
+      info: 0,
+      teams: 0,
+      apply: 0,
+      applyList: 0,
+      approve: 0,
+      march: 0,
+      go: 0,
+      pushTeam: 0,
+      pushMember: 0,
+      pushApply: 0,
+      infoGet: 0,
+      pushInfo: 0,
+    };
+    if (!p || typeof p.getV1RequestReplaceId !== 'function') return out;
+    var reqNames = {
+      create: 'ENIGMA_SECRET_TEAM_CREATE',
+      info: 'ENIGMA_SECRET_TEAM_INFO',
+      teams: 'ENIGMA_SECRET_TEAM_LIST2',
+      apply: 'ENIGMA_SECRET_TEAM_APPLY_OR_CANCEL',
+      applyList: 'ENIGMA_SECRET_TEAM_APPLY_LIST',
+      approve: 'ENIGMA_SECRET_TEAM_APPLY_OP',
+      go: 'ENIGMA_SECRET_TEAM_TO_FIGHT',
+    };
+    try {
+      var v2 = namedEnums(game.get('NRequestIdV2'), 'NRequestIdV2');
+      Object.keys(reqNames).forEach(function (key) {
+        var logical = v2 && v2[reqNames[key]];
+        if (logical != null) out[key] = Number(p.getV1RequestReplaceId(logical)) || 0;
+      });
+      var req = namedEnums(game.get('RequestId'), 'RequestId');
+      var resp = namedEnums(game.get('NResponseIdV2'), 'NResponseIdV2');
+      if (req && req.PAB_TEAM_MARCH != null) {
+        out.march = Number(p.getV1RequestReplaceId(req.PAB_TEAM_MARCH)) || 0;
+      }
+      out.pushTeam = Number(resp && resp.ENIGMA_SECRET_TEAM_CHANGE) || 0;
+      out.pushMember = Number(resp && resp.ENIGMA_SECRET_TEAM_MEMBER_CHANGE) || 0;
+      out.pushApply = Number(resp && resp.ENIGMA_SECRET_TEAM_APPLY_CHANGE) || 0;
+      // 活动信息快照：9470 TES_GET_INFO（V1 重映射）/ 21538 全量 info 推送
+      if (v2 && v2.ENIGMA_SECRET_ACTIVITY_INFO_GET != null) {
+        out.infoGet = Number(p.getV1RequestReplaceId(v2.ENIGMA_SECRET_ACTIVITY_INFO_GET)) || 0;
+      }
+      out.pushInfo = Number(resp && resp.ENIGMA_SECRET_ACTIVITY_INFO) || 0;
+    } catch (e) {
+      log.warn('team protocol resolve failed: %s', e && e.message);
+    }
+    return out;
+  },
+  /**
+   * 活动阶段（游戏 `PabController.baseActivityInfo.state`，EnumPabActivityStatus）：
+   *   0=无活动/未开始，1=匹配前（休赛），2=匹配中，3=匹配后（组队窗口），4=战斗中，5=战斗结束。
+   * 实例未接管（subpack2 未加载）回 null（无从判定，调用方按放行处理，不误灰）。
+   * @returns {number|null}
+   */
+  activityState() {
+    var p = secretRealm.getPabController();
+    if (!p) return null;
+    var info = p.baseActivityInfo;
+    if (!info) return null;
+    return Number(info.state) || 0;
+  },
+  /**
+   * 写入一次服务端活动快照（9470 应答 info / 21538 推送 info）。
+   * 游戏 `baseActivityInfo` 的 getter 只返回池中 state 非 0 的旧条目，活动结束后可能残留，
+   *   故本端以最近一次服务端快照为兜底，并由调用方用 endMs/state 自行判期内。
+   * @param {object|null} info 服务端 info
+   * @returns {object|null} 归一快照
+   */
+  noteActivityInfo(info) {
+    var parsed = parseActivityInfo(info);
+    // 空壳应答（{} / 无 state 无 endTime）不得覆盖已有快照
+    if (parsed && (parsed.state > 0 || parsed.endMs > 0)) {
+      activityCache = parsed;
+      activityCacheAt = parsed.at;
+    }
+    return parsed;
+  },
+  /**
+   * 活动时间快照（只读）：游戏 `baseActivityInfo` 与本端 9470/21538 缓存取**较新**的一份。
+   *   游戏池只在游戏内 UI 拉 9470 / 21538（多为空壳）时刷新，本端引擎自己的 9470 只落缓存；
+   *   若一律优先池，服务端在战备开始把 fightTime 自动登记为当日场后，面板/引擎仍吃旧池
+   *   （fightTime=0）→ 周日选项持续置灰、写包闸持续 not-signed，直到玩家在游戏里打开活动界面才自愈。
+   *   判新旧：缓存落地时刻晚于池内容最后一次变化即以缓存为准；同刻仍信池（游戏权威）。
+   *   字段均为毫秒，`state` 口径同 activityState。
+   * @returns {{type:number,state:number,startMs:number,endMs:number,fightMs:number,stageEndMs:number,battlesMs:number[],prepareSec:number,fightDurSec:number,at:number}|null}
+   */
+  activitySnapshot() {
+    var p = secretRealm.getPabController();
+    var live = parseActivityInfo(p && p.baseActivityInfo);
+    var cached = activityCache;
+    var now = Date.now();
+    if (live) {
+      var sig =
+        live.type +
+        '|' +
+        live.state +
+        '|' +
+        live.startMs +
+        '|' +
+        live.endMs +
+        '|' +
+        live.fightMs +
+        '|' +
+        live.stageEndMs +
+        '|' +
+        live.battlesMs.join(',') +
+        '|' +
+        live.prepareSec;
+      if (sig !== liveSig) {
+        // 首次观测无法知道池是何时写的，记 0（=不声称比缓存新）；此后内容真变了才记当前时刻。
+        var first = liveSig === '';
+        liveSig = sig;
+        liveChangedAt = first ? 0 : now;
+      }
+    }
+    var liveOk = !!live && (live.state > 0 || live.endMs > 0);
+    var cacheOk = !!cached && (cached.state > 0 || cached.endMs > 0);
+    if (liveOk && cacheOk) {
+      // 同池旧条目（state 非 0 但已过期）不得盖压更新的 9470/21538 缓存
+      if (live.endMs <= now && cached.endMs > now) return cached;
+      // 反向：缓存是上一周期的残留（已过期）而池已进新周期 → 信池
+      if (cached.endMs <= now && live.endMs > now) return live;
+      if (activityCacheAt > liveChangedAt) return cached;
+      return live;
+    }
+    if (liveOk) return live;
+    return cached || live;
+  },
+  /**
+   * 组队上下文只读快照。大厅与秘境图都可执行；仅联盟秘境(type=1，TES/V1 协议族)
+   *   且落在组队窗口才放行：**只有 state 3**（组队窗口）、活动未结束（endMs>now）、
+   *   未过当前阶段边界（stageEnd）。
+   *   state 1 覆盖活动期大部分时间（周五 11:00 → 周六窗口前），state 2 匹配中（type=1 未观测），
+   *   state 4 开战后队伍入口已关，均不得再发建队/申请/审批/派兵写包。
+   * myTeam 只读引用保留原始 Int64，供请求透传；selfUid/leaderUid 仅用于精确字符串比较。
+   * @returns {{ok:boolean,state:number,type:number,team:object|null,selfUid:string,leaderUid:string}}
+   */
+  teamContext() {
+    var p = secretRealm.getPabController();
+    var snap = secretRealm.activitySnapshot();
+    var state = snap ? snap.state : 0;
+    var type = snap ? snap.type : 0;
+    var now = Date.now();
+    var windowEnd = snap ? snap.stageEndMs || snap.fightMs : 0;
+    var open = !!(
+      snap &&
+      type === 1 &&
+      state === 3 &&
+      snap.endMs > now &&
+      (!windowEnd || now < windowEnd)
+    );
+    var team = (p && p.myTeam) || null;
+    var dc = game.get(SYM.modules.dataCenter);
+    var selfUid = dc && dc.DATA && dc.DATA.UserData && dc.DATA.UserData.UID;
+    return {
+      ok: open,
+      state: state,
+      type: type,
+      team: team,
+      selfUid: secretRealm.uidText(selfUid),
+      leaderUid: secretRealm.uidText(team && team.uid),
+    };
   },
   /**
    * 本人是否队长（游戏 `isTeamLeader(uid=true 口径)`：`String(UserData.UID) === roomBaseInfo.leaderUid`）。

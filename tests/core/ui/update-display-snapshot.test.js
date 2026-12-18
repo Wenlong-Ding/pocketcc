@@ -36,6 +36,8 @@ const { welcomeCardHTML } = await import('../../../extension/src/core/ui/welcome
 const RUN_SHA = '03b3905465cc522a000000000000000000000000000000000000000000000000';
 /** @type {string} 本地就绪那份正文的摘要（刚下载的同号新正文） */
 const READY_SHA = 'aa11bb2233445566000000000000000000000000000000000000000000000000';
+/** @type {string} 本机壳安装包的内容身份（dist/shell-id.json，快照通道的壳身份靠它） */
+const SHELL_ID = 'e61e2d96aaaa0000000000000000000000000000000000000000000000000000';
 /** @type {number} 固定检查时刻 */
 const TS = Date.UTC(2026, 10, 23, 9, 30);
 
@@ -60,8 +62,8 @@ function snap(over) {
       lastErr: '',
       notes: '',
       shellVer: '1.0.0',
+      shellId: SHELL_ID,
       autoCheck: true,
-      locked: false,
       dismissedId: '',
       blockedId: '',
       fuseTripped: false,
@@ -71,26 +73,42 @@ function snap(over) {
   );
 }
 
-test('系统 tab 三处版本读数都挂摘要：正在运行 / 本地已就绪 / 待生效', () => {
+test('系统 tab 四处身份都挂摘要：壳 / 远程体 / 本地已就绪 / 待生效', () => {
   const src = { ver: '1.0.0', from: 'baseline', degraded: false, shellVer: '1.0.0' };
   const html = buildUpdateSys(snap(), src);
+  assert.ok(html.includes('v1.0.0@e61e2d96'), '壳行挂壳包内容摘要前 8 位');
   assert.ok(html.includes('v1.0.0@03b39054（包内基线）'), html);
   assert.ok(html.includes('v1.0.0@aa11bb22</span>'), '本地已就绪那行是纯身份串');
   assert.ok(html.includes('v1.0.0@aa11bb22（刷新即生效）'), html);
-  // 排查面留全串前 12 位：与清单里的 sha256、正文文件名里那段同源
-  assert.ok(html.includes('就绪包摘要'), html);
-  assert.ok(html.includes('aa11bb223344'), html);
+  // 可见行不再单列 12 位摘要；完整 sha256 只在悬停提示里供排查
+  assert.ok(!html.includes('就绪包摘要'), html);
+  assert.ok(html.includes('完整摘要 ' + READY_SHA), html);
+});
+
+test('壳清单可升级时，壳行直接给出目标发布身份', () => {
+  const src = { ver: '1.0.0', from: 'baseline', degraded: false, shellVer: '1.0.0' };
+  const html = buildUpdateSys(
+    snap({
+      shellLatest: '1.0.1',
+      shellLatestId: 'ffeeddccbbaa0000000000000000000000000000000000000000000000000000',
+      shellFile: 'pocketcc-extension-1.0.1-ffeeddcc.zip',
+      shellNotes: '壳更新说明：新增窄屏适配。',
+    }),
+    src,
+  );
+  assert.ok(html.includes('v1.0.0@e61e2d96 · 可升 v1.0.1@ffeeddcc'), html);
+  assert.ok(html.includes('壳更新说明：新增窄屏适配。'), html);
 });
 
 test('系统 tab 同号而摘要未取到时不编造：版本号孤零零也要说得出口', () => {
-  const html = buildUpdateSys(snap({ runningSha: '', readySha: '', pendingId: '' }), {
+  const html = buildUpdateSys(snap({ shellId: '', runningSha: '', readySha: '', pendingId: '' }), {
     ver: '1.0.0',
     from: 'cache',
     degraded: false,
     shellVer: '1.0.0',
   });
   assert.ok(html.includes('v1.0.0（已下载的新版）'), html);
-  assert.ok(!html.includes('@'), '没有摘要就不该出现身份分隔符');
+  assert.ok(!html.includes('v1.0.0@'), '没有摘要就不该出现身份分隔符');
 });
 
 test('横幅与「稍后」都说得出是哪一份：同号两份正文不能只写 1.0.0', () => {

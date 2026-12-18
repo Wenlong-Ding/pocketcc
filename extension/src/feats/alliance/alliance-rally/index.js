@@ -3,7 +3,8 @@
  *
  * 事件驱动，无轮询：服务器推 12003（PUSH_ALLIANCE_Assembly_Created）
  *   → 按 itemId 在「集结目标目录」里查行（战锤 44 / 惧星 9100 / 难民营 12 / 雷达集结怪 94·95 / …）
- *   → 启用 + 有余位 + 家族闸门过 + 全局行军未满 → 延迟后以最小部队发 1204 加入。
+ *   → 启用 + 有余位 + 家族闸门过 + 全局行军未满 → 延迟后按该目标的出兵方式发 1204 加入
+ *     （缺省单兵跟随：最低级可派兵 ×1；配置了战斗编队 N 则整队参战，编队不可用则跳过本次、计数不加）。
  *
  * 目标清单来源（表驱动 + 自学习，不再手写；面板行集与 cfg.targets 都由 catalog() 给出）：
  *   ① 表反查 buildTableRows()：auto_hunt ⨝ MONSTER_GROUP，入选口径逐项对齐游戏 MonthCardController.getAutoHuntMonsterList ——
@@ -34,6 +35,10 @@
  * 加入前的家族闸门（判据收在 FAMILY_GATES 这张数据表里：pointType → 前置检查，新增一族只加一行数据；逐条对齐游戏 AllianceAssemlbyController.joinAssemlby 的 if-else 链，身份取当次推送自带的 pointType）：
  *   pointType 缺失 / 1 玩家城市 / 15 世界遗迹 / 41~49 KVK 建筑 → 游戏走「查目标护盾 + 二次确认弹窗」的 PVP 链路，
  *     玩家亲自点过确认是其语义前提，自动加入不在本 feat 口径内 → 拒绝（学习阶段也不登记，免得面板堆无意义行）；
+ *   pointType 10 玩家王座（WorldMapEntityType.Throne）→ 目标占座者恒为玩家，打王座即打玩家（实测 12003 带
+ *     targetUid/targetPlayerInfo/targetPower）；游戏侧虽走默认分支直接加入，PVP 属性不变 → 学习/加入都拒；
+ *   另设一道与 pointType 正交的载荷闸 playerTargetReject：targetUid / targetPlayerInfo 非空即「目标为玩家」，
+ *     覆盖未来新增、尚未登记进 FAMILY_GATES 的 PVP 实体（打怪集结 4 族共 4.7 万条语料里这两个字段恒为空）；
  *   pointType 79 混合集结 → 加入报文是 Assembly_Mix_Join 且 allowArmyTypes 受队长兵种约束，报文形态不同 → 拒绝；
  *   pointType 12 战锤 → 账号等级须 ≥ data_config 950008（游戏 ShowTips 100273），读数不可得则放行；
  *   pointType 86 惧星 → 须持有 buff 941222 且 Value≠0（游戏缺则 tips thor_monster_cant_assembly；我们原先裸发，只拿得到服务器拒绝）；
@@ -88,9 +93,34 @@ const JOINABLE_MARCH_TYPES = { [MARCH_TYPE_RALLY]: 8005, [MARCH_TYPE_SUPER_RALLY
 /** @type {number} MarchState.INIT：还在召集态才能加（游戏 joinAssemlby 的第一道闸） */
 const MARCH_STATE_INIT = 0;
 
+/** @type {number} 战斗预设编队数上限（PresetMarchController 默认 8 队） */
+const PRESET_MAX = 8;
+
+/**
+ * 出兵方式归一：0=单兵（缺省），1~8=战斗编队；非法值回落 0。
+ * @param {*} v 面板/存档值
+ * @returns {number}
+ */
+function clampPreset(v) {
+  var n = parseInt(v, 10);
+  return n >= 1 && n <= PRESET_MAX ? n : 0;
+}
+
+/**
+ * 面板「编队」下拉选项：单兵 + 编队1~8（每目标独立选择）。
+ * @returns {Array<{value:number,label:string}>}
+ */
+function presetOptions() {
+  var out = [{ value: 0, label: '单兵' }];
+  for (var i = 1; i <= PRESET_MAX; i++) out.push({ value: i, label: '编队' + i });
+  return out;
+}
+
 // ── WorldMapEntityType（游戏 WorldMapCommon 枚举的实证值）：家族闸门的判据身份 ────────────
 /** @type {number} 玩家城市（PVP 集结，需护盾查询 + 二次确认） */
 const PT_CITY = 1;
+/** @type {number} 玩家王座（WorldMapEntityType.Throne）：占座者恒为玩家，打王座即打玩家 */
+const PT_THRONE = 10;
 /** @type {number} 战锤集结怪 */
 const PT_RALLY_BOSS = 12;
 /** @type {number} 世界遗迹（PVP 集结） */
@@ -333,6 +363,8 @@ function thorBuffReject() {
 const FAMILY_GATES = [
   // PVP 族：游戏要先查目标护盾 + 弹二次确认（玩家亲自点过确认是其语义前提），自动加入不在本 feat 口径内
   { pt: PT_CITY, always: 'PVP 集结' },
+  // 玩家王座：游戏虽走默认分支直接加入，但占座者恒为玩家（打王座即打玩家），口径同 PVP → 拒学习也拒加入
+  { pt: PT_THRONE, always: '玩家王座 PVP 集结' },
   { pt: PT_WORLD_SITE, always: 'PVP 集结' },
   { from: PT_KVK_FROM, to: PT_KVK_TO, always: 'KVK 建筑 PVP 集结' },
   // 混合集结：加入报文是 Assembly_Mix_Join 且 allowArmyTypes 受队长兵种约束，报文形态不同
@@ -364,6 +396,23 @@ function familyReject(pointType) {
       if (why) return why;
     }
   }
+  return '';
+}
+
+/**
+ * 「目标是否玩家」的载荷闸（与 FAMILY_GATES 的 pointType 维度正交）：12003 里 targetUid / targetPlayerInfo
+ *   是目标玩家身份段。语料实证：战锤/惧星/难民营/雷达集结怪 4 族共 4.7 万条，两者恒为空（targetUid='0'、
+ *   targetPlayerInfo=''）；打玩家集结（城市 13 条、玩家王座 2 条）则必带 targetUid + targetPlayerInfo + targetPower。
+ *   命中即拒：学习阶段不登记、加入阶段不发包，覆盖未来新增但未登记进 FAMILY_GATES 的 PVP 实体。
+ * 读不到（字段缺失 / 空串 / '0'）一律放行：没有玩家身份证据就按打怪集结处理，宁少拦不误伤。
+ * @param {object} d 12003 载荷
+ * @returns {string} ''=非玩家目标或无从判定；非空=拒因
+ */
+function playerTargetReject(d) {
+  var uid = d && d.targetUid != null ? String(d.targetUid) : '';
+  if (uid && uid !== '0') return '目标为玩家 uid=' + uid;
+  var info = d && d.targetPlayerInfo;
+  if (typeof info === 'string' && info.trim()) return '目标带玩家资料';
   return '';
 }
 
@@ -571,6 +620,7 @@ function learnTarget(d) {
   var itemId = Number(d.itemId);
   if (!(itemId > 0)) return false;
   if (familyReject(d.pointType)) return false;
+  if (playerTargetReject(d)) return false; // 打玩家的集结不学习（族表之外的载荷证据，见 playerTargetReject）
   if (tableGatedGroups && tableGatedGroups.has(itemId)) {
     // 表里确有这个 group 且被闸门明确关掉（功能开关关 / 走别的报文）：推送不该把它当「新目标」学进来
     log.debug('itemId is known to the table but gated off, not learning. itemId=%s', itemId);
@@ -676,6 +726,7 @@ function syncTargets() {
         enabled: false,
         joinDelayMs: 0,
         dailyLimit: 0,
+        preset: 0,
         itemId: rows[i].itemId,
         itemIds: rows[i].itemIds || [rows[i].itemId], // 归并行带整族成员，日志能把「哪只怪算在本行上」说清
       };
@@ -698,14 +749,14 @@ var dataCenter;
 var ctxRef = null;
 
 /**
- * 可调配置：targets[key] = { enabled:boolean, joinDelayMs:number, dailyLimit:number(0=无限) }
+ * 可调配置：targets[key] = { enabled:boolean, joinDelayMs:number, dailyLimit:number(0=无限), preset:number(0=单兵,1~8=编队) }
  * @type {object}
  */
 var cfg = {
   targets: {
-    warHammer: { enabled: true, joinDelayMs: 0, dailyLimit: 0 },
-    fearStar: { enabled: true, joinDelayMs: 0, dailyLimit: 0 },
-    refugeeCamp: { enabled: true, joinDelayMs: 0, dailyLimit: 0 },
+    warHammer: { enabled: true, joinDelayMs: 0, dailyLimit: 0, preset: 0 },
+    fearStar: { enabled: true, joinDelayMs: 0, dailyLimit: 0, preset: 0 },
+    refugeeCamp: { enabled: true, joinDelayMs: 0, dailyLimit: 0, preset: 0 },
   },
 };
 
@@ -768,7 +819,7 @@ const pool = createSnapshotPool({
 /**
  * 注入面板配置（秒→毫秒在 registry.toModuleCfg 完成）
  * 先按当前目录补齐行（面板改配置时新出现的学习项/表行会在这里进 cfg.targets，默认未勾选），再逐键钳值。
- * @param {object} partial {targets:{<key>:{enabled,joinDelayMs,dailyLimit}}}
+ * @param {object} partial {targets:{<key>:{enabled,joinDelayMs,dailyLimit,preset}}}
  * @returns {object} 当前 cfg
  */
 function configure(partial) {
@@ -784,6 +835,7 @@ function configure(partial) {
       cfg.targets[key].joinDelayMs = t.joinDelayMs;
     if (typeof t.dailyLimit === 'number' && t.dailyLimit >= 0)
       cfg.targets[key].dailyLimit = t.dailyLimit;
+    if (typeof t.preset === 'number') cfg.targets[key].preset = clampPreset(t.preset);
   });
   return cfg;
 }
@@ -840,6 +892,16 @@ function onAssemblyCreated(ev) {
       );
       return;
     }
+    var pvReason = playerTargetReject(d);
+    if (pvReason) {
+      log.debug(
+        'rally player target, not learning. itemId=%s;pointType=%s;reason=%s',
+        d.itemId,
+        d.pointType,
+        pvReason,
+      );
+      return;
+    }
     if (learnTarget(d)) {
       var made = rowOfItem(d.itemId);
       if (!made) {
@@ -889,6 +951,19 @@ function onAssemblyCreated(ev) {
       target.label,
       d.pointType,
       reject,
+      d.teamId,
+    );
+    return;
+  }
+
+  // 玩家目标闸（载荷证据）：即使行已被勾选，打玩家的集结也不自动加入
+  var pvReject = playerTargetReject(d);
+  if (pvReject) {
+    log.debug(
+      'player target gate rejected, skip. target=%s;pointType=%s;reason=%s;teamId=%s',
+      target.label,
+      d.pointType,
+      pvReject,
       d.teamId,
     );
     return;
@@ -1111,7 +1186,7 @@ function releaseSaveLatch(seq) {
 }
 
 /**
- * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 最小部队 → 发 1204。永不 reject。
+ * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 按目标出兵方式组兵（单兵 / 战斗编队）→ 发 1204。永不 reject。
  * 去重/到期剔除/一次性出池已由快照池兜住；这里的 expireTime 复查留作双保险（时钟漂移边界）。
  * @param {string} key 目标 key
  * @param {string} teamId 集结队伍 id
@@ -1133,10 +1208,30 @@ async function joinFlow(key, teamId, expireTime) {
     return;
   }
 
-  var marchData = new Battle().plan().minimal().build();
-  if (!marchData.armyListNew.length) {
-    log.info('no army available, abandon. target=%s;teamId=%s', key, teamId);
-    return;
+  var preset = (cfg.targets[key] && cfg.targets[key].preset) | 0;
+  var marchData;
+  if (preset > 0) {
+    // 战斗编队整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
+    marchData = new Battle().plan().preset(preset).adjust().build();
+    if (!marchData.armyListNew.length) {
+      log.info('preset has no army, abandon. target=%s;teamId=%s;preset=%d', key, teamId, preset);
+      return;
+    }
+    if (marchData.presetHasHeroes && !marchData.heroList.length) {
+      log.info(
+        'preset heroes all out, abandon. target=%s;teamId=%s;preset=%d',
+        key,
+        teamId,
+        preset,
+      );
+      return;
+    }
+  } else {
+    marchData = new Battle().plan().minimal().build();
+    if (!marchData.armyListNew.length) {
+      log.info('no army available, abandon. target=%s;teamId=%s', key, teamId);
+      return;
+    }
   }
 
   // 发送前复查每日上限（延迟期间可能上一刚刚发成一条，同目标计数会变）
@@ -1149,9 +1244,10 @@ async function joinFlow(key, teamId, expireTime) {
   if (ret.ok) {
     bumpDailyCount(key);
     log.info(
-      'join ok. target=%s;teamId=%s;armyId=%d;today=%d',
+      'join ok. target=%s;teamId=%s;preset=%d;armyId=%d;today=%d',
       key,
       teamId,
+      preset,
       marchData.armyListNew[0].armyId,
       dailyState.counts[key] | 0,
     );
@@ -1243,8 +1339,8 @@ function run(ctx) {
 }
 
 /**
- * 面板行集（由 catalog() 映射为 rallygrid 行描述符）：每行一个目标，字段前缀统一「key+Enabled / key+DelaySec /
- *   key+DailyLimit / key+TodayCount」，使配置扁平结构不变（已有用户的 warHammer、fearStar、refugeeCamp 三组键零迁移），
+ * 面板行集（由 catalog() 映射为 rallygrid 行描述符）：每行一个目标，字段前缀统一「key+Enabled / key+Preset /
+ *   key+DelaySec / key+DailyLimit / key+TodayCount」，使配置扁平结构不变（已有用户的 warHammer、fearStar、refugeeCamp 三组键零迁移），
  *   新目标只是多一组同形键（默认未勾选，因为 defaults 不声明它、存盘也不存 →「!!c[key 拼 Enabled]」自然为 false）。
  * @returns {object[]}
  */
@@ -1256,6 +1352,12 @@ function buildRallyRows() {
       itemIds:
         r.itemIds && r.itemIds.length ? r.itemIds : r.learned && r.itemId ? [r.itemId] : null,
       enableKey: r.key + 'Enabled',
+      preset: {
+        key: r.key + 'Preset',
+        options: presetOptions(),
+        title:
+          '出兵方式：单兵=最低级可派兵×1（缺省）；编队1~8=战斗预设整队参战，无兵/英雄未归时跳过本次集结',
+      },
       delay: { key: r.key + 'DelaySec', min: 0, step: 1 },
       limit: {
         key: r.key + 'DailyLimit',
@@ -1317,25 +1419,29 @@ reactor.register({
   defaults: {
     enabled: false,
     warHammerEnabled: true,
+    warHammerPreset: 0,
     warHammerDelaySec: 0,
     warHammerDailyLimit: 0,
     fearStarEnabled: true,
+    fearStarPreset: 0,
     fearStarDelaySec: 0,
     fearStarDailyLimit: 0,
     refugeeCampEnabled: true,
+    refugeeCampPreset: 0,
     refugeeCampDelaySec: 0,
     refugeeCampDailyLimit: 0,
   },
   fields: [
     {
-      // 联盟集结目标紧凑表：一行五列（目标名 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
+      // 联盟集结目标紧凑表：一行六列（目标名 · 编队下拉 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
       // 行集不再写死：rows 是 getter，每次渲染实时取 catalogRows()（表反查 + 12003 自学习），于是赛季新增/下线集结目标自动增减行。
       //   行子格元数据（min/step/zeroUnlimited）挂在 delay/limit 上，wire.js 数字委托按 rows 下探；
+      //   preset 下拉的选项由 buildRallyRows 给出（单兵 + 编队1~8），值写回扁平键 r.key+'Preset'；
       //   count 只读格的 data-fkey 接 r.count.get，refreshTexts 同路径下探。
       //   控件身份钉在每格的 key（而非行下标）上，所以目录重排/增删不会把已存值写到别的怪行上。
       type: 'rallygrid',
       key: 'rallyGrid',
-      cols: ['', '延迟入队(秒)', '每日上限', '今日已打', ''],
+      cols: ['', '编队', '延迟', '上限', '今日', ''],
       get rows() {
         return buildRallyRows();
       },
@@ -1369,6 +1475,7 @@ reactor.register({
         enabled: enabled,
         joinDelayMs: delayMs,
         dailyLimit: limit,
+        preset: clampPreset(c[k + 'Preset']),
         itemId: rows[i].itemId,
         itemIds: ids,
       };

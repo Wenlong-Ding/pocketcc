@@ -38,10 +38,15 @@ import { scene } from './acl/scene.js';
 import { ui } from './acl/ui.js';
 import { worldMap, worldSignals } from './acl/world.js';
 import { battlePreset } from './acl/battle-preset.js';
+import { presetMarch } from './acl/preset-march.js';
 import { avatar } from './acl/avatar.js';
 import { nav } from './acl/nav.js';
 import { march } from './acl/march.js';
-import { gameData, gameConf } from './acl/game-data.js';
+import { mecha } from './acl/mecha.js';
+import { army } from './acl/army.js';
+import { camp } from './acl/camp.js';
+import { gatherPreset } from './acl/gather-preset.js';
+import { gameData, gameConf, CARD_ID_MONTHLY } from './acl/game-data.js';
 
 // 引擎 re-export：reactor.js 等既有消费方仍从本文件取 checkCap 与各能力对象，import 路径不破；
 // 区段实现已按域拆至 core/acl/（片1–片7，各区段去向见下方注记）。
@@ -55,11 +60,17 @@ export { ui };
 export { worldMap };
 export { worldSignals };
 export { battlePreset };
+export { presetMarch };
 export { avatar };
 export { nav };
 export { march };
+export { mecha };
+export { army };
+export { camp };
+export { gatherPreset };
 export { gameData };
 export { gameConf };
+export { CARD_ID_MONTHLY };
 
 // ─────────────────────── 能力校验表（CAPS/checkCap）已迁至 core/acl-engine.js ───────────────────────
 // 活动键经 registerCaps 由各 feat api.js 自带自注册；navFly 经 setSharedCapsProbe 由 core/acl/nav.js 回填。
@@ -95,6 +106,10 @@ export const debug = {
   l10n,
   nav,
   march,
+  mecha,
+  army,
+  camp,
+  gatherPreset,
   gameData,
   gameConf,
   bits,
@@ -104,6 +119,7 @@ export const debug = {
   worldMap,
   worldSignals,
   battlePreset,
+  presetMarch,
   scene,
   ui,
   /** 秘境适配器已下沉 feat：经引擎插槽现取（feat 未加载时 null，控制台口径与拆分前一致） */

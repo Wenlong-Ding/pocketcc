@@ -20,6 +20,7 @@ import { netApi } from './net.js';
 import { eventApi } from './event.js';
 import { netCollectApi } from './net-collect.js';
 import { logCollectApi } from './log-collect.js';
+import { portFromUrl } from './dashcam-endpoint.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=REGISTRY） */
 const log = createLog('REGISTRY');
@@ -95,13 +96,25 @@ const INTERNAL_FEATURES = [
     label: '报文录制',
     storageKey: 'pocketcc.netRecord.config',
     internal: true,
-    defaults: { enabled: false, ingestUrl: 'http://127.0.0.1:7391/ingest', flushSec: 2, note: '' },
+    version: 2,
+    // v1 存的是完整 ingestUrl；v2 只存端口（主机固定 127.0.0.1）。旧自定义 loopback 端口搬过来，外部 URL 丢弃。
+    migrate: (cfg, from) => {
+      if (from < 2 && typeof cfg.ingestUrl === 'string') {
+        const p = portFromUrl(cfg.ingestUrl);
+        if (p != null) cfg.port = p;
+      }
+      return cfg;
+    },
+    defaults: { enabled: false, port: 7391, flushSec: 2, note: '' },
     fields: [
       {
-        key: 'ingestUrl',
-        type: 'string',
-        label: '转发地址',
-        placeholder: 'http://127.0.0.1:7391/ingest',
+        key: 'port',
+        type: 'number',
+        label: '本机端口',
+        placeholder: '7391（仅 127.0.0.1）',
+        min: 1,
+        max: 65535,
+        step: 1,
       },
       { key: 'flushSec', type: 'number', label: '落盘间隔(秒)', min: 1, step: 1 },
       { key: 'note', type: 'string', label: '本次标签', placeholder: '如：芯片祝福STEP2（可空）' },
@@ -122,13 +135,24 @@ const INTERNAL_FEATURES = [
     label: '日志上送',
     storageKey: 'pocketcc.logRecord.config',
     internal: true,
-    defaults: { enabled: false, logUrl: 'http://127.0.0.1:7391/log', flushSec: 5, minLvl: 'info' },
+    version: 2,
+    migrate: (cfg, from) => {
+      if (from < 2 && typeof cfg.logUrl === 'string') {
+        const p = portFromUrl(cfg.logUrl);
+        if (p != null) cfg.port = p;
+      }
+      return cfg;
+    },
+    defaults: { enabled: false, port: 7391, flushSec: 5, minLvl: 'info' },
     fields: [
       {
-        key: 'logUrl',
-        type: 'string',
-        label: '日志端点',
-        placeholder: 'http://127.0.0.1:7391/log',
+        key: 'port',
+        type: 'number',
+        label: '本机端口',
+        placeholder: '7391（仅 127.0.0.1）',
+        min: 1,
+        max: 65535,
+        step: 1,
       },
       { key: 'flushSec', type: 'number', label: '上送间隔(秒)', min: 1, step: 1 },
       {
@@ -255,6 +279,7 @@ export async function loadAllConfigs(opts) {
       const c = configs[f.id] || (configs[f.id] = {});
       for (const k of Object.keys(c)) delete c[k];
       assignDefaults(f, c);
+      backfillNumberDefaults(f, c);
     }
     backfillIntents();
     return;
@@ -306,10 +331,28 @@ export async function loadAllConfigs(opts) {
           log.warn('config migrate failed: %s (from v%d)', f.id, savedV, e);
         }
       }
+      backfillNumberDefaults(f, c);
     }
   }
   backfillIntents();
   loadedDegraded = false;
+}
+
+/**
+ * 数字字段空值回填（读盘后）：面板数字框被清空会落盘 ""（NaN 落 null），
+ *   saved 覆盖 defaults 的合并语义会让空串永久盖住默认值（面板直接渲空框，不依赖 migrate 版本）；
+ *   这里按 fields 里 number 型（含 float 标记）字段把 ""/null/非有限数回填 defaults。
+ *   只碰数字字段：text/select 等清空是用户意图，不在此列；含 get/onClick 的只读/按钮字段跳过。
+ */
+function backfillNumberDefaults(f, c) {
+  const defs = f.defaults || {};
+  for (const fd of Array.isArray(f.fields) ? f.fields : []) {
+    if (!(fd.type === 'number' || fd.float === true)) continue;
+    if (fd.get || typeof fd.onClick === 'function') continue;
+    if (defs[fd.key] === undefined) continue;
+    const v = c[fd.key];
+    if (v === '' || v == null || (typeof v === 'number' && !isFinite(v))) c[fd.key] = defs[fd.key];
+  }
 }
 
 /**
@@ -362,6 +405,40 @@ export async function migrateLegacyKeys(uid) {
     moved++;
   }
   if (moved) log.info('legacy config keys migrated to uid=%s (count=%d)', uid, moved);
+}
+
+/**
+ * 已无读取方的 data blob 孤儿键（UID 命名空间下）：启动时清一次。
+ * 只登记「全仓 grep 确认新代码零引用」的键——留着不是无害，data blob 每次写入都是整块
+ * read-modify-write，这些死键会一直被连带搬来搬去，而且后来者无从判断它们还有没有用。
+ * 购物车：旧构建的本地当日台账（收敛已改成只看 4204 应答的 purchasedBuyNum）。
+ * @type {string[]}
+ */
+const ORPHAN_DATA_KEYS = ['shoppingCart.day', 'shoppingCart.resolved'];
+
+/**
+ * 抹掉孤儿数据键：先读后删（不存在就不碰盘，免得为一块空 blob 白写一次）。
+ * 删失败静默降级：新口径从不读这些键，残留只多占点空间，不影响任何功能。
+ * @returns {Promise<void>}
+ */
+export async function dropOrphanDataKeys() {
+  let dropped = 0;
+  for (const key of ORPHAN_DATA_KEYS) {
+    let val;
+    try {
+      val = await storage.data.get(key);
+    } catch (e) {
+      val = undefined;
+    }
+    if (val === undefined) continue;
+    try {
+      await storage.data.remove(key);
+      dropped++;
+    } catch (e) {
+      /* 删不掉就留给下次启动 */
+    }
+  }
+  if (dropped) log.info('orphan data keys dropped (count=%d)', dropped);
 }
 
 /**

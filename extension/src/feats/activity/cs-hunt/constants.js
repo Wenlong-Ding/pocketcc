@@ -100,6 +100,12 @@ export const FIELD_READY_CHANGE = 'crossTreasureTeamReadyChange';
 /** @type {number} 成员增删改，载荷 `{teamId:Long, type:number, member:{uid,playerInfo,power,level,aTag,help,marchId}}` */
 export const PUSH_MEMBER_CHANGE = 21373;
 export const FIELD_MEMBER_CHANGE = 'crossTreasureTeamMemberChange';
+/**
+ * 21373 成员变更的 type 语义（逆向报告实证 updateTeamMemberChange：1=加入/2=移除/3=更新；
+ *   移除的是本人时游戏客户端自己清空 team 并弹 cs_treasure274——引擎须同律收口，否则对已散队空打写包）。
+ * @type {{JOIN:number, LEAVE:number, UPDATE:number}}
+ */
+export const TEAM_MEMBER_OP = { JOIN: 1, LEAVE: 2, UPDATE: 3 };
 /** @type {number} 入队申请变更，载荷 `{teamId,uid,op,apply:{uid,teamId,playerInfo,power}}` */
 export const PUSH_APPLY_CHANGE = 21374;
 export const FIELD_APPLY_CHANGE = 'crossTreasureTeamApplyChange';
@@ -232,8 +238,9 @@ export const EVENT_SHOW_PHASE = { NONE: 'none', PLAY: 'play', SHOW: 'show' };
 
 /**
  * 随机事件类型（cross_treasure_event[eventSpecId].type；CSHuntEventType 线值，6 族）。
- * eventSpecId 词表实值：1001xx=pickReward / 1002xx=rollDice / 1003xx=codeBox /
- *   1004xx=pickSkill / 1005xx=defPVE / 1006xx=nothing（§9.4）。
+ * eventSpecId 编码为 `<套装><族><序号>`（6 位）：族号在**百位**，前缀随活动套装换表——
+ *   实测 1001xx/1002xx/1003xx/1004xx/1005xx/1006xx，2026-11 赛季换为 4001xx/4002xx/…（400301=codeBox）。
+ *   族判定一律走 `eventFam()`，不得硬编码 1001..1006 整段前缀。
  * @type {{PICK_REWARD:string,ROLL_DICE:string,DEF_PVE:string,CODE_BOX:string,PICK_SKILL:string,NOTHING:string}}
  */
 export const EVENT_TYPE = {
@@ -244,6 +251,18 @@ export const EVENT_TYPE = {
   PICK_SKILL: 'pickSkill',
   NOTHING: 'nothing',
 };
+
+/**
+ * eventSpecId → 事件族号（1..6）。
+ * 取百位（`Math.floor(id/100) % 10`），对 1003xx 与 4003xx 两代前缀都成立：
+ *   1=pickReward / 2=rollDice / 3=codeBox / 4=pickSkill / 5=defPVE / 6=nothing。
+ * @param {number|string} specId 事件 specId
+ * @returns {number} 族号；0=非法
+ */
+export function eventFam(specId) {
+  var n = Number(specId) || 0;
+  return n > 0 ? Math.floor(n / 100) % 10 : 0;
+}
 
 // ─────────────────────── 配置表名与道具 id ───────────────────────
 
@@ -397,3 +416,42 @@ export const LUCKY_GIFTS = [
 
 /** @type {number} 630 PLAYER_INFO：按 uid 查玩家昵称（陪跑按名搜队用；业务强相关报文，收口本 feat，不入通用 net.js） */
 export const CMD_PLAYER_INFO = 630;
+
+// ─────────────────────── 夺宝飞船（SnatchTreasureShip）：材料建造 + 个人奖励 ───────────────────────
+
+/**
+ * @type {number} 7989 GET_SNATCH_TREASURE_SHIP_INFO：飞船信息（V1 send，req `{}`），应答
+ *   `{x,y,canMarch,myScore,myServerScore,dropNum,receiveList[],overReceive,...}`。
+ *   x/y = 飞船所在地块（原地块坐标，902 直接用）；myScore = 个人交付材料累计；
+ *   receiveList = 已领个人档位 specId 列表；overReceive = 已领无限个人宝箱次数。
+ *   报文实证 dashcam-rec-20261214T181200/181312/181423（同名录制 `夺宝材料运输`）。
+ */
+export const CMD_SHIP_INFO = 7989;
+/**
+ * @type {number} 7991 RECEIVE_SNATCH_TREASURE_SHIP_REWARD：领取飞船「个人奖励」（V1 send，req `{specId}`）。
+ *   specId = treasure_build_personal_reward 行 id；-1 = 无限个人宝箱（应答成功后客户端 overReceive+1）。
+ *   应答 `{reward:{...}}`，客户端以 `reward` 存在判成功（公开客户端 CSHuntController.receiveSnatchPersonalReward 逐字）。
+ */
+export const CMD_SHIP_REWARD = 7991;
+/**
+ * @type {number} 21454 SNATCH_TREASURE_SHIP_RED_POINT：可领个人奖励红点推送，载荷 `{redCount}`。
+ *   客户端 handler 逐字 `updateRewardRed(t.redCount)`，redCount>0 即存在可领个人奖励；
+ *   报文实证：宝材料运输录制 18:31 运送 33 材料后推 `{"redCount":2}`。
+ */
+export const PUSH_SHIP_RED = 21454;
+/**
+ * @type {number} MarchType.CROSS_TREASURE_SHIP——材料运输零部队行军（902，
+ *   `{marchType:160,x,y,armyList:[],armyListNew:[],heroList:[],trapList:[],ext:{treasureShipNum:N}}`，
+ *   N=本次运往飞船的材料数）。报文实证 dashcam-rec-20261214T181200/181312/181423（N=1/14/33）。
+ *   注意与 138 CS_ATTACK_TREASURE（拦截夺宝飞船）区分，二者同块不同玩法。
+ */
+export const MARCH_TYPE_SNATCH_SHIP = 160;
+/** @type {number} 902 MARCH_WORLD_POINT：世界地图行军（march.pickUp 内部同号；此处供 isSending 在途闸判读） */
+export const CMD_MARCH_WORLD_POINT = 902;
+/** @type {string} 飞船主配置表（主键 "1"：ship_material_item/material_march_num/infinite_personal_box/level_condition…） */
+export const TABLE_TREASURE_SHIP_PARA = 'treasure_ship_para';
+/**
+ * @type {string} 个人奖励档位表（主键 id；treasure_build_personal_score=个人积分门槛，ship_personal_reward=奖励）。
+ *   客户端 SnatchTreasureRewardNode 逐行读：`myScore>=score && receiveList 不含 id` 即可领 7991{specId:id}。
+ */
+export const TABLE_TREASURE_BUILD_PERSONAL_REWARD = 'treasure_build_personal_reward';

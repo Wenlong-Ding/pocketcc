@@ -87,6 +87,20 @@ export default [
     ],
   },
   {
+    cmd: 1163,
+    dir: 'C2S',
+    note: '查联盟机甲攻击冷却（JSON send {} → {time}=下一刀允许时刻，0/过去=可打）',
+    src: '',
+    fields: 'req {} → resp {time}（服务器秒）',
+    usages: [
+      {
+        name: 'CMD_ALLIANCE_BOSS_CD',
+        feat: 'alliance-boss',
+        file: 'feats/alliance/alliance-boss/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 1177,
     dir: 'C2S',
     note: '一键领取某类联盟礼物（{type}）',
@@ -125,6 +139,20 @@ export default [
         name: 'CMD_HELP_ALL_ALLIANCE_MEMBERS',
         feat: 'alliance-help',
         file: 'feats/alliance/alliance-help/constants.js',
+      },
+    ],
+  },
+  {
+    cmd: 1198,
+    dir: null,
+    note: '',
+    src: '',
+    fields: '',
+    usages: [
+      {
+        name: 'CMD_DONATE_SKILL',
+        feat: 'alliance-science',
+        file: 'feats/alliance/alliance-science/constants.js',
       },
     ],
   },

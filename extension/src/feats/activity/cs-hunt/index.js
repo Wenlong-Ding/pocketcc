@@ -14,6 +14,13 @@
  *      pickSkill 7538（按 cfg.skillPool 择优，无命中且有刷新23 则重洗≤2 次）、defPVE/nothing 无动作；幸运降临(18) 命中 cfg.luckyRewards 先开。
  *      **P4 全自动默认开**（无 UI 开关）：来袭保命盾/隐身/闪现、末回合清空背包、转场复制/转换/先知串联。
  *
+ *   P5 夺宝飞船（用户口径 2026-12-14，报文 dashcam-rec-20261214T1812xx「夺宝材料运输」）：
+ *     面板「活动设置」下一枚总开关（默认关）：开 = 7989 拉飞船态 → 902 marchType 160
+ *     `ext.treasureShipNum=全部材料`（treasure_ship_para.material_march_num 限在途），个人奖励同步自动领取
+ *     （档位 7991{specId} + 无限宝箱 7991{specId:-1}，21454 红点推送唤醒）。流程在 ship.js、可领判据在 ship-model.js。
+ *     「玩法状态」的飞船材料显示今日已送个数（日账持久化、服务器日界清零）。
+ *     旧存档两个开关（shipBuild/shipReward）经 v2 迁移合并为 shipAuto：任一开即视为开。
+ *
  * 分层：index.js 只做装配（spec + createCycle + env 注入），协议常量在 constants.js，编排在 engine-team.js；
  *   游戏符号（CSHuntController / DataCenter.UID）一律经本目录 api.js（ACL 下沉试点），此处不摸 game.get。
  *
@@ -30,7 +37,8 @@ import { createCycle } from '../../../core/cycle.js';
 import { createLog } from '../../../core/log.js';
 import { bits } from '../../../core/game-api.js';
 import { csHunt } from './api.js';
-import { TeamEngine, getDailyRuns, DEFAULT_WAIT_MIN } from './engine-team.js';
+import { TeamEngine, DEFAULT_WAIT_MIN } from './engine-team.js';
+import { ShipFlow, shipTodaySentMaterials } from './ship.js';
 import { SKILL_GROUP_IDS, groupName, skillGroupRep } from './skills.js';
 import {
   SESSION_KEYS,
@@ -56,11 +64,16 @@ var installed = false;
  */
 var engine = null;
 /**
+ * 夺宝飞船流程（材料建造 902 + 个人奖励领取 7991，run 建、pause 收）。
+ * @type {ShipFlow|null}
+ */
+var shipFlow = null;
+/**
  * 面板模块配置（configure 灌入，引擎经 env.cfg() 惰性读）。
  *   modeBySession=「按场次设置模式」开关（默认关）：关=有效模式恒等 mode 主设置（矩阵隐藏且引擎忽略）；
  *   开=附 9 个场次键 modeFri1..modeSun3（'main'|'helper'，见 session-mode.js SESSION_KEYS）按场覆盖，
  *   follow 仅作未定制标记（开启瞬间播种为当时主设置）；引擎 #cfg() 按当前场次解析有效模式并按局锁存。
- * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, dailyRuns:number, autoSwitchToHelper:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
+ * @type {{mode:'main'|'helper', modeBySession:boolean, targetMemberNum:number, waitMin:number, rolePool:Array<{uid:string,name:string}>, rejectOutsidePool:boolean, useBeaconWhenShort:boolean, autoSwitchToHelper:boolean, shipAuto:boolean, presetPool:number[], skillPool:number[], luckyRewards:Object<string,number[]>}}
  *   presetPool = 单元素数组（面板单选一个预设 1~8）；skillPool = 族代表 id 的优先级序（见 skills.js SKILL_GROUPS）。
  */
 var modCfg = normalize({});
@@ -266,7 +279,7 @@ function sanitizePreset(raw) {
 
 /**
  * 面板配置 → 运行时配置（toModuleCfg 与 configure 共用同一份归一化，防两处口径漂移）。
- *   事件/技能全项默认自动（无布尔开关），此处只归一「玩法模式/组队/出兵/两个 sortlist」。
+ *   事件/技能全项默认自动（无布尔开关），此处只归一「玩法模式/组队/出兵/飞船总开关/两个 sortlist」。
  * @param {object} raw 面板 configs 快照
  * @returns {object} 归一化模块配置
  */
@@ -275,8 +288,8 @@ function normalize(raw) {
   var mode = raw.mode === 'helper' ? 'helper' : 'main'; // 兼容旧存档：无 mode 字段一律按主跑（旧 needRewardAsMember 语义并入 mode）
   var n = Number(raw.targetMemberNum) || 0;
   if (n < 2) n = 2;
-  if (n > 5) n = 5; // 主表 max_ppl_num=5（§9.1 实测），下限 2 由服务器校验（2 人可开整局，§9.3 实样）
-  var wm = Number(raw.waitMin); // 竞对口径 waitmin 默认 3；显式 0=关（不超时、等人齐），非法/负值亦回默认
+  if (n > 5) n = 5; // 主表 max_ppl_num=5（§9.1 实测）；<2 由服务器拒（2 人可开整局，§9.3 实样），引擎按达标才发起
+  var wm = Number(raw.waitMin); // 凑人超时留痕默认 3（借鉴竞对 waitmin）；显式 0=关提示、静默等人齐，非法/负值亦回默认
   if (!(wm >= 0)) wm = DEFAULT_WAIT_MIN;
   var out = {
     mode: mode,
@@ -286,10 +299,11 @@ function normalize(raw) {
     rolePool: sanitizePool(raw.rolePool),
     rejectOutsidePool: !!raw.rejectOutsidePool,
     useBeaconWhenShort: !!raw.useBeaconWhenShort,
-    // ⑤ 每日夺宝局数上限（借鉴竞对 setting.team.count）：0=不限；主跑每完成一局计 1、跳日归零、到上限当日停跑
-    dailyRuns: Math.max(0, Number(raw.dailyRuns) || 0),
-    // ⑥ 每日局数满后自动转陪跑（借鉴竞对 autoSwitchToHelp）：默认关=到上限停跑（旧口径）；开=主跑跑满当日上限后自动转陪跑找跟队
-    autoSwitchToHelper: !!raw.autoSwitchToHelper,
+    // 自动转陪跑（用户口径 2026-11-28）：主跑次数耗尽且无法信标补次数时转陪跑找队；
+    //   旧存档（带已删除的 dailyRuns 键）升级后默认开，新版按显式值（缺省开）保留用户关闭
+    autoSwitchToHelper: raw.dailyRuns != null ? true : raw.autoSwitchToHelper !== false,
+    // 夺宝飞船（材料建造 902 / 个人奖励 7991）：一个总开关，独立于组队引擎，默认关（建造耗材料，须显式开启）
+    shipAuto: !!raw.shipAuto,
     // 面板单选一个预设，但引擎（buildPlanFromPool）仍收数组：包成单元素保持出兵语义链路不变
     presetPool: (function () {
       var p = sanitizePreset(
@@ -314,47 +328,34 @@ function normalize(raw) {
 }
 
 /**
- * 面板状态行（只读，零发包）：优先控制器快照，缺席时退回引擎已落地的推送态。
- * @returns {string} 多行文本
+ * 面板状态快照（只读，零发包）：夺宝次数与引擎状态共用一份，避免各 getter 重复取数。
+ * 控制器未接管（未进过玩法子包）时 st 为 null，各 getter 回 '—'。
+ * @returns {{st:object|null, eng:object|null}}
  */
-function statusText() {
-  var st = csHunt.readState();
-  if (!st) return '控制器未接管（未进过玩法子包），开跑后由 7501/推送驱动';
+function huntView() {
   var eng = engine && engine.snapshot();
-  var team = st.team || (eng && eng.team) || null;
-  var count = eng && eng.count != null ? eng.count : st.huntCount; // huntCount 唯一来源是推送 21375（7501 不带）
-  var eff = eng && eng.mode ? eng.mode : modCfg.mode;
-  var bySession = !!modCfg.modeBySession;
-  var modeLine = bySession
-    ? '玩法模式：按场次矩阵（主设置兜底：' + (modCfg.mode === 'helper' ? '陪跑' : '主跑') + '）'
-    : '玩法模式：' + (modCfg.mode === 'helper' ? '陪跑（不耗次数）' : '主跑（要奖励）');
-  if (bySession && eng) {
-    modeLine += eng.session
-      ? '｜本场 ' + eng.session.label + ' → ' + (eff === 'helper' ? '陪跑' : '主跑')
-      : '｜未在场次（到点按对应格子运行）';
-  }
-  var lines = ['剩余次数：' + count + '（未知显示 0）', '玩法开关：' + st.open, modeLine];
-  if (eff !== 'helper') {
-    var ran = getDailyRuns(); // -1=当日计数尚未读回
-    var lim = modCfg.dailyRuns | 0;
-    lines.push(
-      '今日已跑：' +
-        (ran < 0 ? '?' : ran) +
-        (lim > 0 ? ' / ' + lim + ' 局上限' : ' 局（未设上限）'),
-    );
-  }
-  if (!team) return lines.join('\n') + '\n当前无队';
-  lines.push(
-    '队伍 ' +
-      team.id +
-      '：' +
-      team.memberCount +
-      ' 人，status=' +
-      team.status +
-      (st.leader ? '（我是队长）' : ''),
-  );
-  lines.push('成员：' + (team.memberUids || []).join(', '));
-  return lines.join('\n');
+  var st = (eng && eng.ctrl) || csHunt.readState();
+  return { st: st, eng: eng };
+}
+
+/** @returns {string} 夺宝次数（huntCount 唯一来源是推送 21375，7501 不带） */
+function huntCountText() {
+  var v = huntView();
+  if (!v.st) return '—';
+  var count = v.eng && v.eng.count != null ? v.eng.count : v.st.huntCount;
+  var s = String(count == null ? 0 : count);
+  if (v.eng && v.eng.helperFallback) s += '（已自动转陪跑）';
+  return s;
+}
+
+/**
+ * 飞船材料：今日已送材料个数（core/daily-stats 日账，跨页持久化、服务器日界清零）。
+ * 只计本模块 902 受理成功的运输，游戏内手动运输不计；未读回回 '—'，不谎报 0。
+ * @returns {string}
+ */
+function shipMaterialText() {
+  var n = shipTodaySentMaterials();
+  return n == null ? '—' : '今日已送 ' + n + ' 个';
 }
 
 /**
@@ -380,6 +381,30 @@ function buildEnv() {
 
 /** @type {{kick: function(), pending: boolean}} 兜底调和循环（主推进靠 push，这里只补漏推） */
 var cycle = null;
+
+/** @type {{kick: function(), dispose: function()}|null} 飞船流程的调和循环（7989 拉态/建造/领奖节奏） */
+var shipCycle = null;
+
+/**
+ * 装配夺宝飞船流程底座（与 buildEnv 同形，onWake 指向飞船自己的 cycle）。
+ * @returns {object} TeamEnv 同形（alive/cfg/net/onWake）
+ */
+function buildShipEnv() {
+  return {
+    alive: function () {
+      return !!(ctxRef && ctxRef.alive());
+    },
+    cfg: function () {
+      return modCfg;
+    },
+    net: function () {
+      return net || (ctxRef && ctxRef.net) || null;
+    },
+    onWake: function () {
+      if (shipCycle) shipCycle.kick();
+    },
+  };
+}
 
 /**
  * 安装：取网络底座。符号自检由 reactor 依 spec.symbols 走 CAPS，此处不重复探测。
@@ -408,7 +433,9 @@ function install(ctx) {
 function run(ctx) {
   ctxRef = ctx;
   stopEngine();
+  stopShip();
   if (cycle) cycle.dispose();
+  if (shipCycle) shipCycle.dispose();
   engine = new TeamEngine(buildEnv());
   engine.start(ctx);
   // P0 只读闭环：状态机主推送与技能/来袭推送在本期只转储留痕（动作在 P3/P4，强依赖 §7-6/§7-8 未捕项）
@@ -436,6 +463,20 @@ function run(ctx) {
   // 7501 只读拉态（P0 闭环首步，req 体逐键 `{header:{}}`，实录报文实证）：
   //   发包与应答落地都在引擎里（resp 订阅已挂），装配层只负责点火强拉一次
   engine.refreshInfo(true);
+  // 夺宝飞船：材料建造（902 marchType 160）+ 个人奖励（7991）与组队引擎并列，独立调和循环
+  shipFlow = new ShipFlow(buildShipEnv());
+  shipFlow.start(ctx);
+  shipCycle = createCycle({
+    log: log,
+    alive: function () {
+      return !!(ctxRef && ctxRef.alive());
+    },
+    run: function () {
+      return shipFlow ? shipFlow.tick() : 60000;
+    },
+    fallback: 60000,
+  });
+  shipCycle.kick();
   log.info(
     'started (mode=%s, bySession=%s, targetMembers=%d, gatherTimeout=%dmin, marchPresets=%j, beaconRefill=%s, skillPool=%j, luckyPool(rollDice)=%s, sessionModes=%j).',
     modCfg.mode,
@@ -478,13 +519,30 @@ function stopEngine() {
 }
 
 /**
+ * 收夺宝飞船流程（幂等）：引擎自持的在飞 await 经 #stopped 自查；订阅由 reactor 统一摘除。
+ */
+function stopShip() {
+  if (!shipFlow) return;
+  const s = shipFlow;
+  shipFlow = null;
+  try {
+    s.stop();
+  } catch (err) {
+    log.warn('ship flow stop threw.', err);
+  }
+}
+
+/**
  * 暂停钩子（core/reactor.js 的 pause() 末尾调）：收引擎自建状态 + 停循环。
  * 不显式收就会在 resume 后拿陈旧队伍快照对已解散/已开跑的队重发写请求。
  */
 function pause() {
   stopEngine();
+  stopShip();
   if (cycle) cycle.dispose();
   cycle = null;
+  if (shipCycle) shipCycle.dispose();
+  shipCycle = null;
 }
 
 reactor.register({
@@ -505,7 +563,22 @@ reactor.register({
   ],
   places: ['base', 'world'],
   kinds: ['homeland'],
+  // 面板可用性：控制器不在场（未进玩法子包/活动未开）或不在开赛期（ctrl.open≠1）时整卡置灰
+  available: function () {
+    if (!csHunt.present()) return { ok: false, reason: '夺宝奇兵尚未开放' };
+    return csHunt.openFlag() === 1 ? true : { ok: false, reason: '夺宝奇兵当前未在开赛期' };
+  },
   offInCombat: true, // 出征由 7519 满编行军承载，战斗演出模式让位（与发射井/打野同侧）
+  // v2：夺宝飞船两个开关（shipBuild/shipReward）合并为 shipAuto，旧存档任一开即迁移为开
+  version: 2,
+  migrate: function (cfg, from) {
+    if (from < 2 && (cfg.shipBuild != null || cfg.shipReward != null)) {
+      cfg.shipAuto = !!(cfg.shipBuild || cfg.shipReward);
+    }
+    delete cfg.shipBuild;
+    delete cfg.shipReward;
+    return cfg;
+  },
   defaults: {
     enabled: false,
     mode: 'main',
@@ -526,22 +599,36 @@ reactor.register({
     rolePool: [],
     rejectOutsidePool: false,
     useBeaconWhenShort: false,
-    dailyRuns: 0,
-    autoSwitchToHelper: false,
+    autoSwitchToHelper: true,
     preset: 1,
+    // 夺宝飞船：材料建造（902 marchType 160）与个人奖励领取（7991）由一个总开关控制；默认关，按需开启
+    shipAuto: false,
     skillPool: SKILL_GROUP_IDS.slice(),
     // 幸运池只留 rollDice 一组勾选（键与 luckyFieldKey(rollDice) 对应）；旧 luckyPickReward/luckyCodeBox/luckyDefPVE 及全量勾选存档已废弃、不再读
     luckyRollDice: [],
   },
   fields: [
     {
-      key: 'status',
+      key: '_huntCount',
       type: 'text',
-      label: '当前状态',
+      label: '夺宝次数',
       section: '玩法状态',
-      multiline: true,
-      get: statusText,
-      hint: '只读：剩余次数与队伍态自动同步。',
+      get: huntCountText,
+    },
+    {
+      key: '_shipMaterial',
+      type: 'text',
+      label: '飞船材料',
+      section: '玩法状态',
+      get: shipMaterialText,
+    },
+    // 夺宝飞船（用户口径 2026-12-15：「活动设置」分组下只放一枚开关）
+    {
+      key: 'shipAuto',
+      type: 'checkbox',
+      label: '夺宝飞船',
+      section: '活动设置',
+      hint: '勾选后每 5 分钟查一次飞船（7989）：背包有材料就运（marchType 160，在途运输达到配置上限时等待），发车后 5 分钟内不再补发；个人积分达到档位后自动领取档位与无限宝箱（7991，红点推送到达立即唤醒）；仅本服图执行，跨服图或活动未开时自动停手。',
     },
     {
       key: 'modeBySession',
@@ -577,17 +664,17 @@ reactor.register({
       min: 2,
       step: 1,
       showIf: isMain,
-      hint: '2 人即可开完整局（人数下限由服务器校验）。',
+      hint: '人数达到此值且全员派兵后才召集出发；不足（含仅队长 1 人）不发起。2 人即可开完整局。',
     },
     {
       key: 'waitMin',
       type: 'number',
-      label: '凑人超时发车（分钟）',
+      label: '凑人超时提示（分钟）',
       section: '组队',
       min: 0,
       step: 1,
       showIf: isMain,
-      hint: '人数未凑齐但已到位成员都派兵成功时，等满本分钟数即召集出发（避免永久等待）；0=死等人数到齐。',
+      hint: '人数未凑齐时，等满本分钟数记录一条等待提示（不会发起出发）；0=不提示。',
     },
     {
       key: 'rolePool',
@@ -609,29 +696,19 @@ reactor.register({
       hint: '勾选=拒绝池外入队申请；不勾=忽略（留着等其他队友好）。',
     },
     {
-      key: 'dailyRuns',
-      type: 'number',
-      label: '每日局数上限',
-      section: '组队',
-      min: 0,
-      step: 1,
-      showIf: isMain,
-      hint: '0=不限；主跑每完成一局计 1（持久跨页、明日自动归零），到上限当日不再建队/加入，陪跑不计数不受此限',
-    },
-    {
-      key: 'autoSwitchToHelper',
-      type: 'checkbox',
-      label: '满次自动转陪跑',
-      section: '组队',
-      showIf: (cfg) => isMain(cfg) && Number(cfg.dailyRuns) > 0,
-      hint: '需「每日局数上限」>0：主跑跑满后自动转陪跑（不耗次数、不主动要奖励）继续跟队；明日归零或调高上限自动回主跑。不勾=到上限当日停跑。',
-    },
-    {
       key: 'useBeaconWhenShort',
       type: 'checkbox',
       label: '次数不足用信标补',
       section: '组队',
       hint: '勾选且背包有定位信标时，建队前/要奖励前自动消耗 1 个补次数；库存不足或未勾选则照旧。',
+    },
+    {
+      key: 'autoSwitchToHelper',
+      type: 'checkbox',
+      label: '自动转陪跑',
+      section: '组队',
+      showIf: isMain,
+      hint: '主跑次数耗尽、且无法用信标补（未勾选上方「次数不足用信标补」或信标已耗尽）时，自动转陪跑继续跟队（不耗次数）；次数恢复或信标可补后自动回主跑。',
     },
     {
       key: 'preset',

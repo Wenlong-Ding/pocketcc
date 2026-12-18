@@ -9,6 +9,19 @@ import { NS, CHANNEL_NAME } from './core/constants.js';
 import { ASK_TIMEOUT_MS, revision } from './core/update.js';
 
 (() => {
+  // 世界自检：部分 Chromium 分支（实测 Lemur/狐猴）不认 manifest 的 world:"MAIN"，会把本脚本放进隔离世界。
+  // 那里 eval 被扩展自身 CSP 拦死（页面本身没有 CSP）、也拿不到游戏 JS 作用域；此时主动让位给
+  // page-boot 的页面内注入，并且不写 __pccShellInited、不触发 quarantine——否则会把本来可用的远程体误隔离。
+  // 判据用 chrome.runtime.getURL：只有扩展上下文（隔离世界/后台）才有，页面世界（含 MAIN 注入与内联注入）没有。
+  if (
+    typeof chrome !== 'undefined' &&
+    chrome.runtime &&
+    typeof chrome.runtime.getURL === 'function'
+  ) {
+    console.info('[pocketcc shell] 隔离世界执行，跳过；由 page-boot 注入页面上下文后再启动');
+    return;
+  }
+
   // 幂等守卫：扩展重载后陈旧壳实例可能与新实例并存，同一 world 内只允许一份壳在跑。
   // 同一个标志顺手挡住「多个发布通道同时启用」：三套构建的扩展 ID 不同、能同时装进浏览器，
   // 但它们都往同一个游戏页的 MAIN world 注入，两份远程体并存等于同一个账号跑两套自动化（重复出征、互相踩状态）。
@@ -23,6 +36,10 @@ import { ASK_TIMEOUT_MS, revision } from './core/update.js';
     return;
   }
   window.__pccShellInited = CHANNEL_NAME;
+
+  // 页面世界启动标记（DOM 属性跨世界可读）：page-boot 读到即让位，保证支持 world:"MAIN" 的
+  // 浏览器上仍由 manifest 注入的这份执行，兜底注入不插队。
+  document.documentElement.setAttribute('data-pcc-shell', CHANNEL_NAME);
 
   /** @type {number} 请求-应答关联自增序号 */
   let seq = 0;

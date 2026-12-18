@@ -1,8 +1,8 @@
 // 隔离世界脚本：扩展中唯一能访问 chrome.* API 的地方。
 // MAIN world 的 boot.js 无法调用 chrome.storage，故通过 window.postMessage 代理读写。
 import { MAIL_MESSAGE } from '../mail-gateway/contract.mjs';
-import { ACTIVITY_MAIL_CONFIG_KEY } from './core/constants.js';
 import { NS } from './core/constants.js';
+import { isAllowedStorageKey } from './core/storage-policy.js';
 
 const replyDirection = 'bridge->main';
 
@@ -133,6 +133,7 @@ const replyDirection = 'bridge->main';
         chrome.runtime.sendMessage(
           {
             type: 'dashcam-flush',
+            port: msg.port,
             url: msg.url,
             session: msg.session,
             ndjson: msg.ndjson,
@@ -163,6 +164,7 @@ const replyDirection = 'bridge->main';
         chrome.runtime.sendMessage(
           {
             type: 'dashcam-log-flush',
+            port: msg.port,
             url: msg.url,
             run: msg.run,
             uid: msg.uid,
@@ -192,13 +194,36 @@ const replyDirection = 'bridge->main';
       return;
     }
 
+    // 凭证回写：MAIN 只能「提交本次登录 token」，不能读库或改其它账号记录。
+    // 落盘逻辑与格式校验都在 background（updateTokenInDoc），这里只做转发与回执。
+    if (msg.op === 'cred-refresh') {
+      const { id } = msg;
+      const reply = (result, error) =>
+        window.postMessage({ __ns: NS, dir: replyDirection, id, result, error }, '*');
+      if (contextDead) {
+        reply(undefined, 'extension context invalidated');
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({ type: 'pcc-cred-refresh', token: msg.token }, (resp) => {
+          const le = chrome.runtime.lastError;
+          if (le) reply(undefined, String(le.message || le));
+          else if (resp && resp.ok === false)
+            reply(undefined, String(resp.err || 'refresh failed'));
+          else reply(resp && resp.data ? resp.data : undefined);
+        });
+      } catch (e) {
+        if (isContextGone(e)) contextDead = true;
+        reply(undefined, String((e && e.message) || e));
+      }
+      return;
+    }
+
     const { id, op, key, value } = msg;
     let result;
     let error;
     try {
-      if (typeof key !== 'string' || key === ACTIVITY_MAIL_CONFIG_KEY) {
-        throw new Error('storage key is unavailable to the game page');
-      }
+      if (!isAllowedStorageKey(key)) throw new Error(`storage key denied: ${key}`);
       if (op === 'get') {
         result = (await chrome.storage.local.get(key))[key];
       } else if (op === 'set') {
@@ -215,4 +240,27 @@ const replyDirection = 'bridge->main';
     }
     window.postMessage({ __ns: NS, dir: replyDirection, id, result, error }, '*');
   });
+
+  // 页面看门狗心跳：每 30s 向 background 报活（秘境标记与 webglcontextlost 时间戳均从 MAIN 侧
+  // dataset 读取，DOM 跨 world 共享）。页面冻死时心跳随一切 timer 停止，由 SW 侧 pcc-watchdog
+  // 判超时并 chrome.tabs.reload 兜底——这是保活 Worker 熔断后唯一的自愈通道。失败静默。
+  const WD_BEAT_MS = 30 * 1000;
+  setInterval(() => {
+    if (contextDead) return;
+    try {
+      const root = document.documentElement;
+      chrome.runtime.sendMessage(
+        {
+          type: 'pcc-wd-beat',
+          realm: root.dataset.pccRealm === '1',
+          webglLostAt: Number(root.dataset.pccWebglLost) || 0,
+        },
+        () => {
+          void chrome.runtime.lastError;
+        },
+      );
+    } catch (e) {
+      if (isContextGone(e)) contextDead = true;
+    }
+  }, WD_BEAT_MS);
 })();

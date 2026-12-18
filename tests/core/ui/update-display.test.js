@@ -56,7 +56,6 @@ function snap(over) {
       notes: '',
       shellVer: '1.3.0',
       autoCheck: true,
-      locked: false,
       dismissedId: '',
       blockedId: '',
       fuseTripped: false,
@@ -74,8 +73,7 @@ test('横幅判据：就绪态给绿条 + 可刷新，且「稍后」知道要�
   assert.match(v.text, /^新版 v1\.4\.0 已下载完成，刷新页面即生效$/);
 });
 
-test('横幅判据：锁定与「稍后」过同一身份都不该再开口（正交开关位不参与状态机）', () => {
-  assert.equal(updateBannerView(snap({ locked: true })), null);
+test('横幅判据：「稍后」过同一身份不该再开口，过旧身份不影响新版提示', () => {
   assert.equal(updateBannerView(snap({ dismissedId: '1.4.0' })), null);
   // 只「稍后」过旧身份不影响对新版的提示
   assert.notEqual(updateBannerView(snap({ dismissedId: '1.3.9', pendingId: '1.4.1' })), null);
@@ -89,7 +87,14 @@ test('横幅判据：已停止支持优先于一切，且不给「立即刷新�
 });
 
 test('横幅判据：验签未过是被篡改的唯一信号，必须可见但仍不许刷新', () => {
-  for (const reason of ['sha-mismatch', 'hmac-mismatch', 'no-tag']) {
+  for (const reason of [
+    'sha-mismatch',
+    'sig-mismatch',
+    'no-sig',
+    'no-key',
+    'no-tag',
+    'hmac-mismatch',
+  ]) {
     const v = updateBannerView(snap({ state: 'failed', reason }));
     assert.equal(v.tone, 'warn', reason);
     assert.equal(v.canReload, false, reason);
@@ -108,14 +113,14 @@ test('横幅判据：壳降级跑基线那句在快照缺失时也必须能说�
 });
 
 test('横幅渲染：无事可说不留空块，无按钮不摆空的acts 容器', () => {
-  assert.equal(buildUpdateBanner(snap({ locked: true })), '');
+  assert.equal(buildUpdateBanner(snap({ dismissedId: '1.4.0' })), '');
   assert.equal(buildUpdateBanner(null), '');
   const revoked = buildUpdateBanner(snap({ revoked: true, pendingId: '' }));
   assert.ok(!revoked.includes('pc-upd-acts'), revoked);
   assert.ok(revoked.includes('role="alert"'), revoked);
   const ready = buildUpdateBanner(snap());
   assert.ok(ready.includes('role="status"'), ready);
-  for (const cls of ['pc-upd-go', 'pc-upd-later', 'pc-upd-lock']) {
+  for (const cls of ['pc-upd-go', 'pc-upd-later']) {
     assert.ok(ready.includes(cls), ready);
   }
 });
@@ -124,6 +129,8 @@ test('系统 tab 升级区：快照与来源都缺失时照常摆事实，不抛
   const html = buildUpdateSys();
   assert.match(html, /软件更新/);
   assert.match(html, /data-upd-body="1"/, '重绘要锚这块壳内的 body');
+  assert.match(html, /壳版本/);
+  assert.match(html, /远程体版本/);
   assert.match(html, /从未/, '没检查过就明说从未');
   assert.match(html, /未就绪/);
   assert.ok(html.includes('id="pc-upd-check"') && html.includes('id="pc-upd-clear"'));
@@ -135,8 +142,9 @@ test('系统 tab 升级区：来源口径中文化，熔断暂停与失败原因
   const src = { ver: '1.4.0', from: 'cache', degraded: false, shellVer: '1.3.0' };
   const ok = buildUpdateSys(snap(), src);
   assert.ok(ok.includes('v1.4.0（已下载的新版）'), ok);
-  assert.ok(ok.includes('9f2c1b7ad4e8'), 'sha 只展示前 12 位');
-  assert.ok(!ok.includes('9f2c1b7ad4e80635'), '不铺满整串摘要');
+  assert.ok(ok.includes('完整摘要 9f2c1b7ad4e80635'), '完整 sha256 只在悬停提示里');
+  assert.ok(!ok.includes('就绪包摘要'), '身份串已含特征码，不再单列 12 位摘要行');
+  assert.ok(!ok.includes('v1.4.0@'), '正式通道的身份串不带摘要');
   assert.ok(ok.includes('2026-04-18 09:30'), '检查时刻到分钟');
   const fused = buildUpdateSys(
     snap({
@@ -170,6 +178,4 @@ test('欢迎页脚：只有真有新版待生效才追加那句，其余情况�
   assert.ok(!plain.includes('赠予'), '不再有按人赠予的口径');
   const withNote = welcomeCardHTML(snap());
   assert.match(withNote, /pocketcc v[\w.]+ · 新版 v1\.4\.0 已就绪，刷新页面即生效<\/div>/);
-  // 锁定态不该在页脚继续催刷新
-  assert.ok(!welcomeCardHTML(snap({ locked: true })).includes('已就绪'), '锁定即不再提示');
 });
