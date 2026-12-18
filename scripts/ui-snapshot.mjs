@@ -190,8 +190,8 @@ const CASES = [
             { value: 16, label: '雷神', short: '雷' },
           ],
           presetOptions: [
-            { value: 1, label: '预设1' },
-            { value: 2, label: '预设2' },
+            { value: 1, label: '战斗1' },
+            { value: 2, label: '战斗2' },
           ],
         },
       ],
@@ -289,7 +289,7 @@ const CASES = [
   {
     name: 'presetpool',
     fid: 'snap-presetpool',
-    f: { fields: [{ key: 'pool', type: 'presetpool', label: '打野预设池', max: 8 }] },
+    f: { fields: [{ key: 'pool', type: 'presetpool', label: '打野战斗预设池', max: 8 }] },
     cfg: { pool: [1, 2] },
   },
   // ── 内联型（FIELD_INLINE，10） ──
@@ -412,7 +412,7 @@ const CASES = [
         {
           key: 'rg',
           type: 'rallygrid',
-          cols: ['目标', '编队', '延迟(秒)', '上限', '今日', ''],
+          cols: ['目标', '战斗预设', '延迟(秒)', '上限', '今日', ''],
           rows: [
             {
               name: '战锤',
@@ -422,8 +422,8 @@ const CASES = [
                 title: '出兵方式',
                 options: [
                   { value: 0, label: '单兵' },
-                  { value: 1, label: '编队1' },
-                  { value: 3, label: '编队3' },
+                  { value: 1, label: '战斗1' },
+                  { value: 3, label: '战斗3' },
                 ],
               },
               delay: { key: 'rgDelay', min: 0, step: 1 },
@@ -439,8 +439,8 @@ const CASES = [
                 title: '出兵方式',
                 options: [
                   { value: 0, label: '单兵' },
-                  { value: 1, label: '编队1' },
-                  { value: 3, label: '编队3' },
+                  { value: 1, label: '战斗1' },
+                  { value: 3, label: '战斗3' },
                 ],
               },
               delay: { key: 'rgDelay2', min: 0, step: 1 },
@@ -551,7 +551,7 @@ const CASES = [
           type: 'farmrules',
           label: '下田',
           familyOptions: [{ value: 7, label: '金', short: '金' }],
-          presetOptions: [{ value: 1, label: '预设1' }],
+          presetOptions: [{ value: 1, label: '战斗1' }],
         },
         { key: 'times', type: 'timeranges', label: '时段' },
         {
@@ -569,7 +569,7 @@ const CASES = [
             },
           ],
         },
-        { key: 'pool', type: 'presetpool', label: '预设池', max: 4 },
+        { key: 'pool', type: 'presetpool', label: '战斗预设池', max: 4 },
         {
           key: 'info',
           type: 'infogrid',

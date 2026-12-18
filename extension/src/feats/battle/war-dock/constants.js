@@ -170,7 +170,7 @@ export const PUSH_TOOL = 10401;
 /** @type {number} PUSH_STATE（推送 10460）：buff 状态变化（涂纹生效/到期），环与角标即时刷新 */
 export const PUSH_STATE = 10460;
 
-/** @type {number} PUSH_PRESET_MARCH_DATA（推送 11016）：城防预设编队数据变化，收到即刷新预设队列槽 */
+/** @type {number} PUSH_PRESET_MARCH_DATA（推送 11016）：城防战斗预设数据变化，收到即刷新战斗预设槽 */
 export const PUSH_PRESET_MARCH_DATA = 11016;
 
 /**

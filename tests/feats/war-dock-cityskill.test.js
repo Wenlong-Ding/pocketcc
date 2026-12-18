@@ -121,30 +121,43 @@ test('城皮技能效果：city_skill_desc 带模板参数，缺键回落城市�
   assert.equal(ctl.projectSlot({ ref: 9001 }).effect, '城市主动技能');
 });
 
-test('城皮技能可用态：每日次数用尽锁到次日 0 点，环走冷却倒计时', () => {
+// 日界锚点：0 点 = 57600、次日 0 点 = 144000（GAME_DAY_RESET_OFFSET=16h）
+function stubDay(nowSec) {
+  mecha.serverNow = () => nowSec;
+  gameData.nextDailyResetTs = () => 144000;
+}
+
+test('城皮技能可用态：每日次数用尽锁到次日 0 点，环按今日 0 点起算并随时长递减', () => {
   stubTables();
+  stubDay(100800); // 正午：今日已过 12h，距次日 0 点还剩 12h
   gameData.citySkillState = () => ({ cdTime: 0, count: 2 });
   const ctl = createCitySkill({});
   const m = ctl.projectSlot({ ref: 9001 });
   assert.equal(m.usable, false);
   assert.equal(m.dailyLock, true);
-  assert.equal(m.cdEnd, 5000);
-  assert.equal(m.remainSec, 4000);
+  assert.equal(m.cdEnd, 144000);
+  assert.equal(m.durationSec, 86400); // 总长 = 今日 0 点 → 恢复点
+  assert.equal(m.remainSec, 43200);
   assert.match(m.note, /今日次数已用完，次日 0 点恢复/);
   assert.equal(ctl.metaOf({ ref: 9001 }), '今日已用完');
-  assert.equal(ringView(m, 1000).badgeText, 'CD');
-  assert.match(statusLine(m, 1000), /次日 0 点恢复/);
+  assert.equal(ringView(m, 100800).badgeText, 'CD');
+  assert.equal(ringView(m, 100800).ratio, 0.5);
+  assert.match(statusLine(m, 100800), /次日 0 点恢复/);
+  // 逐秒递减：0 点满圈、临近 0 点近空——刷新后不再永远满格
+  assert.equal(ringView(m, 57600).ratio, 1);
+  assert.equal(ringView(m, 140400).ratio, 3600 / 86400);
 });
 
-test('城皮技能每日次数型冷却：有 cd_time 时按施放时刻反推总长，环从满圈递减到次日 0 点', () => {
+test('城皮技能每日锁环：不依赖施放时刻（刷新丢失 castAt 也按今日 0 点锚定）', () => {
   stubTables(null, { cd_time: 1800, times_perday: 1 });
-  gameData.citySkillState = () => ({ cdTime: 2800, count: 1 }); // 1000 施放 → CD 到 2800，但次数用尽锁到 5000
+  stubDay(100800);
+  gameData.citySkillState = () => ({ cdTime: 111600, count: 1 }); // 100800 施放 + 3h CD，但次数用尽锁到 144000
   const ctl = createCitySkill({});
   const m = ctl.projectSlot({ ref: 9001 });
-  assert.equal(m.cdEnd, 5000);
-  assert.equal(m.durationSec, 4000);
-  assert.equal(ringView(m, 1000).ratio, 1);
-  assert.equal(ringView(m, 3000).ratio, 0.5);
+  assert.equal(m.cdEnd, 144000);
+  assert.equal(m.durationSec, 86400);
+  assert.equal(ringView(m, 100800).ratio, 0.5);
+  assert.equal(ringView(m, 130000).ratio, 14000 / 86400);
 });
 
 test('城皮技能生效期：环走效果持续倒计时，冷却目标仍在副标题后段生效', () => {

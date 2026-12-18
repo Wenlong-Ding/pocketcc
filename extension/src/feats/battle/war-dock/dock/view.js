@@ -125,7 +125,7 @@ const STYLE = `
 .badge svg { width: calc(var(--ms, 56px) * .214); height: calc(var(--ms, 56px) * .214); }
 .badge:empty { display: none; }
 .badge.march { background: #2f7fd6; color: #eaf5ff; }
-/* 预设队列多队列扇形角标：分布在图标右上扇区，溢出用文本胶囊 +N */
+/* 战斗预设多队列扇形角标：分布在图标右上扇区，溢出用文本胶囊 +N */
 .mfan { position: absolute; inset: 0; pointer-events: none; }
 .mfan .badge { pointer-events: auto; cursor: pointer; }
 .mfan .badge.march.fan { right: calc(var(--ms, 56px) * -.054); top: calc(var(--ms, 56px) * -.054); }
@@ -138,7 +138,7 @@ const STYLE = `
   font-size: calc(var(--ms, 56px) * .19); font-weight: 600; line-height: 1; white-space: nowrap;
 }
 .mecha.preset .disc { font-size: calc(var(--ms, 56px) * .3); }
-/* 预设队列编队编号：橙色圆底徽章 + 深棕数字，叠加在头像/「战」占位中心；
+/* 战斗预设编号：橙色圆底徽章 + 深棕数字，叠加在头像/「战」占位中心；
    暖金底与绿/黄/红进度环、深色头像底形成对比，深棕字在亮橙底上比橙字更醒目 */
 .mecha.preset .pnum {
   position: absolute; left: 50%; top: auto; bottom: calc(var(--ms, 56px) * .16);
@@ -160,7 +160,7 @@ const STYLE = `
 .mecha.preset.nohero .disc {
   align-items: start; padding-top: calc(var(--ms, 56px) * .04);
 }
-/* 预设队列缺口胶囊角标与右上扇形行军队列角标避让：缺口胶囊挪到右下（只挪缺口胶囊，别把其他文本角标也 stretch 到底部） */
+/* 战斗预设缺口胶囊角标与右上扇形行军队列角标避让：缺口胶囊挪到右下（只挪缺口胶囊，别把其他文本角标也 stretch 到底部） */
 .mecha.preset.marching > .badge.gap { right: calc(var(--ms, 56px) * -.08); top: auto; bottom: calc(var(--ms, 56px) * -.04); }
 /* 英雄不齐：头像去色压暗 + 环由 ringView 改中性灰（不占角标位；原因见悬停标题，点击提示并开补员计划） */
 .mecha.preset.hero-miss .disc { filter: grayscale(1) brightness(.62); }
@@ -228,7 +228,7 @@ const STYLE = `
 .pop.sheet.expanded { height: calc(430px + var(--extra, 0px)); max-height: calc(100vh - 16px); }
 /* 统计块 / 统一行 / 分节 / 英雄头像 / 参数胶囊 / 状态块 */
 .pop .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
-/* 四格统计（预设队列行军态 / 机甲出征态）：统一字号、居中；第四格允许只有值（无标签） */
+/* 四格统计（战斗预设行军态 / 机甲出征态）：统一字号、居中；第四格允许只有值（无标签） */
 .pop .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pop .stats.four .stat { display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; padding: 6px 4px; }
@@ -540,8 +540,8 @@ const STYLE = `
  *   （mode=auto 时上层被拒可自动降一级；manual 为手动选定，即契约不换手段）
  * @param {(mecha:object)=>void} [opts.onMechaMarch] 机甲信息卡点击「定位队列」（地图聚焦该机甲行军）
  * @param {(troop:object)=>void} [opts.onTroopClick] 点击兵种槽图标（P2 只提示状态；补员确认在 P4 接入）
- * @param {(preset:object)=>void} [opts.onPresetClick] 点击预设队列槽图标（有缺口/英雄不齐时打开补员计划）
- * @param {(preset:object, marchId:string)=>void} [opts.onPresetMarch] 点击预设队列行军队列角标/选择项（地图定位）
+ * @param {(preset:object)=>void} [opts.onPresetClick] 点击战斗预设槽图标（有缺口/英雄不齐时打开补员计划）
+ * @param {(preset:object, marchId:string)=>void} [opts.onPresetMarch] 点击战斗预设行军队列角标/选择项（地图定位）
  * @param {(plan:object)=>void} [opts.onPlanExec] 补员计划气泡点击「执行补员」
  * @param {(plan:object)=>void} [opts.onPlanStop] 执行中点击「中断」（停发新包、唤醒等待，不回滚已发包）
  * @param {(m:object)=>Promise<{ok:boolean,msg?:string}>} [opts.onGearUse] 道具类槽（城皮技能/药剂/护盾）气泡确认使用
@@ -606,9 +606,9 @@ export function createView(opts) {
   var confirm = null;
   /** @type {{plan:object, fold:boolean}|null} 补员计划气泡状态（P4 只试算；与 confirm 互斥） */
   var planPop = null;
-  /** @type {{m:object}|null} 预设队列多队列选择气泡状态（与 confirm/planPop/gearPop/marchPop 互斥） */
+  /** @type {{m:object}|null} 战斗预设多队列选择气泡状态（与 confirm/planPop/gearPop/marchPop 互斥） */
   var marchPop = null;
-  /** @type {{m:object}|null} 预设队列信息卡（兵员已齐/行军中；与计划/确认等互斥） */
+  /** @type {{m:object}|null} 战斗预设信息卡（兵员已齐/行军中；与计划/确认等互斥） */
   var presetInfoPop = null;
   /** @type {{m:object, tab:'mecha'|'chips'}|null} 机甲信息卡（非损坏态；TAB 切换机甲/芯片组） */
   var mechaInfoPop = null;
@@ -1155,7 +1155,7 @@ export function createView(opts) {
     return gearView.ringView(m, nowSec);
   }
 
-  /** 预设队列图标多英雄路径：按顺序列出非空路径 */
+  /** 战斗预设图标多英雄路径：按顺序列出非空路径 */
   function iconPathsOf(m) {
     if (m.kind === 'presetQueue') {
       var list = Array.isArray(m.iconPaths) ? m.iconPaths : [];
@@ -1174,7 +1174,7 @@ export function createView(opts) {
     return iconPathsOf(m).join('|');
   }
 
-  /** 无图标时的占位文字（预设队列用「战」，其余取名字首字） */
+  /** 无图标时的占位文字（战斗预设用「战」，其余取名字首字） */
   function fallbackTextOf(m) {
     if (m.kind === 'presetQueue') return m.fallbackText || '战';
     return m.name ? m.name.charAt(0) || '?' : '?';
@@ -1256,7 +1256,7 @@ export function createView(opts) {
 
   /**
    * 载入图标（dataURL；失败露名字首字/编队N，tick 退避补试；retry 路径不落 heroIcon 失败缓存）。
-   * 预设队列按 iconPaths 顺序逐路径尝试（首个英雄图标无效/解码失败顺延下一个英雄）。
+   * 战斗预设按 iconPaths 顺序逐路径尝试（首个英雄图标无效/解码失败顺延下一个英雄）。
    * dataURL 先由游离 Image 解码验证，成功后才把 disc 的文字占位换成 <img>——引擎产物偶发
    * 解码失败/空帧时，坏图绝不顶掉文字占位（真机曾出现空图覆盖文字的「黑圆」实证 20261208）。
    */
@@ -1331,7 +1331,7 @@ export function createView(opts) {
     loadIcon(m, n.disc);
   }
 
-  /** 预设队列编号文本（投影优先 presetIndex，缺省回退 ref） */
+  /** 战斗预设编号文本（投影优先 presetIndex，缺省回退 ref） */
   function presetNoOf(m) {
     var n = m && m.presetIndex != null ? m.presetIndex : m ? m.ref : '';
     return String(n == null ? '' : n);
@@ -1472,7 +1472,7 @@ export function createView(opts) {
         openMarchChoice(cur, el);
         return;
       }
-      // 行军中 → 信息卡（卡内定位队列）；有缺口/英雄不齐 → 补员计划；其余弹编队信息卡
+      // 行军中 → 信息卡（卡内定位队列）；有缺口/英雄不齐 → 补员计划；其余弹战斗预设信息卡
       if (ms.length === 1 || (!(Number(cur.gap) > 0) && !(Number(cur.heroMissing) > 0))) {
         openPresetInfo(cur, el);
         return;
@@ -1922,7 +1922,7 @@ export function createView(opts) {
     positionPop();
   }
 
-  /** 渲染预设队列多队列选择气泡（点击项跳转对应队列） */
+  /** 渲染战斗预设多队列选择气泡（点击项跳转对应队列） */
   function renderMarchChoice() {
     if (!popEl || !marchPop) return;
     popEl.classList.remove('report');
@@ -1943,7 +1943,7 @@ export function createView(opts) {
   }
 
   /**
-   * 打开预设队列多队列选择气泡（与维修确认/补员计划/道具气泡互斥）。
+   * 打开战斗预设多队列选择气泡（与维修确认/补员计划/道具气泡互斥）。
    * @param {object} m 槽投影
    * @param {HTMLElement} el 入口图标（定位/箭头锚点）
    */
@@ -1956,11 +1956,11 @@ export function createView(opts) {
     positionPop();
   }
 
-  /** 渲染预设队列信息卡（兵员已齐/行军中；内容在 preset/view） */
+  /** 渲染战斗预设信息卡（兵员已齐/行军中；内容在 preset/view） */
   function renderPresetInfo() {
     if (!popEl || !presetInfoPop) return;
     popEl.classList.remove('report');
-    popEl.setAttribute('aria-label', '预设编队信息');
+    popEl.setAttribute('aria-label', '战斗预设信息');
     popEl.innerHTML = presetView.renderInfoHtml(presetInfoPop.m);
     popSubEl = null;
     hydrateIcons();
@@ -1979,7 +1979,7 @@ export function createView(opts) {
   }
 
   /**
-   * 打开预设队列信息卡（与计划/确认/道具气泡互斥）。
+   * 打开战斗预设信息卡（与计划/确认/道具气泡互斥）。
    * @param {object} m 槽投影
    * @param {HTMLElement} el 入口图标（定位/箭头锚点）
    */

@@ -13,7 +13,7 @@ export function statsHtml(items) {
   var out = [];
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
-    // 空标签格（如预设队列第四格「行军状态」只显示值）不渲染 .k，避免留空行
+    // 空标签格（如战斗预设第四格「行军状态」只显示值）不渲染 .k，避免留空行
     out.push(
       '<div class="stat">' +
         (it[0] ? '<div class="k">' + esc(it[0]) + '</div>' : '') +
@@ -547,7 +547,7 @@ export function laneRowsHtml(chs) {
 }
 
 /**
- * 跨兵种聚合通道行：同一渠道（key）在预设队列会按兵种重复出现，
+ * 跨兵种聚合通道行：同一渠道（key）在战斗预设会按兵种重复出现，
  * 进度与报告只看汇总，按首次出现顺序合并贡献、动作、消耗与去留原因，不再区分兵种。
  * @param {object[]} chs 通道行（执行进度/报告）
  * @returns {object[]}

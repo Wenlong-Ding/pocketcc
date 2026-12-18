@@ -158,7 +158,7 @@ function army(armyId, o) {
 
 /**
  * 造一份预设（PresetMarchController.getPreMarchByIndex 的返回形态）。
- * @param {{armyId:number, num:number, pos:number}[]} armys 预设部队（pos 为 grid 0..8）
+ * @param {{armyId:number, num:number, pos:number}[]} armys 战斗预设（pos 为 grid 0..8）
  * @param {number[]} heroIds 预设英雄
  * @returns {object}
  */

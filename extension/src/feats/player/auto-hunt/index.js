@@ -1622,7 +1622,7 @@ function buildFields() {
     },
     {
       key: 'presets',
-      label: '打野预设池',
+      label: '打野战斗预设池',
       type: 'presetpool',
       max: 8,
     },

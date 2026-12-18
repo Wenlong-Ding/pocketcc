@@ -3,8 +3,8 @@
  *
  * 世界地图打开目标面板时，用键盘快捷键对面板目标发起行军（默认 902 MARCH_WORLD_POINT；
  * 同盟增援类分支走 1205 ALLIANCE_Defend，见下）：
- *   [1]-[8]      以对应预设编队单次攻击；
- *   Shift+[1]-[8] 三连：第 1 发该预设，随后 2 发最小出征（Battle.plan().minimal()），次间固定间隔 TRIPLE_INTERVAL_MS。
+ *   [1]-[8]      以对应战斗预设单次攻击；
+ *   Shift+[1]-[8] 三连：第 1 发该战斗预设，随后 2 发最小出征（Battle.plan().minimal()），次间固定间隔 TRIPLE_INTERVAL_MS。
  *
  * 归属分流与「出征上限」（增援类目标都有容量，发多了服务器拒/截断）：
  *   - 玩家城（NWorldCityPopup）：面板自己算好的 `_btnType`（0 ENEMY / 1 SELF / 2 FRIEND，源码实证
@@ -1791,7 +1791,7 @@ function dispatchFire(digit, triple) {
       heroChk.expected,
       heroChk.ready,
     );
-    ui.toast('预设英雄未全部归队，未发兵');
+    ui.toast('战斗预设英雄未全部归队，未发兵');
     return;
   }
 
@@ -2052,7 +2052,7 @@ async function attackFlow(spec, target, planList, branch, comp) {
         heroChk.ready,
       );
       await revertSkinOnAbort(full, swap);
-      ui.toast('预设英雄未全部归队，未发兵');
+      ui.toast('战斗预设英雄未全部归队，未发兵');
       return;
     }
 
@@ -2479,8 +2479,8 @@ const REFILL_FIELDS = [
     type: 'note',
     section: '缺格补兵',
     text:
-      '队伍有空位时自动补兵：以预设中本队军种（按出征英雄军种）最高等级兵种为上限，从该等级向下找闲置部队补满；' +
-      '该最高级是雷神时才会用雷神。预设没配英雄时按全部预设兵种的最高级补。',
+      '队伍有空位时自动补兵：以战斗预设中本队军种（按出征英雄军种）最高等级兵种为上限，从该等级向下找闲置部队补满；' +
+      '该最高级是雷神时才会用雷神。战斗预设没配英雄时按全部战斗预设兵种的最高级补。',
   },
 ];
 
