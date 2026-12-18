@@ -471,7 +471,7 @@
                 <h2>排班计划</h2>
                 <p class="hint">
                     计划表可直接手改：换主跑人选、改自然票 / 信标次数、增减主跑人数。任何改动都会存本地，并立刻喂给「自然票台账」重算 ——
-                    生成器只负责给一个符合规则的初稿（每场只排 1 名队长、相邻场次尽量少换人，并优先让最后一场结束后每人剩余自然票越少越好、尽量不超过 1 票），最终以表内数值为准。
+                    生成器只负责给一个符合规则的初稿（默认每场 1 名队长；上限为 2 人的场次在能减少期末剩票 / 溢出时会自动补第 2 名主跑，相邻场次尽量少换人，并优先让最后一场结束后每人剩余自然票越少越好、尽量不超过 1 票），最终以表内数值为准。
                 </p>
                 <div class="row">
                     <button class="act primary" id="btnRegen">按规则重新生成（覆盖手改）</button>
@@ -524,7 +524,7 @@
                         </tr>
                         <tr>
                             <td>主跑人数</td>
-                            <td>默认上限：周五三场各 1 人；周六 03 一场 1 人、11/19 各 2 人；周日 03 一场 1 人、11 一场 2 人、19 一场 1 人（可在「每场次主跑人数上限」调整）。生成策略默认每场只排 1 名队长。</td>
+                            <td>默认上限：周五三场各 1 人；周六 03 一场 1 人、11/19 各 2 人；周日 03 一场 1 人、11 一场 2 人、19 一场 1 人（可在「每场次主跑人数上限」调整）。生成策略默认每场 1 名队长；上限 ≥2 的场次只在能减少期末剩票 / 溢出时自动补第 2 名主跑。</td>
                         </tr>
                         <tr>
                             <td>单场次数</td>
@@ -553,13 +553,13 @@
             <div class="card">
                 <h2>生成器优先级（软规则）</h2>
                 <ol>
-                    <li><b>单场只跑一个队长（优先策略）</b>：每场尽量只排 1 名主跑，即使该场上限允许 2 人也不主动拆成多个队长；相邻场次尽量少换人，减少频繁交接。各队独立排班，只在本队成员内安排，不做跨队换人 / 借人。</li>
+                    <li><b>按上限补主跑（只在有用时）</b>：默认每场 1 名队长；上限 ≥2 的场次，只有在有人手上有票、补第 2 人能减少期末剩票 / 溢出时才自动加人，不会为了分压硬拆多个队长；相邻场次尽量少换人，减少频繁交接。各队独立排班，只在本队成员内安排，不做跨队换人 / 借人。</li>
                     <li><b>期末剩余票最少</b>：尽量让队伍中所有玩家在最后一场（周日 19:00）结束后剩余自然票越少越好、最好不超过 1 票；生成器会在硬约束与允许主跑场次内整体调整每场人选与先后次序来逼近该目标，并尽量避免过程中封顶溢出。</li>
                     <li><b>避免非起始场满 5 票</b>：除起始场（首场）外，尽量不让任何玩家在其他场次的可用自然票达到 5 张封顶，减少焦虑；生成器会尽量提早消耗存量，排班顶部会显示「非起始场满 5 票」出现次数。</li>
                     <li><b>凌晨场清标</b>：持有信标 ≥ 门槛者优先主跑，一次尽量清光；被单场上限截断的部分留到下个凌晨场继续清。</li>
                     <li><b>主跑即打空</b>：被选为主跑就把手上可用自然票全部跑掉 —— 越早清空越不会撞封顶浪费。</li>
                     <li><b>票荒场（周五 11:00）</b>：首个回票点在 13:00，只能用表内存量 → 取初始票数最高者。</li>
-                    <li><b>手动双人场</b>：生成器只排 1 名队长；如需同场加第二名主跑可手工添加，校验仍按每场人数上限与单场次数上限执行。</li>
+                    <li><b>双人场</b>：生成器会按需自动补第 2 名主跑；也可在计划表手工增删，校验仍按每场人数上限与单场次数上限执行。</li>
                     <li><b>错峰</b>：票数相近时优先安排距上次主跑更久的人，避免票攒到封顶。</li>
                     <li><b>门槛内信标不碰</b>：信标 &lt; 门槛者全程只用自然票，其信标本周期用不上（可存档到下个周期，台账汇总显示）。</li>
                     <li><b>末场清票</b>：最后一场（周日 19:00）仍建议打空 ——
@@ -1220,10 +1220,10 @@
         /* 由「每场主跑槽位」推演实际排班与评分：slots[si][j] = 玩家 id 或 null。
            消耗口径与生成器一致：主跑即打空、凌晨场先自然票后信标。
            评分按字典序越小越好：
-           [0] 多队长场次的多余主跑人数（Σ max(0, 本场主跑数-1)）——优先保证每场只跑 1 个队长
-           [1] 期末超 1 票的张数合计（Σ max(0, 剩票-1)）——对应「最好不超过 1 票」
-           [2] 期末剩余自然票总数
-           [3] 过程中封顶溢出丢弃张数
+           [0] 期末超 1 票的张数合计（Σ max(0, 剩票-1)）——对应「最好不超过 1 票」
+           [1] 期末剩余自然票总数
+           [2] 过程中封顶溢出丢弃张数
+           [3] 多队长场次的多余主跑人数（Σ max(0, 本场主跑数-1)）——只在上限允许且能减少期末剩票/溢出时才补人
            [4] 非起始场出现「持票达到 5 张」的玩家场次数——尽量避免除起始场外让人看到满 5 票
            [5] 相邻场次队长变更次数（减少换队长/人员调动）
            [6] 期末剩余信标总数（尽量不牺牲凌晨清标） */
@@ -1281,7 +1281,9 @@
                 var seen = {};
                 var sessMains = 0;
                 var capId = null;
-                (slots[si] || []).forEach(function (id) {
+                var slotCap = maxMainsOf(si);
+                (slots[si] || []).forEach(function (id, slotIdx) {
+                    if (slotIdx >= slotCap) return;
                     if (!id || seen[id] || cap <= 0) return;
                     var x = byId2[id];
                     if (!x || !canMain(x, si)) return;
@@ -1324,7 +1326,7 @@
                 endSum += left;
                 beaLeft += x.bea;
             });
-            return { plan: plan, score: [extraMains, over1, endSum, overflow, capHits, switches, beaLeft], eff: eff };
+            return { plan: plan, score: [over1, endSum, overflow, extraMains, capHits, switches, beaLeft], eff: eff };
         }
         function scoreLess(a, b) {
             for (var i = 0; i < a.length; i++) {
@@ -1332,8 +1334,10 @@
             }
             return false;
         }
-        /* 原规则贪心初稿；forceNightHolder=false 时凌晨场也按票量优先，作为另一组搜索起点 */
-        function greedySlots(players, forceNightHolder) {
+        /* 原规则贪心初稿。forceNight 控制凌晨场优先清标的策略：
+           false = 凌晨场也按票量优先；true = 每场取当前最能清标的人；
+           玩家 id = 每场只优先这个人；数组 = 按场次指定（null/undefined 表示该场自动） */
+        function greedySlots(players, forceNight) {
             var cfg = S();
             var st = players.map(function (p) {
                 return { id: p.id, name: p.name, mark: p.mark, bal: Math.min(cfg.capNatural, p.tickets), bea: p.beacons, last: -1, allowMain: p.allowMain };
@@ -1352,11 +1356,12 @@
                     return x.bal > 0 && canMain(x, si);
                 });
                 var picks = [];
-                if (s.night && forceNightHolder) {
+                var nightForce = Array.isArray(forceNight) ? forceNight[si] : forceNight;
+                if (s.night && nightForce !== false) {
                     /* 凌晨场：信标达门槛者优先清标，按「本场能跑几次」排序（不是单纯看标多）；同样限允许主跑者 */
                     var holders = st
                         .filter(function (x) {
-                            return x.bea >= cfg.beaconThreshold && canMain(x, si);
+                            return x.bea >= cfg.beaconThreshold && canMain(x, si) && (typeof nightForce !== "string" || x.id === nightForce);
                         })
                         .map(function (x) {
                             var n = Math.min(x.bal, cap);
@@ -1394,23 +1399,26 @@
                 pById[p.id] = p;
             });
             return SESSIONS.map(function (_, si) {
-                var id = (raw[si] || [])[0] || null;
-                if (id) {
+                var out = [];
+                (raw[si] || []).forEach(function (id) {
+                    if (out.length >= maxMainsOf(si)) return;
+                    if (!id || out.indexOf(id) >= 0) return;
                     var p = pById[id];
-                    if (!p || !canMain(p, si)) id = null;
-                }
-                return [id];
+                    if (!p || !canMain(p, si)) return;
+                    out.push(id);
+                });
+                return out;
             });
         }
         function slotsKey(slots) {
             return slots
                 .map(function (s) {
-                    return s[0] || "";
+                    return s.join(",");
                 })
                 .join("|");
         }
-        /* 局部搜索：只在本队 players 范围内做单槽替换 / 本队各场次槽位互换，绝不跨队换人。
-           单场固定只保留 1 个队长槽位；先在评分上严格改进，再在「主评分不变」的平台上搜索更少换队长的排法 */
+        /* 局部搜索：只在本队 players 范围内做单槽替换 / 空位补人 / 移除，以及本队各场次队长互换，绝不跨队换人。
+           每场槽位数不超过该场上限；先在评分上严格改进，再在「主评分不变」的平台上搜索更少换队长的排法 */
         function optimizeSlots(players, rawSlots) {
             var pById = {};
             players.forEach(function (p) {
@@ -1425,23 +1433,35 @@
                 return out;
             });
             var best = evalSlots(players, slots, false).score;
-            for (var iter = 0; iter < 120; iter++) {
+            for (var iter = 0; iter < 240; iter++) {
                 var improved = false;
-                /* 1) 单槽替换 / 置空 */
+                /* 1) 逐槽替换 / 置空 / 在上限内补人 */
                 for (var si = 0; si < SESSIONS.length && !improved; si++) {
-                    var old = slots[si][0];
+                    var maxM = maxMainsOf(si);
                     var cands = candBySi[si];
-                    for (var k = 0; k < cands.length; k++) {
-                        var nv = cands[k];
-                        if (nv === old) continue;
-                        slots[si][0] = nv;
-                        var sc = evalSlots(players, slots, false).score;
-                        if (scoreLess(sc, best)) {
-                            best = sc;
-                            improved = true;
-                            break;
+                    var cur = slots[si];
+                    for (var pos = 0; pos < maxM && !improved; pos++) {
+                        var isAppend = pos === cur.length;
+                        if (pos > cur.length) break;
+                        var old = isAppend ? null : cur[pos];
+                        for (var k = 0; k < cands.length; k++) {
+                            var nv = cands[k];
+                            if (nv === old) continue;
+                            if (isAppend && nv === null) continue;
+                            if (nv !== null && cur.indexOf(nv) >= 0) continue;
+                            if (isAppend) cur.push(nv);
+                            else if (nv === null) cur.splice(pos, 1);
+                            else cur[pos] = nv;
+                            var sc = evalSlots(players, slots, false).score;
+                            if (scoreLess(sc, best)) {
+                                best = sc;
+                                improved = true;
+                                break;
+                            }
+                            if (isAppend) cur.pop();
+                            else if (nv === null) cur.splice(pos, 0, old);
+                            else cur[pos] = old;
                         }
-                        slots[si][0] = old;
                     }
                 }
                 if (improved) continue;
@@ -1469,7 +1489,7 @@
             }
             return { slots: slots, score: best };
         }
-        /* 在不改变前 5 项主评分（单队长/期末票/溢出/非起始场满 5 票）的前提下，探索等价平台把换队长次数与剩标压到更低 */
+        /* 在不改变前 5 项主评分（期末票/溢出/多余主跑/满 5 票）的前提下，探索等价平台把换队长次数与剩标压到更低 */
         function refineSwitches(players, slots, best) {
             var pById = {};
             players.forEach(function (p) {
@@ -1489,42 +1509,51 @@
                 for (var i = 0; i < primaryLen; i++) if (sc[i] !== bestPrimary[i]) return false;
                 return true;
             }
-            function canon(eff) {
-                return eff.map(function (id) {
-                    return [id || null];
+            function cloneSlots(src) {
+                return src.map(function (s) {
+                    return s.slice();
                 });
             }
-            var queue = [slots];
+            var queue = [cloneSlots(slots)];
             var seen = {};
-            seen[slotsKey(slots)] = 1;
+            seen[slotsKey(queue[0])] = 1;
             var head = 0;
-            var budget = 1500;
-            function visit(res) {
+            var budget = 2000;
+            function visit(nb) {
                 budget--;
+                var res = evalSlots(players, nb, false);
                 if (!samePrimary(res.score)) return;
-                var cs = canon(res.eff);
                 if (scoreLess(res.score, best)) {
                     best = res.score;
-                    bestSlots = cs;
+                    bestSlots = nb;
                 }
                 if (scoreLess(best, res.score)) return;
-                var key = slotsKey(cs);
+                var key = slotsKey(nb);
                 if (!seen[key]) {
                     seen[key] = 1;
-                    if (queue.length < 120) queue.push(cs);
+                    if (queue.length < 150) queue.push(nb);
                 }
             }
             while (head < queue.length && budget > 0) {
                 var cur = queue[head++];
                 for (var si = 0; si < SESSIONS.length && budget > 0; si++) {
-                    var curId = cur[si][0];
+                    var maxM = maxMainsOf(si);
                     var cands = candBySi[si];
-                    for (var k = 0; k < cands.length && budget > 0; k++) {
-                        var nv = cands[k];
-                        if (nv === curId) continue;
-                        var nb = cur.slice();
-                        nb[si] = [nv];
-                        visit(evalSlots(players, nb, false));
+                    for (var pos = 0; pos < maxM && budget > 0; pos++) {
+                        var isAppend = pos === cur[si].length;
+                        if (pos > cur[si].length) break;
+                        var old = isAppend ? null : cur[si][pos];
+                        for (var k = 0; k < cands.length && budget > 0; k++) {
+                            var nv = cands[k];
+                            if (nv === old) continue;
+                            if (isAppend && nv === null) continue;
+                            if (nv !== null && cur[si].indexOf(nv) >= 0) continue;
+                            var nb = cloneSlots(cur);
+                            if (isAppend) nb[si].push(nv);
+                            else if (nv === null) nb[si].splice(pos, 1);
+                            else nb[si][pos] = nv;
+                            visit(nb);
+                        }
                     }
                 }
                 for (var sa = 0; sa < SESSIONS.length && budget > 0; sa++) {
@@ -1534,14 +1563,24 @@
                         if (xa === xb) continue;
                         if (xb && !canMain(pById[xb], sa)) continue;
                         if (xa && !canMain(pById[xa], sb)) continue;
-                        var nb2 = cur.slice();
-                        nb2[sa] = [xb];
-                        nb2[sb] = [xa];
-                        visit(evalSlots(players, nb2, false));
+                        var nb2 = cloneSlots(cur);
+                        nb2[sa][0] = xb;
+                        nb2[sb][0] = xa;
+                        visit(nb2);
                     }
                 }
             }
             return { slots: bestSlots, score: best };
+        }
+        function permuteIds(ids) {
+            if (ids.length <= 1) return [ids.slice()];
+            var out = [];
+            ids.forEach(function (id, i) {
+                permuteIds(ids.slice(0, i).concat(ids.slice(i + 1))).forEach(function (rest) {
+                    out.push([id].concat(rest));
+                });
+            });
+            return out;
         }
         function generateTeamPlan(players) {
             if (!players.length)
@@ -1550,14 +1589,78 @@
                 });
             var bestSlots = null;
             var bestScore = null;
-            [true, false].forEach(function (forceNightHolder) {
-                var opt = optimizeSlots(players, greedySlots(players, forceNightHolder));
+            /* 多起点：默认清标 + 票量优先 + 每个信标持有者各自优先清标；
+               持有者 ≥2 时再枚举它们在各凌晨场轮转的顺序（如 A作首夜、B作次夜、A收官），
+               否则「标少但达门槛」的人可能整周期抢不到凌晨场 */
+            var starts = [true, false];
+            var holders = players
+                .filter(function (p) {
+                    return num(p.beacons) >= S().beaconThreshold;
+                })
+                .map(function (p) {
+                    return p.id;
+                });
+            holders.forEach(function (id) {
+                starts.push(id);
+            });
+            if (holders.length >= 2) {
+                var nightSis = [];
+                SESSIONS.forEach(function (s, si) {
+                    if (s.night) nightSis.push(si);
+                });
+                permuteIds(holders.slice(0, 3)).forEach(function (order) {
+                    var plan = SESSIONS.map(function () {
+                        return null;
+                    });
+                    nightSis.forEach(function (si, k) {
+                        plan[si] = order[k % order.length];
+                    });
+                    starts.push(plan);
+                });
+            }
+            var seen = {};
+            starts = starts.filter(function (f) {
+                var key = JSON.stringify(f);
+                if (seen[key]) return false;
+                seen[key] = 1;
+                return true;
+            });
+            starts.forEach(function (forceNight) {
+                var opt = optimizeSlots(players, greedySlots(players, forceNight));
                 if (!bestScore || scoreLess(opt.score, bestScore)) {
                     bestScore = opt.score;
                     bestSlots = opt.slots;
                 }
             });
+            /* 逃逸探测：若某个达门槛的持有者在最佳解里整周期没进过凌晨场，
+               把他逐个凌晨场强塞进去再优化一遍，绕开「标少的人永远排不上」的多步盆地 */
+            var escapeSeeds = [];
+            bestSlots.forEach(function (mains, si) {
+                if (!SESSIONS[si].night) return;
+                holders.forEach(function (id) {
+                    if (mains.indexOf(id) < 0) escapeSeeds.push([si, id]);
+                });
+            });
+            escapeSeeds.forEach(function (sd) {
+                var trial = bestSlots.map(function (mains) {
+                    return mains.slice();
+                });
+                if (trial[sd[0]].length >= maxMainsOf(sd[0])) trial[sd[0]][0] = sd[1];
+                else trial[sd[0]].push(sd[1]);
+                var opt = optimizeSlots(players, normalizeSlots(players, trial));
+                if (scoreLess(opt.score, bestScore)) {
+                    bestScore = opt.score;
+                    bestSlots = opt.slots;
+                }
+            });
             var refined = refineSwitches(players, bestSlots, bestScore);
+            /* 精修只在「前 5 项评分不变」的平台上搜索，可能落到一个单步还能改进的状态；
+               交替执行「优化 → 精修」直到不再严格改进，保证初稿是真正的局部最优 */
+            for (var round = 0; round < 4; round++) {
+                var opt2 = optimizeSlots(players, refined.slots);
+                if (!scoreLess(opt2.score, refined.score)) break;
+                refined = refineSwitches(players, opt2.slots, opt2.score);
+            }
             return evalSlots(players, refined.slots, true).plan;
         }
 
@@ -1763,9 +1866,9 @@
             var out = [];
             SESSIONS.forEach(function (s, si) {
                 var mains = a.plan[si] || [];
-                var slots = mains.slice();
-                if (slots.length < maxMainsOf(si)) slots.push(null);
-                var span = Math.max(1, slots.length);
+                /* 只按实际安排的主跑渲染行；未补满上限的场次不再渲染「— 指派 —」空行 */
+                var slots = mains.length ? mains.slice() : [null];
+                var span = slots.length;
                 var sess = a.sim["sess" + si];
                 slots.forEach(function (m, i) {
                     var c = [];
@@ -1893,7 +1996,7 @@
             var k = 0;
             SESSIONS.forEach(function (s, si) {
                 var mains = a.plan[si] || [];
-                var span = Math.max(1, mains.length + (mains.length < maxMainsOf(si) ? 1 : 0));
+                var span = Math.max(1, mains.length);
                 var head = rows[k];
                 if (head) {
                     var cell = head.querySelector("td.num[rowspan]");
