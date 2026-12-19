@@ -283,12 +283,22 @@ async function cycleRun() {
         );
         return sleepToReset(roundResetTs);
       }
-      log.warn(
-        'sandbox 1661 returned time=0 (attempts=0, stale retry %d/%d); re-query in %d sec.',
-        retries + 1,
-        MAX_STALE_RETRIES,
-        Math.round(RESET_STALE_MS / 1000),
-      );
+      // 复核重试只在首次打 warn（日志区可见）：完成态确认期间不逐次刷屏，后续重试留 debug 供排查
+      if (retries === 0) {
+        log.warn(
+          'sandbox 1661 returned time=0 (attempts=0, stale retry %d/%d); re-query in %d sec.',
+          retries + 1,
+          MAX_STALE_RETRIES,
+          Math.round(RESET_STALE_MS / 1000),
+        );
+      } else {
+        log.debug(
+          'sandbox 1661 returned time=0 (attempts=0, stale retry %d/%d); re-query in %d sec.',
+          retries + 1,
+          MAX_STALE_RETRIES,
+          Math.round(RESET_STALE_MS / 1000),
+        );
+      }
       return RESET_STALE_MS;
     }
     saveStamp(roundResetTs);
