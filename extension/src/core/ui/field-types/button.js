@@ -3,11 +3,16 @@
  *
  * T4（架构审查候选 1）：render 迁自 fields.js renderButton，events 迁自 wire.js wireControls 的 .pc-fbtn 委托。
  * 点击调 fd.onClick(cfg)，返回 Promise 则禁用 + 文案反馈（busyText），不写配置不触发折叠（故不调 ctx.commit）。
+ * 破坏性动作可声明 confirmLabel（+ confirmMs，默认 3000）：首点只武装（禁用文案换成确认文案，不调 onClick），
+ *   confirmMs 内再点一次才真正执行；超时自动回退原标签。武装态按按钮元素记在 WeakMap，不写配置。
  * 按钮用 data-bkey（非 data-key，Q1 红线不改 DOM schema）：dispatcher 内联路径按 data-key ?? data-bkey 解析。
  * .pc-fbtn 类名为本类型独有，故 wireControls 旧 .pc-fbtn 分支整段退役（干净删旧）。
  *
  * 依赖面 = ctx；不反查 fields.js/wire.js。
  */
+
+/** 已武装待确认的按钮 → 自动回退定时器句柄（按元素弱引用，元素销毁即释放） */
+const armed = new WeakMap();
 
 /**
  * 行 HTML：整行一个 .pc-btn.pc-fbtn（data-id/data-bkey 镜像旧 schema）。
@@ -44,6 +49,22 @@ export const buttonType = {
             btn.textContent = fd.label;
           }
         };
+        const timer = armed.get(btn);
+        if (timer) {
+          clearTimeout(timer);
+          armed.delete(btn);
+        } else if (fd.confirmLabel) {
+          const ms = Number(fd.confirmMs) > 0 ? Number(fd.confirmMs) : 3000;
+          armed.set(
+            btn,
+            setTimeout(() => {
+              armed.delete(btn);
+              restore();
+            }, ms),
+          );
+          btn.textContent = fd.confirmLabel;
+          return;
+        }
         btn.disabled = true;
         btn.textContent = fd.busyText || '处理中…';
         try {

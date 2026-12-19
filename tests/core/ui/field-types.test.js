@@ -1557,6 +1557,61 @@ test('button click：onClick 同步抛错 → catch 复原', () => {
   assert.equal(btn.textContent, '刷新');
 });
 
+test('button confirmLabel：首点只武装不触发 onClick，再点一次才执行', async () => {
+  const btn = btnStub('清空全部');
+  let clicked = 0;
+  const fd = {
+    key: 'clear',
+    label: '清空全部',
+    confirmLabel: '再点一次确认',
+    confirmMs: 3000,
+    busyText: '清理中',
+    onClick: () => {
+      clicked++;
+      return Promise.resolve();
+    },
+  };
+  const ev = { target: btn, stopPropagation: () => {} };
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, '再点一次确认');
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 1);
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.textContent, '清理中');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, '清空全部');
+});
+
+test('button confirmLabel：武装后超时自动回退原标签且不执行，重新点击需再次确认', async () => {
+  const btn = btnStub('清空全部');
+  let clicked = 0;
+  const fd = {
+    key: 'clear',
+    label: '清空全部',
+    confirmLabel: '再点一次确认',
+    confirmMs: 20,
+    onClick: () => {
+      clicked++;
+    },
+  };
+  const ev = { target: btn, stopPropagation: () => {} };
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.textContent, '再点一次确认');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(btn.textContent, '清空全部');
+  assert.equal(clicked, 0);
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.textContent, '再点一次确认');
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 1);
+});
+
 // text refreshText 钩子 + note 静态
 test('text：无 events，refreshText 按 fd.get 就地重算', () => {
   assert.equal(textType.events, undefined);
