@@ -809,7 +809,7 @@ const pool = createSnapshotPool({
     return ctxRef;
   },
   onWake: function (key, payload) {
-    return joinFlow(payload.key, key, payload.expireTime).catch(function (err) {
+    return joinFlow(payload.key, key, payload.expireTime, payload.label).catch(function (err) {
       log.warn('join flow threw!', err);
     });
   },
@@ -1012,26 +1012,16 @@ function onAssemblyCreated(ev) {
     return;
   }
 
-  // 每日参与上限闸门（dailyLimit=0 意味无限）
+  // 每日参与上限闸门（dailyLimit=0 意味无限）：每目标每天只播一行，延迟复查撞限共用同一闸门
   if (isDailyLimitReached(target.key)) {
-    // 已达上限是预期的空闲态：每目标每天只在首次命中时播报一行（生命周期），之后 push 静默返回，不刷日志
-    var announceKey = dailyState.date + '|' + target.key;
-    if (!limitAnnounced.has(announceKey)) {
-      limitAnnounced.add(announceKey);
-      log.info(
-        'daily limit reached, going idle today. target=%s;count=%d/%d (further skips muted)',
-        target.label,
-        dailyState.counts[target.key] | 0,
-        tcfg.dailyLimit,
-      );
-    }
+    announceDailyLimit(target.key, target.label);
     return;
   }
 
   // 入池即去重（同 teamId 在池期间重复 push 拒入不续命）；wake.at=joinDelayMs 错峰，TTL=expireTime
   var accepted = pool.offer(
     teamId,
-    { key: target.key, expireTime: d.expireTime },
+    { key: target.key, label: target.label, expireTime: d.expireTime },
     {
       wakeAt: Date.now() + Math.max(0, tcfg.joinDelayMs | 0),
       expireAt: d.expireTime > 0 ? d.expireTime * 1000 : 0,
@@ -1115,6 +1105,26 @@ function isDailyLimitReached(key) {
 }
 
 /**
+ * 播报「某目标今日已达上限」：每目标每天只播一行（push 撞限与延迟复查撞限共用同一闸门，
+ * 避免「已达上限」随每次集结推送/在途队伍唤醒反复刷日志区）。
+ * @param {string} key 目标 key
+ * @param {string} [label] 目标标签（缺省回 key）
+ */
+function announceDailyLimit(key, label) {
+  rollDateIfNeeded();
+  var announceKey = dailyState.date + '|' + key;
+  if (limitAnnounced.has(announceKey)) return;
+  limitAnnounced.add(announceKey);
+  var tcfg = cfg.targets[key];
+  log.info(
+    'daily limit reached, going idle today. target=%s;count=%d/%d (further skips muted)',
+    label || key,
+    dailyState.counts[key] | 0,
+    (tcfg && tcfg.dailyLimit) | 0,
+  );
+}
+
+/**
  * 当前面板展示的“今日已参与”纯计数：只返数字本体（无 / 上限后缀），与自动打野 huntlist「已打」格同口径，
  * 保持一列窄格内容不撑宽（上限信息已可由同一行的「每日上限」 input 直接看到）。
  * 纯展示函数：不再调 rollDateIfNeeded——首次渲染（mountUI→get）早于异步读盘完成，
@@ -1190,36 +1200,44 @@ function releaseSaveLatch(seq) {
  * @param {string} key 目标 key
  * @param {string} teamId 集结队伍 id
  * @param {number} expireTime 集结过期时间戳（秒）
+ * @param {string} [label] 目标标签（日志展示用）
  * @returns {Promise<void>}
  */
-async function joinFlow(key, teamId, expireTime) {
+async function joinFlow(key, teamId, expireTime, label) {
   if (!aliveFn()) return;
+  var targetName = label || key;
 
   // 过期检查：集结已开始（expireTime 已过）则放弃
   if (expireTime && Date.now() / 1000 > expireTime) {
-    log.info('rally expired, abandon. target=%s;teamId=%s', key, teamId);
+    log.info('rally expired, abandon. target=%s;teamId=%s', targetName, teamId);
     return;
   }
 
   // 行军闸门复查
   if (!march.canMarch()) {
-    log.info('no march slot (recheck), abandon. target=%s;teamId=%s', key, teamId);
+    log.info('no march slot (recheck), abandon. target=%s;teamId=%s', targetName, teamId);
     return;
   }
 
   var preset = (cfg.targets[key] && cfg.targets[key].preset) | 0;
+  var dailyLimit = (cfg.targets[key] && cfg.targets[key].dailyLimit) | 0;
   var marchData;
   if (preset > 0) {
     // 战斗预设整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
     marchData = new Battle().plan().preset(preset).adjust().build();
     if (!marchData.armyListNew.length) {
-      log.info('preset has no army, abandon. target=%s;teamId=%s;preset=%d', key, teamId, preset);
+      log.info(
+        'preset has no army, abandon. target=%s;teamId=%s;preset=%d',
+        targetName,
+        teamId,
+        preset,
+      );
       return;
     }
     if (marchData.presetHasHeroes && !marchData.heroList.length) {
       log.info(
         'preset heroes all out, abandon. target=%s;teamId=%s;preset=%d',
-        key,
+        targetName,
         teamId,
         preset,
       );
@@ -1228,14 +1246,14 @@ async function joinFlow(key, teamId, expireTime) {
   } else {
     marchData = new Battle().plan().minimal().build();
     if (!marchData.armyListNew.length) {
-      log.info('no army available, abandon. target=%s;teamId=%s', key, teamId);
+      log.info('no army available, abandon. target=%s;teamId=%s', targetName, teamId);
       return;
     }
   }
 
   // 发送前复查每日上限（延迟期间可能上一刚刚发成一条，同目标计数会变）
   if (isDailyLimitReached(key)) {
-    log.info('daily limit reached (recheck), abandon. target=%s;teamId=%s', key, teamId);
+    announceDailyLimit(key, label);
     return;
   }
 
@@ -1243,21 +1261,24 @@ async function joinFlow(key, teamId, expireTime) {
   if (ret.ok) {
     bumpDailyCount(key);
     log.info(
-      'join ok. target=%s;teamId=%s;preset=%d;armyId=%d;today=%d',
-      key,
+      'join ok. target=%s;teamId=%s;preset=%d;armyId=%d;today=%d;limit=%d',
+      targetName,
       teamId,
       preset,
       marchData.armyListNew[0].armyId,
       dailyState.counts[key] | 0,
+      dailyLimit,
     );
   } else {
     // 加入被拒（目标已满/已过期/不可加入等 code=3）属预期业务态，非错误：降为 info（真实网络失败另由 sendJoin 的 join send error warn 兜底）
     log.info(
-      'join rejected. target=%s;teamId=%s;code=%d;data=%s',
-      key,
+      'join rejected. target=%s;teamId=%s;code=%d;data=%s;today=%d;limit=%d',
+      targetName,
       teamId,
       ret.code,
       rejectText(ret) || '-',
+      dailyState.counts[key] | 0,
+      dailyLimit,
     );
   }
 }
