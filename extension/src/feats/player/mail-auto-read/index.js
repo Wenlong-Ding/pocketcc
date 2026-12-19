@@ -68,6 +68,9 @@ const SEND_GAP_MS = 400;
 /** @type {number} 单笔 936 / 938 的等待超时（毫秒）：原生解析失败时回调永不触发，必须自带收口 */
 const READ_TIMEOUT_MS = 15000;
 
+/** @type {number} 「整组已读」日志点名的邮件标题上限（超出的未读封数由日志文案「等共 N 封」概括） */
+const LOG_TITLE_MAX = 5;
+
 /** @type {object|null} reactor 上下文（alive 反映运行态） */
 var ctxRef = null;
 
@@ -257,10 +260,19 @@ async function cycleRun() {
     if (!aliveFn()) return 0;
     var g = plan[i];
     var before = groups[g] || { unread: 0, unreward: 0, total: 0 };
+    // 发包前先抄一份该组缓存里的待读邮件标题（整组已读后本地状态会翻成已读，事后再读就分不出未读了）；
+    // 938 已明确有未读时只认未读标题，缓存里找不到就留空回退旧文案，不拿旧已读邮件凑数
+    var titles = mailBridge.groupTitles(g, LOG_TITLE_MAX, (Number(before.unread) || 0) > 0);
     var res = await mailBridge.readGroup(g, READ_TIMEOUT_MS);
     if (!aliveFn()) return 0;
     if (res.ok) {
-      log.info('read-all group %d ok; reward=%s.', g, rewardText(res.reward));
+      log.info(
+        'read-all group %d ok; reward=%s; unread=%d; titles=%s.',
+        g,
+        rewardText(res.reward),
+        Number(before.unread) || 0,
+        titles.length ? titles.join('|') : '-',
+      );
       judgeProgress(stuck, g, before, mailBridge.snapshot(), Date.now());
     } else {
       log.warn(
