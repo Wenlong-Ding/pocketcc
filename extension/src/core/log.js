@@ -54,6 +54,8 @@
 // 由消费侧（log-collect）**当帧串化并截断**——rest 可能是本拍共享的池化对象，延迟序列化会采到改写后的脏数据。
 /** @type {(function({ts:number,lvl:string,mod:string,msg:string,rest:Array}):void)|null} */
 let sink = null;
+/** @type {Set<Function>} 本地日志观察者（面板运行日志区等）：与外运 sink 并行分发，不占用其唯一槽位 */
+const listeners = new Set();
 
 /**
  * 安装/摘除日志外运钩子（供 core/log-collect.js 使用，业务代码不要碰）。
@@ -63,6 +65,21 @@ let sink = null;
  */
 export function setSink(fn) {
   sink = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * 订阅全量非 quiet、非 debug 日志（供面板运行日志区等本地观察者）：与外运 sink 相互独立、可多个订阅者。
+ * debug 是调度细节且高频（面板也不展示），不派发给本地观察者，省去每行的记录分配与回调。
+ * 回调同步调用、只允许极薄的内存入队，重活交调用方异步批处理；抛错静默吞掉（绝不影响 console 与其他订阅者）。
+ * @param {function({ts:number,lvl:string,mod:string,msg:string,rest:Array}):void} fn 订阅回调
+ * @returns {function():void} 退订函数
+ */
+export function addLogListener(fn) {
+  if (typeof fn !== 'function') return () => {};
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 /** %s 的取值串化：字符串原样、对象 JSON、其余 String()；失败降级 String，绝不抛 */
@@ -119,6 +136,16 @@ export function createLog(module, opts) {
         sink({ ts: Date.now(), lvl, mod: module, msg: line.msg, rest: line.rest });
       } catch (e) {
         /* 外运失败不打扰 console（此处再 log 会递归，静默即可） */
+      }
+    }
+    if (listeners.size && !quiet && lvl !== 'debug') {
+      const rec = { ts: Date.now(), lvl, mod: module, msg: line.msg, rest: line.rest };
+      for (const fn of listeners) {
+        try {
+          fn(rec);
+        } catch (e) {
+          /* 观察者失败静默：不能反过来干扰 console 与其他订阅者 */
+        }
       }
     }
   }
