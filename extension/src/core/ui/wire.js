@@ -1,4 +1,4 @@
-// 面板事件绑定：wirePanel 把 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 登出 / 战斗模式
+// 面板事件绑定：wirePanel 把左树展开与选功能项 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 登出 / 战斗模式
 // 统一挂到面板根。动态可增删行的字段（ranges/multiopts/minerules/farmrules）走面板级事件委托。
 // 从 core/ui.js 迁出。骨架渲染在 panel.js，有状态控件装配在 field-types 各 module（assemble 钩子），纯 HTML 在 fields.js。
 import { createLog } from '../log.js';
@@ -18,14 +18,20 @@ import { CHANNEL_NAME } from '../constants.js';
 import { buildEnvelope, exportFileName, parseSettings } from '../settings-io.js';
 import { collectFeatureIds } from '../menu.js';
 import { isCombat, setCombatMode } from '../mode.js';
-import { updateCmd, updateSnapshot } from '../update-client.js';
+import { runSource, updateCmd, updateSnapshot } from '../update-client.js';
 import {
   findMenuNode,
   syncFeatureChecks,
   refreshTexts,
   refreshFieldVisibility,
   refreshFeatureAvailability,
+  refreshTreeCounts,
+  activateItem,
   activateTab,
+  setCategoryExpanded,
+  renderUpdateDialog,
+  renderBackupDialog,
+  renderLogoutDialog,
 } from './panel.js';
 import { refreshFieldBox } from './fields.js';
 import { findFieldDescriptor, findFieldOwner } from './dom.js';
@@ -59,39 +65,108 @@ const makeCtx = (f, fd, c, box, el) => ({
 });
 
 /**
- * 给面板绑定交互：TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关（以上面板chrome）+ 卡内字段控件（wireControls）
+ * 给面板绑定交互：左树展开与选功能项 / 卡片折叠 / 组主闸门级联 / 功能开关（以上面板chrome）+ 卡内字段控件（wireControls）
  *   + 容器型字段的面板级委托（wireContainerFields）。
  * 所有改动即存档（saveFeature/saveGroup）并实时编排（applyFeature）。
  * @param {Element} panel 面板根元素
  */
 export function wirePanel(panel) {
-  // TAB 切换：只换右栏 pane 的可见性，切换后刷一次只读 text 字段（与活动闸门回退同走 activateTab）。
-  // 带 gate 的类别在活动未开启时被 panel.js refreshTabGates 置 disabled，原生不再派发 click，这里无需再判。
-  panel.querySelectorAll('.pc-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      activateTab(panel, tab.dataset.tab);
+  const legacy = panel.classList.contains('pc-legacy');
+  if (legacy) {
+    // 手机端旧版：类别 TAB 点击切换（带 gate 的 TAB 未开时被 refreshTreeGates 置 disabled，原生不派发 click）
+    panel.querySelectorAll('.pc-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        activateTab(panel, tab.dataset.tab);
+      });
     });
-  });
+    // 旧版 TAB 方向键导航（APG tabs）：上下/左右换选、Home/End 跳首尾，只在未禁用的 TAB 间循环
+    const tabbar = panel.querySelector('.pc-tabbar');
+    if (tabbar) {
+      tabbar.addEventListener('keydown', (e) => {
+        const tabs = [...panel.querySelectorAll('.pc-tab')].filter((t) => !t.disabled);
+        if (!tabs.length) return;
+        const cur = tabs.findIndex((t) => t.classList.contains('active'));
+        let next;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight')
+          next = (cur + 1 + tabs.length) % tabs.length;
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft')
+          next = (cur - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = tabs.length - 1;
+        else return;
+        e.preventDefault();
+        activateTab(panel, tabs[next].dataset.tab);
+        tabs[next].focus();
+      });
+    }
+  } else {
+    // 桌面新版：左树点一级类别展开/收起二级功能项；点二级功能项切换右侧设置区（只翻 pane 显隐，不重建 DOM）。
+    // 带 gate 的类别由 panel.js refreshTreeGates 置 disabled，原生不再派发 click。
+    const tree = panel.querySelector('.pc-tree');
+    if (tree) {
+      tree.addEventListener('click', (e) => {
+        const catBtn = e.target && e.target.closest ? e.target.closest('.pc-cathead') : null;
+        if (catBtn) {
+          setCategoryExpanded(
+            panel,
+            catBtn.dataset.cat,
+            catBtn.getAttribute('aria-expanded') !== 'true',
+          );
+          return;
+        }
+        const leaf = e.target && e.target.closest ? e.target.closest('.pc-leaf') : null;
+        if (leaf) activateItem(panel, leaf.dataset.item);
+      });
 
-  // TAB 方向键导航（APG tabs）：上下/左右换选、Home/End 跳首尾，只在未禁用的 TAB 间循环（配合 activateTab 的漫游 tabindex）
-  const tabbar = panel.querySelector('.pc-tabbar');
-  if (tabbar) {
-    tabbar.addEventListener('keydown', (e) => {
-      const tabs = [...panel.querySelectorAll('.pc-tab')].filter((t) => !t.disabled);
-      if (!tabs.length) return;
-      const cur = tabs.findIndex((t) => t.classList.contains('active'));
-      let next;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight')
-        next = (cur + 1 + tabs.length) % tabs.length;
-      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft')
-        next = (cur - 1 + tabs.length) % tabs.length;
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = tabs.length - 1;
-      else return;
-      e.preventDefault();
-      activateTab(panel, tabs[next].dataset.tab);
-      tabs[next].focus();
-    });
+      // 树键盘导航（APG tree）：上下移焦点、左右收展/进子项、Home/End 跳首尾；Enter/Space 走按钮原生点击。
+      const visibleTreeButtons = () =>
+        [...tree.querySelectorAll('.pc-cathead, .pc-leaf')].filter(
+          (b) => !b.disabled && !b.closest('[hidden]'),
+        );
+      const focusTreeBtn = (btn) => {
+        tree.querySelectorAll('.pc-cathead, .pc-leaf').forEach((b) => {
+          b.tabIndex = b === btn ? 0 : -1;
+        });
+        btn.focus();
+      };
+      tree.addEventListener('keydown', (e) => {
+        const cur = e.target && e.target.closest ? e.target.closest('.pc-cathead, .pc-leaf') : null;
+        if (!cur || cur.disabled) return;
+        const items = visibleTreeButtons();
+        const idx = items.indexOf(cur);
+        if (idx < 0) return;
+        let next = null;
+        if (e.key === 'ArrowDown') next = items[(idx + 1) % items.length];
+        else if (e.key === 'ArrowUp') next = items[(idx - 1 + items.length) % items.length];
+        else if (e.key === 'Home') next = items[0];
+        else if (e.key === 'End') next = items[items.length - 1];
+        else if (e.key === 'ArrowRight') {
+          if (cur.classList.contains('pc-cathead')) {
+            if (cur.getAttribute('aria-expanded') !== 'true') {
+              e.preventDefault();
+              setCategoryExpanded(panel, cur.dataset.cat, true);
+              return;
+            }
+            const child =
+              cur.parentElement && cur.parentElement.querySelector('.pc-leaf:not([disabled])');
+            if (child) next = child;
+          }
+        } else if (e.key === 'ArrowLeft') {
+          if (cur.classList.contains('pc-leaf')) {
+            const cat = cur.closest('.pc-cat');
+            const head = cat && cat.querySelector('.pc-cathead');
+            if (head) next = head;
+          } else if (cur.getAttribute('aria-expanded') === 'true') {
+            e.preventDefault();
+            setCategoryExpanded(panel, cur.dataset.cat, false);
+            return;
+          }
+        } else return;
+        if (!next) return;
+        e.preventDefault();
+        focusTreeBtn(next);
+      });
+    }
   }
 
   // 卡片折叠：点标题按钮展开/收起（仅带 body 的卡片可折叠）；标题已做成 button，键盘 Enter/Space 天然可触发。
@@ -148,6 +223,7 @@ export function wirePanel(panel) {
       const sec = cb.closest('.pc-sec');
       if (sec) syncFeatureChecks(sec);
       refreshFeatureAvailability(panel); // 跨功能置灰（如广告奖励领取随至尊月卡开关）同拍跟上
+      refreshTreeCounts(panel); // 级联改了整组子项的 enabled，左树类别小计/叶子状态灯随拍重算
       logCore.info(
         `group ${gid} ${cb.checked ? 'enabled' : 'disabled'} (cascade ${ids.length} features)`,
       );
@@ -169,6 +245,7 @@ export function wirePanel(panel) {
       applyFeature(f);
       // 开关可能改变其它功能的可用性（如开启至尊月卡 → 广告奖励领取置灰），即刻重算
       refreshFeatureAvailability(panel);
+      refreshTreeCounts(panel); // 左树类别「已启用/总数」与叶子状态灯随开关变化
       logCore.info(`feature ${f.id} ${cb.checked ? 'enabled' : 'disabled'}`);
     });
   });
@@ -192,26 +269,192 @@ export function wirePanel(panel) {
   wireControls(panel);
   wireContainerFields(panel);
 
-  // 升级通道的手动入口（横幅三按钮 + 系统 tab 两按钮一开关）。
-  // 必须走面板级委派：横幅每次状态广播整块换 innerHTML、升级区卡体就地重绘，直接绑上去的监听会跟着 DOM 一起没了。
-  wireUpdate(panel);
-  // 设置备份（导出/导入）：同走面板级委派，卡体不随卡重建，但状态行要现查不缓存（见 wireSettings 注释）。
-  wireSettings(panel);
+  // 升级通道的手动入口（横幅三按钮 + 桌面弹窗动作 + 旧版系统页签按钮）。
+  // 必须走面板级委派：横幅每次状态广播整块换 innerHTML、升级区卡体与弹窗都会就地重绘，直接绑监听会跟着 DOM 没了。
+  const sysDlg = wireSysDialog(panel);
+  wireUpdate(panel, sysDlg);
+  // 设置备份（导出/导入）：桌面弹窗动作 + 旧版系统页签卡片；状态行现查不缓存（见 wireSettings 注释）。
+  wireSettings(panel, sysDlg);
+}
+
+/**
+ * 桌面端左下角「更新 / 备份 / 退出」系统弹窗控制器（原生 dialog 进 top layer，同 huntlist 等级区间弹层的先例）：
+ *   - 点击 .pc-sysact[data-sysact] 打开对应弹窗（更新 / 备份 / 退出确认，默认主态）；
+ *   - data-dlgact="close" / 点遮罩 / 原生 Esc（dialog cancel→close）都会关闭并清空状态、归还焦点到触发按钮；
+ *   - data-dlgact="logout-ok" 确认后先关弹窗再执行 session.logout()；
+ *   - 手机旧版 #pc-logout 不在此列，保持原生 confirm；
+ *   - 状态（当前动作类别、视图、导入确认暂存）留在闭包里，UI 由 panel.js 的纯渲染函数按状态产出。
+ * @param {Element} panel 面板根元素
+ * @returns {{isOpen:function(string=):boolean, getState:function():object|null, open:function(string,Element):void, close:function():void, setView:function(string,object=):void, render:function():void, dlg:Element|null}}
+ */
+function wireSysDialog(panel) {
+  const dlg = panel.querySelector('#pc-sysdlg');
+  /** @type {{kind:'update'|'backup'|'logout', view:string, pending:object|null, trigger:Element|null}|null} */
+  let st = null;
+
+  /** 按当前状态重绘弹窗内容（改 data-tone / data-kind / data-view 与 innerHTML） */
+  function render() {
+    if (!dlg || !st) return;
+    const out =
+      st.kind === 'update'
+        ? renderUpdateDialog(updateSnapshot(), runSource(), st.view)
+        : st.kind === 'logout'
+          ? renderLogoutDialog()
+          : renderBackupDialog(st.view, st.pending);
+    dlg.dataset.tone = out.tone;
+    dlg.dataset.kind = st.kind;
+    dlg.dataset.view = st.view;
+    dlg.innerHTML = out.html;
+  }
+
+  /** 打开弹窗到主态；已打开时直接替换内容（切类别不重复 showModal） */
+  function open(kind, trigger) {
+    if (!dlg) return;
+    st = { kind, view: 'main', pending: null, trigger: trigger || null };
+    render();
+    if (dlg.open) return;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+    const target =
+      dlg.querySelector('.pc-dlgopt, .pc-dlgbtn-primary') || dlg.querySelector('.pc-dlgx');
+    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
+  /** 关闭弹窗并清空状态（trigger 焦点归还给触发它的左下角按钮） */
+  function close() {
+    if (!dlg) return;
+    // 先关 dialog 再 finish：模态 dialog 打开期间焦点不能移出到面板按钮，关闭后归还才生效
+    if (dlg.open && typeof dlg.close === 'function') dlg.close();
+    else if (dlg.open) dlg.removeAttribute('open');
+    finish();
+  }
+
+  /** 终态清理：状态与内容置空，焦点仅在面板仍可见时归还触发按钮（可重入：close 事件会再调一次） */
+  function finish() {
+    const trigger = st && st.trigger;
+    st = null;
+    if (dlg) {
+      delete dlg.dataset.kind;
+      delete dlg.dataset.view;
+      dlg.innerHTML = '';
+    }
+    if (trigger && trigger.isConnected && !panel.hidden && typeof trigger.focus === 'function') {
+      trigger.focus({ preventScroll: true });
+    }
+  }
+
+  /** 切换弹窗内部视图（主态 ↔ 二次确认态）；确认态默认把焦点放到取消按钮，避免回车误触破坏性动作 */
+  function setView(view, pending = null) {
+    if (!st || !dlg) return;
+    st.view = view;
+    st.pending = pending;
+    render();
+    const target =
+      view === 'main'
+        ? dlg.querySelector('.pc-dlgopt, .pc-dlgbtn-primary') || dlg.querySelector('.pc-dlgx')
+        : dlg.querySelector('.pc-dlgbtn:not(.pc-dlgbtn-primary)');
+    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
+  if (dlg) {
+    // 原生 Esc / dialog.close() 都会派发 close 事件：统一在终态清状态与归还焦点
+    dlg.addEventListener('close', finish);
+    // 点遮罩关闭：原生模态 dialog 的遮罩点击目标是 dialog 自身（内部内容点击目标是子节点）
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) close();
+    });
+  }
+
+  panel.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const opener = t.closest('.pc-sysact[data-sysact]');
+    if (opener) {
+      open(opener.dataset.sysact, opener);
+      return;
+    }
+    // 手机旧版系统页签的「登出 / 换号」保持原生确认框（旧版不挂 #pc-sysdlg 弹窗壳）
+    const legacyLogout = t.closest('#pc-logout');
+    if (legacyLogout) {
+      if (window.confirm('确认退出 / 换号？将退出当前账号返回登录界面，所有自动化随之停止。')) {
+        session.logout();
+      }
+      return;
+    }
+    const closer = t.closest('#pc-sysdlg [data-dlgact="close"]');
+    if (closer) {
+      close();
+      return;
+    }
+    const logoutOk = t.closest('#pc-sysdlg [data-dlgact="logout-ok"]');
+    if (logoutOk) {
+      // 破坏性动作：确认后先收弹窗再登出（游戏登出符号收口于 core/game-api.js 防腐层）
+      close();
+      session.logout();
+    }
+  });
+
+  return {
+    dlg,
+    getState: () => st,
+    isOpen: (kind) => !!(dlg && dlg.open && st && (!kind || st.kind === kind)),
+    open,
+    close,
+    setView,
+    render,
+  };
 }
 
 /**
  * 升级提示的交互绑定（命令一律转后台，新快照经广播回流再重画，本处不直接改任何读数）。
+ * 覆盖：横幅按钮、旧版系统页签升级区按钮、桌面更新弹窗内的动作（立即刷新/清除新包二次确认、
+ * 检查更新、稍后、自动检查开关）；壳下载按钮沿用 .pc-upd-shell/.pc-upd-remind 类，横幅与弹窗共用。
  * @param {Element} panel 面板根元素
+ * @param {ReturnType<typeof wireSysDialog>} sysDlg 桌面系统弹窗控制器（旧版布局下为无 dialog 的空壳）
  */
-function wireUpdate(panel) {
+function wireUpdate(panel, sysDlg) {
   const pick = (e, sel) => (e.target && e.target.closest ? e.target.closest(sel) : null);
 
   panel.addEventListener('click', (e) => {
     const el = pick(
       e,
-      '.pc-upd-go,.pc-upd-later,.pc-upd-shell,.pc-upd-later-shell,.pc-upd-remind,#pc-upd-check,#pc-upd-clear',
+      '.pc-upd-go,.pc-upd-later,.pc-upd-shell,.pc-upd-later-shell,.pc-upd-remind,#pc-upd-check,#pc-upd-clear,[data-dlgact]',
     );
     if (!el) return;
+    const dlgAct = el.dataset && el.dataset.dlgact;
+    if (dlgAct) {
+      // 桌面更新弹窗：立即刷新 / 清除新包先切同窗二次确认态，确认后才真正执行
+      if (dlgAct === 'reload-ask') {
+        sysDlg.setView('reload');
+        return;
+      }
+      if (dlgAct === 'reload-ok') {
+        window.location.reload();
+        return;
+      }
+      if (dlgAct === 'clear-ask') {
+        sysDlg.setView('clear');
+        return;
+      }
+      if (dlgAct === 'clear-ok') {
+        if (!sysDlg.isOpen('update')) return;
+        const cur = sysDlg.getState();
+        updateCmd('clear').finally(() => {
+          if (sysDlg.isOpen('update') && sysDlg.getState() === cur) sysDlg.setView('main');
+        });
+        return;
+      }
+      if (dlgAct === 'check') {
+        updateCmd('refresh');
+        return;
+      }
+      if (dlgAct === 'later') {
+        const s = updateSnapshot() || {};
+        updateCmd('dismiss', { ver: String(s.pendingId || '') });
+        sysDlg.close();
+        return;
+      }
+    }
     // 立即刷新：运行期永不热替换远程体（会打断在途行军与 reactor 态），刷新是唯一生效途径
     if (el.classList.contains('pc-upd-go')) {
       window.location.reload();
@@ -305,24 +548,36 @@ function saveTextFile(name, text) {
 }
 
 /**
- * 「设置备份」卡交互：导出=读配置 blob → 套信封 → 页面内下载；导入=选文件 → 纯函数校验 → 二次确认
+ * 「设置备份」交互：导出=读配置 blob → 套信封 → 页面内下载；导入=选文件 → 纯函数校验 → 二次确认
  *   → 整块写回配置 blob → 重读盘并全量重推（即时生效，不必刷页）。
+ * 桌面端确认走同窗弹窗（#pc-sysdlg）；手机旧版仍在系统页签卡片里走原生 confirm。
  * 全部发生在 MAIN 侧，不动壳；判据（命名、信封、逐键取舍）一律在 core/settings-io.js，本处只做 I/O 与播报。
  * 元素一律现查不缓存：面板整块重建（mountUI 重挂）后旧引用会指向孤儿节点，现查最多得到 null 而不报错。
  * @param {Element} panel 面板根元素
+ * @param {ReturnType<typeof wireSysDialog>} sysDlg 桌面系统弹窗控制器
  */
-function wireSettings(panel) {
+function wireSettings(panel, sysDlg) {
+  /** @type {boolean} 导入落盘进行中：防确认态双击重复写盘 */
+  let applying = false;
+
   /**
-   * 写状态行（bad=true 转红）；元素不在（系统 pane 未构建）就当无事发生，导/导入的日志仍会落盘
+   * 写状态行（bad=true 转红，ok=true 转绿）；元素不在（弹窗处于确认态/旧版未构建）就当无事发生
    * @param {string} text 文案
    * @param {boolean} [bad] 是否失败态
+   * @param {boolean} [ok] 是否成功态
    */
-  const setStatus = (text, bad) => {
+  const setStatus = (text, bad, ok) => {
     const el = panel.querySelector('[data-cfg-status]');
     if (!el) return;
     el.textContent = text;
-    if (bad) el.setAttribute('data-cfg-err', '1');
-    else el.removeAttribute('data-cfg-err');
+    if (bad) {
+      el.setAttribute('data-cfg-err', '1');
+      el.removeAttribute('data-cfg-ok');
+    } else {
+      el.removeAttribute('data-cfg-err');
+      if (ok) el.setAttribute('data-cfg-ok', '1');
+      else el.removeAttribute('data-cfg-ok');
+    }
   };
 
   /**
@@ -359,12 +614,34 @@ function wireSettings(panel) {
       return;
     }
     const n = Object.keys(settings).length;
-    setStatus(`已导出 ${n} 项设置：${name}`);
+    setStatus(`已导出 ${n} 项设置：${name}`, false, true);
     logCore.info('settings exported: %s (items=%d)', name, n);
   };
 
   /**
-   * 导入：一句拒绝文案直接上状态行（parsed.error 已是人话），确认后才落盘
+   * 落盘导入并全量重推（确认后执行）：完成后若桌面弹窗仍开着就先回主态再回显结果
+   * @param {object} parsed parseSettings 成功结果
+   * @param {string} fileName 来源文件名（日志定位）
+   */
+  const applyImport = async (parsed, fileName) => {
+    const res = await storage.mergeConfig(parsed.settings);
+    await reloadConfigsAndApply('settings imported');
+    if (sysDlg.isOpen('backup')) sysDlg.setView('main');
+    // 两类没落盘的项合并播报：dropped 是键名形态不合法（含注入键），rejected 是 blob 自身的保留键
+    const skipped = res.rejected.length + parsed.dropped.length;
+    const skip = skipped ? `，忽略 ${skipped} 项非设置键` : '';
+    setStatus(`已导入 ${res.applied.length} 项设置，即时生效${skip}`, false, true);
+    logCore.info(
+      'settings imported from %s: items=%d dropped=%d rejected=%d',
+      fileName,
+      res.applied.length,
+      parsed.dropped.length,
+      res.rejected.length,
+    );
+  };
+
+  /**
+   * 导入校验：桌面弹窗切到同窗确认态（带覆盖范围与跨账号提醒，不落盘）；手机旧版保持原生 confirm
    * @param {File} file 选中的备份件
    * @returns {Promise<void>}
    */
@@ -377,45 +654,77 @@ function wireSettings(panel) {
     }
     const items = Object.keys(parsed.settings).length;
     const cur = getUid();
-    const cross =
-      parsed.meta.uid && cur != null && String(parsed.meta.uid) !== String(cur)
-        ? `；这份备份来自账号 ${parsed.meta.uid}，当前是 ${cur}`
-        : '';
+    const backupUid = parsed.meta.uid;
+    const crossUid = backupUid && cur != null && String(backupUid) !== String(cur) ? backupUid : '';
+    if (sysDlg.isOpen('backup')) {
+      sysDlg.setView('importConfirm', {
+        fileName: file.name,
+        exportedAt: parsed.meta.exportedAt || '',
+        items,
+        crossUid,
+        curUid: cur,
+        parsed,
+      });
+      return;
+    }
+    const cross = crossUid ? `；这份备份来自账号 ${backupUid}，当前是 ${cur}` : '';
     const when = parsed.meta.exportedAt ? `（备份于 ${parsed.meta.exportedAt.slice(0, 10)}）` : '';
-    // 导入会盖掉当前账号的同名项，属破坏性动作，与登出/清包同口径先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm
+    // 旧版（手机）：破坏性动作先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm
     if (
       !window.confirm(`确认导入 ${items} 项设置${when}？同名项会覆盖当前账号的对应设置${cross}。`)
     ) {
       setStatus('已取消，未改动任何设置');
       return;
     }
-    const res = await storage.mergeConfig(parsed.settings);
-    await reloadConfigsAndApply('settings imported');
-    // 两类没落盘的项合并播报：dropped 是键名形态不合法（含注入键），rejected 是 blob 自身的保留键
-    const skipped = res.rejected.length + parsed.dropped.length;
-    const skip = skipped ? `，忽略 ${skipped} 项非设置键` : '';
-    setStatus(`已导入 ${res.applied.length} 项设置，即时生效${skip}`);
-    logCore.info(
-      'settings imported from %s: items=%d dropped=%d rejected=%d',
-      file.name,
-      res.applied.length,
-      parsed.dropped.length,
-      res.rejected.length,
-    );
+    await applyImport(parsed, file.name);
   };
 
-  panel.addEventListener('click', (e) => {
-    const el =
-      e.target && e.target.closest ? e.target.closest('#pc-cfg-export,#pc-cfg-import') : null;
-    if (!el) return;
-    if (el.id === 'pc-cfg-export') {
-      doExport().catch((err) => report('导出失败', 'settings export', err));
-      return;
-    }
+  /** 打开备份文件选择器（旧版卡片按钮与桌面弹窗导入入口共用） */
+  const pickFile = () => {
     const file = panel.querySelector('.pc-cfg-file');
     if (!file) return;
     file.value = ''; // 清掉上一次的选择：否则连选同一个文件不再触发 change
     file.click();
+  };
+
+  panel.addEventListener('click', (e) => {
+    const el =
+      e.target && e.target.closest
+        ? e.target.closest(
+            '#pc-cfg-export,#pc-cfg-import,[data-dlgact="export"],[data-dlgact="import"],[data-dlgact="cancel-import"],[data-dlgact="import-ok"]',
+          )
+        : null;
+    if (!el) return;
+    const act = el.dataset && el.dataset.dlgact;
+    if (el.id === 'pc-cfg-export' || act === 'export') {
+      doExport().catch((err) => report('导出失败', 'settings export', err));
+      return;
+    }
+    if (el.id === 'pc-cfg-import' || act === 'import') {
+      pickFile();
+      return;
+    }
+    if (act === 'cancel-import') {
+      if (!sysDlg.isOpen('backup')) return;
+      sysDlg.setView('main');
+      setStatus('已取消，未改动任何设置');
+      return;
+    }
+    if (act === 'import-ok') {
+      if (!sysDlg.isOpen('backup') || applying) return;
+      const st = sysDlg.getState();
+      const pending = st && st.pending;
+      if (!pending || !pending.parsed) return;
+      applying = true;
+      applyImport(pending.parsed, pending.fileName)
+        .catch((err) => {
+          if (sysDlg.isOpen('backup')) sysDlg.setView('main');
+          report('导入失败', 'settings import', err);
+        })
+        .finally(() => {
+          applying = false;
+        });
+    }
   });
 
   // 文件选择器的 change 会冒泡到面板根，与字段控件的委托互不干扰（本件无 data-id/data-fkey）
@@ -445,18 +754,11 @@ export function wireControls(root) {
 }
 
 /**
- * 容器型字段的面板级事件委托（ranges/multiopts/minerules/farmrules/huntlist/…）、登出与战斗模式总开关的绑定。
+ * 容器型字段的面板级事件委托（ranges/multiopts/minerules/farmrules/huntlist/…）与战斗模式总开关的绑定。
  * 这些挂在面板根上，卡体重建不影响委托生效，故无需随卡重新装配。
  * @param {Element} panel 面板根元素
  */
 function wireContainerFields(panel) {
-  panel.querySelector('#pc-logout').addEventListener('click', () => {
-    // 破坏性动作（退出账号、停全部自动化）先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm（键盘可达、阻断）
-    if (window.confirm('确认登出 / 换号？将退出当前账号返回登录界面，所有自动化随之停止。')) {
-      session.logout(); // 游戏登出（PlatformCore 符号收口于 core/game-api.js 防腐层）
-    }
-  });
-
   // 容器型字段的公共解析（boxTarget / idxOf）已随 T1~T3 迁移退役：各类型 module 自持 listOf / rowIdx / resolveRow
   // （镜像同一 data-id/data-fkey + data-idx schema），dispatcher 统一走 closest('[data-fkey]') 反查，不再需要旧解析器对。
 

@@ -11,15 +11,16 @@ import { getTypeModule } from './field-types/index.js';
  * @param {string} chkHTML checkbox 片段
  * @param {boolean} expandable 是否可展开（否则箭头隐藏）
  * @param {string} [extraHTML] 标题与 checkbox 之间的行内按钮片段（如「唤出」，事件由 wire.js 委托绑定）
+ * @param {boolean} [open] 卡片是否默认展开（右栏功能设置区默认展开，不再需要二次点开）
  * @returns {string}
  */
-export function cardHead(label, chkHTML, expandable, extraHTML) {
+export function cardHead(label, chkHTML, expandable, extraHTML, open) {
   const title =
     `<span class="pc-chev${expandable ? '' : ' invisible'}">▶</span>` +
     `<span class="pc-sec-title">${label}</span>`;
   // 可展开卡片的标题做成真实 button（键盘 Enter/Space 可折叠）；checkbox 作为兄弟节点不被包进按钮（交互元素不得嵌套）
   const toggle = expandable
-    ? `<button type="button" class="pc-sec-toggle" aria-expanded="false">${title}</button>`
+    ? `<button type="button" class="pc-sec-toggle" aria-expanded="${open ? 'true' : 'false'}">${title}</button>`
     : title;
   return `<div class="pc-sec-head">${toggle}${extraHTML || ''}${chkHTML}</div>`;
 }

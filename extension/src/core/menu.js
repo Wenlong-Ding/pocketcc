@@ -17,6 +17,7 @@
  * @property {string} id 节点 id（类别/组/功能）
  * @property {string} kind 节点类型：category | group | feature | hotkeys
  * @property {string} [label] 展示标签（category/group 自带；feature 为面板标签覆写）
+ * @property {string} [icon] 类别的侧栏图标（内联 SVG 字符串，panel 侧栏渲染用）
  * @property {MenuNode[]} [children] 子节点（category -> 卡片，group -> 子项）
  * @property {boolean} [showFields] feature 为真时面板渲染 descriptor 的详细字段
  * @property {boolean} [inlineStatus] 组内子项为真时，把 descriptor 第一个 type:'text' 字段的 get()
@@ -50,6 +51,7 @@ export const MENU = [
     id: 'player',
     kind: 'category',
     label: CATEGORIES.player,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c.7-3.9 3.8-6 7.5-6s6.8 2.1 7.5 6"/></svg>',
     children: [
       // 玩家个人日常：只出 checkbox 的周期型玩法归基础设置组；需要可调参数与独立开关的抽为与本组平级的 feature 卡片
       {
@@ -101,6 +103,7 @@ export const MENU = [
     id: 'alliance',
     kind: 'category',
     label: CATEGORIES.alliance,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 2.8v5.1c0 4.3-2.8 7.9-7 9.6-4.2-1.7-7-5.3-7-9.6V5.8z"/></svg>',
     children: [
       // 联盟协作日常：只出 checkbox 的捐献/助力类归基础设置组；带独立参数的抽为平级 feature 卡片
       {
@@ -127,6 +130,7 @@ export const MENU = [
     id: 'activity',
     kind: 'category',
     label: CATEGORIES.activity,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4"/><path d="M6 4h12l-2.6 4L18 12H6"/></svg>',
     children: [
       // 活动玩法：定时开窗与拾取/夺宝类玩法归此；只出 checkbox 的收进基础设置组，带独立参数的抽为平级 feature 卡片
       {
@@ -167,6 +171,7 @@ export const MENU = [
     id: 'cq26',
     kind: 'category',
     label: CATEGORIES.cq26,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M4.2 7.5l15.6 9"/><path d="M19.8 7.5l-15.6 9"/></svg>',
     gate: 'cq26Open', // 赛季活动：未开启（含符号投影不可得）时整个 TAB 不可点，与 cq26 各 feat 的活动闸同口径
     children: [
       // CQ26 玩法：无可调参数、只出开关的四项收进基础设置组（组内子项 inlineStatus 将只读状态值内联到开关行）；
@@ -198,6 +203,7 @@ export const MENU = [
     id: 'battle',
     kind: 'category',
     label: CATEGORIES.battle,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4.5l11 11"/><path d="M19.5 4.5l-11 11"/><path d="M4.5 19.5l3.2-3.2"/><path d="M19.5 19.5l-3.2-3.2"/></svg>',
     children: [
       // 快捷战斗：除总开关外还有「城皮切换」区段（两张皮 + 待机档），需详细参数区才能渲染并落盘
       { id: 'quickAttack', kind: 'feature', label: '快捷战斗', showFields: true },
@@ -212,6 +218,7 @@ export const MENU = [
     id: 'system',
     kind: 'category',
     label: CATEGORIES.system,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.9 5.9l2.1 2.1M16 16l2.1 2.1M18.1 5.9L16 8M8 16l-2.1 2.1"/></svg>',
     children: [
       { id: 'chatWindow', kind: 'feature', label: '聊天窗口', showFields: true },
       { id: 'globalMap', kind: 'feature', label: '全局地图', showFields: true },

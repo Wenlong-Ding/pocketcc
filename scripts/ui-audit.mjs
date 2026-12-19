@@ -85,12 +85,17 @@ function panelHTML(fx) {
     ? fx.html
     : '<div class="pc-sec open"><div class="pc-sec-head"><span class="pc-chev">▶</span>' +
       '<span class="pc-sec-title">字段</span></div><div class="pc-sec-body">' + fx.html + '</div></div>';
-  return '<div class="pc-panel" style="position:static;max-height:none">' +
-    '<div class="pc-tabs"><div class="pc-tabscroll"><div class="pc-tabbar">' +
-    '<button class="pc-tab active">日常</button><button class="pc-tab">战斗</button>' +
-    '<button class="pc-tab">地图</button></div></div>' +
-    '<div class="pc-tabpanes"><div class="pc-pane" style="max-height:none">' + inner +
-    '</div></div></div></div>';
+  return '<div class="pc-panel" style="position:static;max-height:none;height:auto">' +
+    '<div class="pc-body" style="min-height:0">' +
+    '<aside class="pc-side"><nav class="pc-tree">' +
+    '<button class="pc-cathead active" aria-expanded="true">日常</button>' +
+    '<div class="pc-catlist"><button class="pc-leaf active">基础设置</button></div>' +
+    '<button class="pc-cathead" aria-expanded="false">战斗</button>' +
+    '<button class="pc-cathead" aria-expanded="false">地图</button>' +
+    '</nav></aside>' +
+    '<main class="pc-main"><div class="pc-panes"><div class="pc-pane" style="max-height:none">' +
+    inner +
+    '</div></div></main></div></div>';
 }
 
 /** 单个夹具的宽度体检：返回失败项与告警项 */
