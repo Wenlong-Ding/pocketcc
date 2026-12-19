@@ -18,6 +18,7 @@ import {
   HELPER_EXCLUDE_SKILLS,
   SKILL_PROPHET,
   SKILL_LUCKY,
+  SKILL_SAME_ROUND_REPEATABLE,
   ROUND_MAX,
 } from '../constants.js';
 import { chooseByPool, skillGroupRep, skillName } from '../skills.js';
@@ -48,6 +49,23 @@ export async function handle(ctx) {
   await ctx.ensureBackpack();
   if (ctx.backpackCount(SKILL_PROPHET) + ctx.round > ROUND_MAX) exclude.push(SKILL_PROPHET);
   if (ctx.backpackCount(SKILL_LUCKY) + ctx.round > ROUND_MAX) exclude.push(SKILL_LUCKY);
+  // ③b 非可重复科技重复/溢出剪枝：候选会加入第 held+1 张，若超过剩余窗口容量（r<10: ROUND_MAX-round；r10 仍留 1 次终局/返程位）
+  //   则剪掉，避免如 D 场 r9 已持 2:1 仍选候选 2 → r10 pending 2 阻塞残留；10/26 同回合可重复不剪，9/18 沿用上方既有判据。
+  var dupPruned = [];
+  var capacity = Math.max(1, ROUND_MAX - ctx.round);
+  for (var qi = 0; qi < candidates.length; qi++) {
+    var qid = candidates[qi];
+    if (qid === SKILL_PROPHET || qid === SKILL_LUCKY) continue;
+    if (SKILL_SAME_ROUND_REPEATABLE.indexOf(qid) >= 0) continue;
+    if (exclude.indexOf(qid) >= 0) continue;
+    var heldQ = ctx.backpackCount(qid);
+    var occupiedQ = heldQ;
+    if (ctx.round >= ROUND_MAX) occupiedQ += ctx.pendingCount(qid) + (ctx.usedInRound(qid) ? 1 : 0);
+    if (occupiedQ + 1 > capacity) {
+      exclude.push(qid);
+      dupPruned.push(qid);
+    }
+  }
   // ③ 剪枝命中留痕（玩家反馈 r9 候选有幸运降临却没选）：幸运/先知就在候选位却因「持有+回合≥10」被剪时写明判据，
   //   使「池序让位」与「剪枝让位」可远程区分（此前 pickSkill 择位零日志，warn「背包没幸运」无从对上决策依据）
   for (var pi = 0; pi < exclude.length; pi++) {
@@ -62,6 +80,17 @@ export async function handle(ctx) {
         ROUND_MAX,
       );
     }
+  }
+  for (var di = 0; di < dupPruned.length; di++) {
+    var did = dupPruned[di];
+    log.info(
+      'pick-skill: pruned-duplicate/overflow round=%d candidate %s(%d) held %d + 1 > capacity %d (cannot digest extra copy in remaining window)',
+      ctx.round,
+      skillName(did),
+      did,
+      ctx.backpackCount(did),
+      capacity,
+    );
   }
   var pool = Array.isArray(ctx.cfg.skillPool) ? ctx.cfg.skillPool : [];
   // top-2 优先族代表 id（剔除被③剪枝的族——它们已不可选，不应因缺它而白刷）；池不足 2 族则有几个取几个。
@@ -103,15 +132,28 @@ export async function handle(ctx) {
     var slots = [];
     for (var i = 0; i < candidates.length; i++)
       if (exclude.indexOf(candidates[i]) < 0) slots.push(i + 1);
+    if (!slots.length) {
+      // 二级兜底：全被排除时优先选「非重复溢出」候选（即使因 helper/9/18 排除），避免无声随机选回重复科技；只有全为重复项才被迫任选并留痕
+      for (var si = 0; si < candidates.length; si++)
+        if (dupPruned.indexOf(candidates[si]) < 0) slots.push(si + 1);
+      if (!slots.length) {
+        log.info(
+          'pick-skill: all candidates pruned/duplicate round=%d candidates[%s] exclude[%s], forced random pick',
+          ctx.round,
+          candidates.join(','),
+          JSON.stringify(exclude),
+        );
+      }
+    }
     pos = slots.length
-      ? slots[Math.floor(Math.random() * slots.length)] // 一级：优先未排除位
-      : 1 + Math.floor(Math.random() * candidates.length); // 二级：全被排除，不留空
+      ? slots[Math.floor(Math.random() * slots.length)] // 一级：优先未排除位 / 二级：非重复候补
+      : 1 + Math.floor(Math.random() * candidates.length); // 二级：全为重复项，不留空
   }
   ctx.markDone(key);
   // 择位决策留痕：候选/池序/背包持有/排除集/命中位一次记全（每跑仅数次，info 不刷屏），
   //   回看即可判定「候选有幸运却没选」是池序在前（诱敌等先命中）还是被③剪枝
   log.info(
-    'pick-skill round=%d: candidates[%s]->pos=%d(%s) | pool=%j | held lucky%d/prophet%d | exclude%j',
+    'pick-skill round=%d: candidates[%s]->pos=%d(%s) | pool=%s | held lucky%d/prophet%d | exclude=%s',
     ctx.round,
     candidates.join(','),
     pos,

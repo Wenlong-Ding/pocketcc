@@ -479,7 +479,7 @@ function run(ctx) {
   });
   shipCycle.kick();
   log.info(
-    'started (mode=%s, bySession=%s, targetMembers=%d, gatherTimeout=%dmin, marchPresets=%j, beaconRefill=%s, skillPool=%j, luckyPool(rollDice)=%s, sessionModes=%j).',
+    'started (mode=%s, bySession=%s, targetMembers=%d, gatherTimeout=%dmin, marchPresets=%s, beaconRefill=%s, skillPool=%s, luckyPool(rollDice)=%s, sessionModes=%s).',
     modCfg.mode,
     modCfg.modeBySession ? 'on' : 'off',
     modCfg.targetMemberNum,

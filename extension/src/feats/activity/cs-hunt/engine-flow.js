@@ -79,6 +79,7 @@ import {
   SKILL_PROPHET,
   SKILL_PROTECT_REWARD,
   SKILL_REFRESH,
+  SKILL_SAME_ROUND_REPEATABLE,
   SKILL_SHIELD_BATTLE,
   SKILL_SHIELD_ROUND,
   SKILL_STEALTH,
@@ -216,8 +217,10 @@ export class FlowEngine {
   #personal = new Map();
   /** @type {Map<number,number>} 背包队伍技能 specId→持有张数（7550 teamSkillInfoList，仅队长可发） */
   #teamSkills = new Map();
-  /** @type {Set<number>} 生效中科技 specId（7550/7551 skillPendingEffectInfoList）——效果生效期间不重施同一科技（对齐游戏使用按钮对生效项置灰） */
-  #pending = new Set();
+  /** @type {Map<number,number>} 生效中科技 specId→数量（7550/7551 skillPendingEffectInfoList）——生效期间不重施同一科技；计数供次数盾判断已覆盖几张预警 */
+  #pending = new Map();
+  /** @type {Object<number,number>} 各科技 specId→最近一次成功使用的回合（同回合非可重复科技使用一次后拦截；白名单见 SKILL_SAME_ROUND_REPEATABLE） */
+  #sameRoundUsed = {};
   /** @type {boolean} 背包已拉过（每跑首次需要技能时拉一次，消耗后作废） */
   #backpackLoaded = false;
   /** @type {number} 连续读到空背包的次数（区分未就绪占位 ack vs 真·空背包：前 2 次空不固化、第 3 次认作真空） */
@@ -236,7 +239,7 @@ export class FlowEngine {
   #flushedRound = 0;
   /** @type {Object<number,number>} 科技族(type)→最近使用回合（#5 族级限窗本回合去重账本，借鉴竞对 sci） */
   #typeUseRound = {};
-  /** @type {{mine:object[],enemy:object[]}|null} 最近一次 7578 侦察结果缓存（RECON_MIN_MS 内复用，服务 #2 战力门控/#4 补武装/#2 定向急救） */
+  /** @type {{mine:object[],enemy:object[],mineOk:boolean,enemyOk:boolean}|null} 最近一次 7578 侦察结果缓存（RECON_MIN_MS 内复用，服务 #2 战力门控/#4 补武装/#2 定向急救） */
   #lastRecon = null;
   /** @type {number} 上次侦察时刻（毫秒，RECON_MIN_MS 节流） */
   #lastReconAt = 0;
@@ -642,6 +645,12 @@ export class FlowEngine {
       backpackCount: function (id) {
         return self.#backpackCount(id);
       },
+      pendingCount: function (id) {
+        return self.#pendingCount(id);
+      },
+      usedInRound: function (id) {
+        return self.#usedInRound(id);
+      },
       useSkill: function (id, label, opt) {
         return self.#useSkill(treasureId, id, label, opt);
       },
@@ -744,7 +753,7 @@ export class FlowEngine {
     if (this.#raidSize > 0 && Date.now() - this.#raidAt <= RAID_ACTIVE_MS) {
       var raidSize = this.#raidSize;
       var raidAgeMs = Date.now() - this.#raidAt;
-      await this.#ensureBackpack();
+      await this.#ensureBackpack(true);
       await this.#protectBestReward(treasureId, round); // #1：安全锁定(17) group2 个人技，主跑各保各的贵重奖励
       // 用户口径 2026-10-24：收到来袭预警即立即按 DEFENSE_PRIORITY 保命，删除旧 #enemyOverwhelms「敌强才防」战力门控
       //   （旧门控会把弱敌预警也吞掉、延误自保）；自保技皆 group=1 队长专属，非队长由 #canSpend 天然拦，故保留 isLeader 闸。
@@ -752,46 +761,66 @@ export class FlowEngine {
         // 用户口径 2026-10-25（实录报文实证：第三跑 round3）：
         //   毫发无伤(26)=次数盾——每道预警烧一张，不拦同回合再消耗，生效中(#pending，命中即解除重武装)与无持有才是闸；
         //   铜墙铁壁(2)=回合盾——盾生效期间不再施，其余同旧口径；同回合已有任一「来袭保命」记账则增益不再叠烧。
-        var shieldPending =
-          this.#pending.has(SKILL_SHIELD_ROUND) || this.#pending.has(SKILL_SHIELD_BATTLE);
-        var spentDef = false;
-        for (var i = 0; i < DEFENSE_PRIORITY.length; i++) {
-          var id = DEFENSE_PRIORITY[i];
-          var dk = round + ':def:' + id;
-          var isCountShield = id === SKILL_SHIELD_BATTLE;
-          if (isCountShield) {
-            // 次数盾：只认「持有>0」（#canUse，不走 #usable 的生效中拦截——用户口径「几次预警用几次」，盾在生效中
-            //   又来预警说明新攻势在路上，须再垫一张；旧 :def: 记账与族级限窗把它压成一回合一张，
-            //   致后续预警 falls through 连环改烧回合盾/增益）
-            if (!this.#canUse(id)) continue;
-          } else {
-            if (id === SKILL_SHIELD_ROUND && shieldPending) continue; // 回合盾生效期间不再施（用户口径：一轮有一个在生效就够）
-            if (!this.#canSpend(id) || this.#done.has(dk)) continue; // #canSpend = #usable + #5 族级限窗去重
-          }
-          this.#done.add(dk);
-          var defOk = await this.#useSkill(treasureId, id, 'raid-defense');
-          // 每次消耗留 info（真机验证点①：无战力门控后是否对弱敌过烧）：记本波来袭规模/预警龄与择用技及受理结果
-          log.info(
-            'raid-defense: %s %s(%d). round=%d raidSize=%d warnAge=%dms%s',
-            defOk ? 'consumed' : 'consume rejected',
-            skillName(id),
-            id,
-            round,
-            raidSize,
-            raidAgeMs,
-            isCountShield ? ' (count-shield: one per warning)' : '',
-          );
-          spentDef = true;
-          break;
-        }
-        if (!spentDef)
+        // 已覆盖判定：回合盾在生效，或次数盾 pending 张数已 ≥ 本波来袭规模 → 不再消耗任何自保/增益（尤其不能改烧 1/27 增益兜底）。
+        var pendingRound = this.#pendingCount(SKILL_SHIELD_ROUND);
+        var pendingCount = this.#pendingCount(SKILL_SHIELD_BATTLE);
+        if (pendingRound > 0 || pendingCount >= raidSize) {
           log.debug(
-            'raid-defense: no usable self-protection skill. round=%d raidSize=%d (all not-held / in effect / already spent this round)',
-            round,
+            'raid-defense: already covered (roundShield=%d countShield=%d >= raidSize=%d), skip burning. round=%d',
+            pendingRound,
+            pendingCount,
             raidSize,
+            round,
           );
+          this.#raidSize = 0;
+          if (round !== ROUND_MAX) return;
+        } else {
+          var shieldPending = pendingRound > 0;
+          var spentDef = false;
+          for (var i = 0; i < DEFENSE_PRIORITY.length; i++) {
+            var id = DEFENSE_PRIORITY[i];
+            var dk = round + ':def:' + id;
+            var isCountShield = id === SKILL_SHIELD_BATTLE;
+            if (isCountShield) {
+              // 次数盾：只认「持有>0」（#canUse，不拦截同回合重复——用户口径「几次预警用几次」，盾在生效中
+              //   又来预警说明新攻势在路上，须再垫一张；旧 :def: 记账与族级限窗把它压成一回合一张，
+              //   致后续预警 falls through 连环改烧回合盾/增益）
+              if (!this.#canUse(id)) continue;
+            } else {
+              if (id === SKILL_SHIELD_ROUND && shieldPending) continue; // 回合盾生效期间不再施（用户口径：一轮有一个在生效就够）
+              if (
+                !this.#canSpend(id) ||
+                (SKILL_SAME_ROUND_REPEATABLE.indexOf(id) < 0 && this.#done.has(dk))
+              )
+                continue; // #canSpend = #usable + #5 族级限窗去重；同回合可重复科技不受 :def: 尝试键阻塞
+            }
+            this.#done.add(dk);
+            var defOk = await this.#useSkill(treasureId, id, 'raid-defense');
+            // 每次消耗留 info（真机验证点①：无战力门控后是否对弱敌过烧）：记本波来袭规模/预警龄与择用技及受理结果
+            log.info(
+              'raid-defense: %s %s(%d). round=%d raidSize=%d warnAge=%dms%s',
+              defOk ? 'consumed' : 'consume rejected',
+              skillName(id),
+              id,
+              round,
+              raidSize,
+              raidAgeMs,
+              isCountShield ? ' (count-shield: one per warning)' : '',
+            );
+            spentDef = true;
+            break;
+          }
+          if (!spentDef)
+            log.debug(
+              'raid-defense: no usable self-protection skill. round=%d raidSize=%d (all not-held / in effect / already spent this round)',
+              round,
+              raidSize,
+            );
+          this.#raidSize = 0; // 本波已处置，等下一次 21383/侦察再武装
+        }
+      } else {
+        this.#raidSize = 0; // 非队长：本波已处置，等下一次 21383/侦察再武装
       }
-      this.#raidSize = 0; // 本波已处置，等下一次 21383/侦察再武装
       // 末回合不 return（借鉴竞对 clearAllSkills 与保命路并行不互斥）：保命拍不再挤占清空进度，同拍继续往下串行清空
       if (round !== ROUND_MAX) return;
     }
@@ -811,42 +840,68 @@ export class FlowEngine {
       for (var j = 0; j < pool.length; j++) {
         var sid = pool[j];
         var fk = round + ':flush:' + sid;
-        if (!this.#usable(sid) || this.#done.has(fk)) continue;
-        this.#done.add(fk);
-        // 完美镜像(22) 置顶项须带 `param:copySkillSpecId` 才被服务器受理（协议实证见 #explorationSkills 正路，
-        // 竞对 clearAllSkills 同律）；无 param 的裸 7551{22} 是畸形包。择目标与转场同策略：
-        //   严格只复制先知(9)，先知溢出（持有>剩余窗）转幸运(18)；皆不可用则记键跳过、继续清池内下一技（不卡死清空）。
-        var flushOpt = null;
-        if (sid === SKILL_COPY) {
-          var fCopyable = this.#copyableSet();
-          var fTarget = chooseCopyTarget({ copyable: fCopyable });
-          if (fTarget === SKILL_PROPHET && this.#backpackCount(SKILL_PROPHET) + round > ROUND_MAX)
-            fTarget = fCopyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0;
-          if (!fTarget) {
-            log.debug(
-              'last-round-flush: mirror has no copy target, skipped (continue flushing rest). round=%d',
-              round,
-            );
-            continue;
+        // 同回合可重复科技（10/26）在末回合允许连发清空多张；其余每回合至多一次由 #usable 同回合闸拦截
+        var repeatable = SKILL_SAME_ROUND_REPEATABLE.indexOf(sid) >= 0;
+        var maxUses = repeatable ? Math.max(this.#backpackCount(sid), 1) : 1;
+        for (var u = 0; u < maxUses; u++) {
+          if (u === 0 && this.#done.has(fk)) break;
+          if (!this.#usable(sid)) break;
+          if (u === 0) this.#done.add(fk);
+          // 完美镜像(22) 置顶项须带 `param:copySkillSpecId` 才被服务器受理（协议实证见 #explorationSkills 正路，
+          // 竞对 clearAllSkills 同律）；无 param 的裸 7551{22} 是畸形包。择目标与转场同策略：
+          //   严格只复制先知(9)，先知溢出（持有>剩余窗）转幸运(18)；皆不可用则记键跳过、继续清池内下一技（不卡死清空）。
+          var flushOpt = null;
+          if (sid === SKILL_COPY) {
+            var fCopyable = this.#copyableSet();
+            var fTarget = chooseCopyTarget({ copyable: fCopyable });
+            if (fTarget === SKILL_PROPHET && this.#backpackCount(SKILL_PROPHET) + round > ROUND_MAX)
+              fTarget = fCopyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0;
+            if (!fTarget) {
+              log.debug(
+                'last-round-flush: mirror has no copy target, skipped (continue flushing rest). round=%d',
+                round,
+              );
+              break;
+            }
+            flushOpt = { param: JSON.stringify({ copySkillSpecId: fTarget }) };
           }
-          flushOpt = { param: JSON.stringify({ copySkillSpecId: fTarget }) };
+          var beforeCount = repeatable ? this.#backpackCount(sid) : 0;
+          var flushOk = await this.#useSkill(treasureId, sid, 'last-round-flush', flushOpt);
+          // 每次清空留 info（真机验证点③：回合盾铜墙铁壁是否在末回合被用掉）：记所用技与池剩
+          log.info(
+            'last-round-flush: %s %s(%d). round=%d poolLeft=%d%s',
+            flushOk ? 'used' : 'use rejected',
+            skillName(sid),
+            sid,
+            round,
+            pool.length - j - 1,
+            sid === SKILL_COPY
+              ? ' copyTarget=' +
+                  skillName(flushOpt ? JSON.parse(flushOpt.param).copySkillSpecId : 0)
+              : '',
+          );
+          if (sid === SKILL_COPY && !flushOk) this.#done.delete(fk); // 镜像被拒 → 回退幂等键，相位切换后（如 EVENT→FIGHT）可重试，不至整局卡死
+          if (!flushOk) break;
+          flushedOne = true; // 不 break：同拍继续串行清池内下一技（生效中/已用项照常 skip，等下拍自然重试）
+          if (!repeatable) break;
+          if (this.#backpackCount(sid) >= beforeCount) break; // 无内嵌背包权威回写时本轮至多一发，防空转
         }
-        var flushOk = await this.#useSkill(treasureId, sid, 'last-round-flush', flushOpt);
-        // 每次清空留 info（真机验证点③：回合盾铜墙铁壁是否在末回合被用掉）：记所用技与池剩
-        log.info(
-          'last-round-flush: %s %s(%d). round=%d poolLeft=%d%s',
-          flushOk ? 'used' : 'use rejected',
-          skillName(sid),
-          sid,
-          round,
-          pool.length - j - 1,
-          sid === SKILL_COPY
-            ? ' copyTarget=' + skillName(flushOpt ? JSON.parse(flushOpt.param).copySkillSpecId : 0)
-            : '',
-        );
-        if (sid === SKILL_COPY && !flushOk) this.#done.delete(fk); // 镜像被拒 → 回退幂等键，相位切换后（如 EVENT→FIGHT）可重试，不至整局卡死
-        flushedOne = true; // 不 break：同拍继续串行清池内下一技（生效中/已用项照常 skip，等下拍自然重试）
       }
+      var leftParts = [];
+      for (var lj = 0; lj < pool.length; lj++) {
+        var lid = pool[lj];
+        var lcnt = this.#backpackCount(lid);
+        if (lcnt > 0) {
+          var why = this.#pendingCount(lid) > 0 ? 'pending' : 'same-round-once';
+          leftParts.push(skillName(lid) + '(' + lid + ')x' + lcnt + ':' + why);
+        }
+      }
+      if (leftParts.length)
+        log.info(
+          'last-round-flush: leftover after same-round/pending guard: round=%d %s',
+          round,
+          leftParts.join(', '),
+        );
       if (!flushedOne) this.#flushedRound = round; // 池空或全部不可用→本回合清空收口（后续拍不再重扫）
     }
     // 3) 族级溢出「不带出」提前烧（借鉴竞对 initRoundFight）：非末回合 FIGHT 相位，闪现/百战/铁壁/幸运
@@ -906,6 +961,13 @@ export class FlowEngine {
     if (!(myMax > 0)) return false; // 我方战力未知 → 不提前烧防御技（保守）
     var marches = await host.worldMarches(tx, ty, Number(tInfo.sid));
     if (!marches || !marches.length) return false;
+    var incomingCount = 0;
+    for (var ci = 0; ci < marches.length; ci++) {
+      var cm = marches[ci] || {};
+      if (Number(cm.marchType) !== 138 || Number(cm.state) !== 1) continue;
+      var ct = cm.target || {};
+      if (Number(ct.tx) === tx && Number(ct.ty) === ty) incomingCount++;
+    }
     var nowMs = csHunt.serverMs();
     for (var i = 0; i < marches.length; i++) {
       var m = marches[i] || {};
@@ -928,17 +990,32 @@ export class FlowEngine {
       var primary = isFinite(eta) && eta < WARN_ETA_MS ? SKILL_STEALTH : SKILL_FLASH;
       var secondary = primary === SKILL_STEALTH ? SKILL_FLASH : SKILL_STEALTH;
       var order = [primary, secondary, SKILL_SHIELD_BATTLE, SKILL_SHIELD_ROUND];
-      await this.#ensureBackpack();
+      await this.#ensureBackpack(true); // 强敌到来强制刷新 7550，避免陈旧/空缓存漏判已持有防御技
+      var pendingRound = this.#pendingCount(SKILL_SHIELD_ROUND);
+      var pendingCount = this.#pendingCount(SKILL_SHIELD_BATTLE);
+      if (pendingRound > 0 || pendingCount >= Math.max(incomingCount, 1)) {
+        log.debug(
+          'warn-defense: already covered (roundShield=%d countShield=%d incoming=%d), skip burning. round=%d enemyUid=%s enemyPower=%s myMax=%s',
+          pendingRound,
+          pendingCount,
+          incomingCount,
+          round,
+          eUid,
+          ePow,
+          myMax,
+        );
+        return false;
+      }
       for (var j = 0; j < order.length; j++) {
         var id = order[j];
         var dk = round + ':warn:' + id;
-        if (this.#done.has(dk)) continue;
+        if (SKILL_SAME_ROUND_REPEATABLE.indexOf(id) < 0 && this.#done.has(dk)) continue;
         // 次数盾 26 只看持有>0（#canUse，同来袭保命口径）；其余走 #canSpend（持有+非生效中+族级限窗）
         if (id === SKILL_SHIELD_BATTLE ? !this.#canUse(id) : !this.#canSpend(id)) continue;
         this.#done.add(dk);
         var ok = await this.#useSkill(treasureId, id, 'warn-defense');
         log.info(
-          'warn-defense: %s %s(%d). round=%d enemyUid=%s enemyPower=%d myMax=%d ETA=%s',
+          'warn-defense: %s %s(%d). round=%d enemyUid=%s enemyPower=%s myMax=%s ETA=%s',
           ok ? 'used' : 'use rejected',
           skillName(id),
           id,
@@ -1015,24 +1092,30 @@ export class FlowEngine {
 
   /**
    * 主动侦察行军军情（#2/#4 底座，借鉴竞对 7578 双查）：type1=我方（战力/伤兵齐备）、type2=来袭方。
-   *   RECON_MIN_MS 内复用缓存，防每拍刷屏。失败/缺字段按空数组降级，交由调用方 fail-safe。
+   *   RECON_MIN_MS 内复用缓存，防每拍刷屏。保留 ok 标记以区分「侦察失败/缺应答」与「侦察成功但列表为空」。
    * @param {string|number} treasureId 本跑 id
-   * @returns {Promise<{mine:object[],enemy:object[]}>}
+   * @returns {Promise<{mine:object[],enemy:object[],mineOk:boolean,enemyOk:boolean}>}
    */
   async #reconMarches(treasureId) {
     if (this.#lastRecon && Date.now() - this.#lastReconAt < RECON_MIN_MS) return this.#lastRecon;
-    var mine = await this.#queryMarch(treasureId, 1);
-    var enemy = await this.#queryMarch(treasureId, 2);
-    this.#lastRecon = { mine: mine, enemy: enemy };
+    var mineR = await this.#queryMarch(treasureId, 1);
+    var enemyR = await this.#queryMarch(treasureId, 2);
+    this.#lastRecon = {
+      mine: mineR.list,
+      enemy: enemyR.list,
+      mineOk: mineR.ok,
+      enemyOk: enemyR.ok,
+    };
     this.#lastReconAt = Date.now();
     return this.#lastRecon;
   }
 
   /**
-   * 单侧 7578 查询（#reconMarches 子步）：取 `crossTreasureGetMarchInfos.marchInfos[]`，缺省回空数组。
+   * 单侧 7578 查询（#reconMarches 子步）：取 `crossTreasureGetMarchInfos.marchInfos[]`；
+   *   ok=false 表示应答缺失/畸形（区别于成功应答但 marchInfos 为空）。
    * @param {string|number} treasureId 本跑 id
    * @param {number} type 1=我方、2=来袭方
-   * @returns {Promise<object[]>}
+   * @returns {Promise<{ok:boolean,list:object[]}>}
    */
   async #queryMarch(treasureId, type) {
     var ret = await this.#host.sendPB(
@@ -1041,14 +1124,15 @@ export class FlowEngine {
       'march-intel',
     );
     var ack = ret && ret.payload ? ret.payload[REQ_MARCH_FIELD] : null;
-    return ack && Array.isArray(ack.marchInfos) ? ack.marchInfos : [];
+    if (!ack || !Array.isArray(ack.marchInfos)) return { ok: false, list: [] };
+    return { ok: true, list: ack.marchInfos };
   }
 
   /**
    * 定向急救目标（#2，借鉴竞对按战损择人）：我方（type1）armyPower<maxArmyPower 且缺口最大者的 uid。
-   *   无伤兵/数据缺失回退 ''（调用方据此不带 tarUid、由服务器自决，与原生 7551{27} 一致）。
+   *   返回 known=false 表示侦察失败/数据缺失（调用方 fail-open 不带 tarUid）；known=true 且 uid='' 表示侦察成功但无伤兵（不发急救，避免白烧）。
    * @param {string|number} treasureId 本跑 id
-   * @returns {Promise<string>} 最伤者 uid（字符串），无则 ''
+   * @returns {Promise<{uid:string,gap:number,known:boolean}>}
    */
   async #mostDamagedUid(treasureId) {
     var rec = await this.#reconMarches(treasureId);
@@ -1064,7 +1148,7 @@ export class FlowEngine {
         bestUid = uidToStr(m.uid);
       }
     }
-    return bestGap > 0 ? bestUid : '';
+    return { uid: bestGap > 0 ? bestUid : '', gap: bestGap, known: !!rec.mineOk };
   }
 
   /**
@@ -1072,11 +1156,11 @@ export class FlowEngine {
    *   **前提闸一：本回合须真被真人掠袭过（#raidRounds.has(round)）**——实证 FIGHT 是每回合必经的结算相位（无任何 21383 掠袭也逐回合推 fightWin 0→3），
    *     若只判 status=FIGHT 会每回合白烧一发急救 + 提前耗光增益，违背用户口径「无人受伤不治疗」。
    * **前提闸二（③ 敌强门控，借鉴竞对 roundFight）：掠袭回合内再按 7578 双查战力分流**——
-   *     敌「最弱在途军的满员战力×FIGHT_RATIO_HEAVY > 我方最强在途军的现员战力」→ 整队被碾压，先垫一张毫发无伤(26)（每回合一次、烧成即收手）；
+   *     敌「最弱在途军的满员战力×FIGHT_RATIO_HEAVY > 我方最强在途军的现员战力」→ 整队被碾压，按来袭规模补垫毫发无伤(26)（pending 张数 < 来袭数则下拍续补，烧成即收手）；
    *     仍不达 ×FIGHT_RATIO_LIGHT → 弱敌掠袭，急救/增益不烧留给强敌波。侦察数据缺失（敌或我空）fail-open 保留无条件烧。
    *     注：此闸只管**消耗路**（急救/增益/垫盾），不碰「预警即保命」自保路（用户口径 2026-10-24 保命无战力门控）。
    *   ① 火线急救(27)（group=1 队长技）——**按战损定向施治（#2，借鉴竞对）**：7578 type1 我方 armyPower<maxArmyPower 取缺口最大者 uid 传 tarUid（`#mostDamagedUid`）；
-   *     侦察失败/无伤兵数据时回退不带 tarUid、由服务器自决（与原生 7551{27} tarUid=0 一致，实录报文实证）；
+   *     侦察成功但无伤兵 → 跳过不发（避免白烧）；侦察失败/数据缺失 → fail-open 不带 tarUid 交服务器自决（与原生 7551{27} tarUid=0 一致，实录报文实证）；
    *   ② 战中增益族即用（C）——百战不倒/固定增强/战场变换/诱敌来袭按 FIGHT_BUFF_SKILLS 优先级逐个用，每 (round,specId) 一次性，且经 #canSpend 族级限窗去重。
    * @param {string|number} treasureId 本跑 id
    * @param {number} round 当前回合
@@ -1092,32 +1176,49 @@ export class FlowEngine {
     if (fi && fi.fightWin != null && Number(fi.fightWin) !== 0) return;
     await this.#ensureBackpack();
     // ③ 敌强门控（借鉴竞对 roundFight）：7578 双查比对军力后决定消耗动作——
-    //   敌最弱在途军的满员战力(eCap)×1.3 > 我方最强在途军的现员战力(mPow) → 整队被碾压：先垫一张毫发无伤(26)（竞对 useSkill(16) 同位）；
+    //   敌最弱在途军的满员战力(eCap)×1.3 > 我方最强在途军的现员战力(mPow) → 整队被碾压：按来袭规模补垫毫发无伤(26)（竞对 useSkill(16) 同位）；
     //   不达 ×1.5 → 弱敌掠袭，急救/增益一张不烧（留给强敌波）。数据缺失（敌或我任一为空）fail-open 保留旧无条件行为。
     //   竞对口径逐字采用：敌侧取 armyPower 最小者的 maxArmyPower（保守判据：连敌最弱队的满员都压过我方最强，才算碾压）。
     var recF = await this.#reconMarches(treasureId);
     if (recF.enemy.length && recF.mine.length) {
+      // 敌侧 type2 常缺 armyPower（仅有 maxArmyPower）：排序/比较均 armyPower 优先回退 maxArmyPower，避免全 0 任意取
+      var enemyPow = function (x) {
+        return toNum(x && x.armyPower) || toNum(x && x.maxArmyPower);
+      };
+      var minePow = function (x) {
+        return toNum(x && x.armyPower) || toNum(x && x.maxArmyPower);
+      };
       var eWk = recF.enemy.slice().sort(function (a, b) {
-        return toNum(a.armyPower) - toNum(b.armyPower);
+        return enemyPow(a) - enemyPow(b);
       })[0];
       var mTop = recF.mine.slice().sort(function (a, b) {
-        return toNum(b.armyPower) - toNum(a.armyPower);
+        return minePow(b) - minePow(a);
       })[0];
-      var eCap = toNum(eWk && eWk.maxArmyPower);
-      var mPow = toNum(mTop && mTop.armyPower);
-      if (eCap * FIGHT_RATIO_HEAVY > mPow && this.#canUse(SKILL_SHIELD_BATTLE)) {
-        var fsk = round + ':fshield';
+      var eCap = toNum(eWk && eWk.maxArmyPower) || toNum(eWk && eWk.armyPower);
+      var mPow = toNum(mTop && mTop.armyPower) || toNum(mTop && mTop.maxArmyPower);
+      // 次数盾 26 按来袭规模补足：pendingCountShield >= needShields 视为已覆盖，避免重复垫盾；
+      // 尝试键按当前 pending 张数分槽，success 后内嵌背包更新计数，下拍可继续补下一张直到覆盖。
+      var pendingShields = this.#pendingCount(SKILL_SHIELD_BATTLE);
+      var needShields = Math.max(recF.enemy.length, this.#raidSize || 0, 1);
+      if (
+        eCap * FIGHT_RATIO_HEAVY > mPow &&
+        pendingShields < needShields &&
+        this.#canUse(SKILL_SHIELD_BATTLE)
+      ) {
+        var fsk = round + ':fshield:' + pendingShields;
         if (!this.#done.has(fsk)) {
           this.#done.add(fsk); // 尝试级记账：被拒不回退、同回合不逐拍循环撞被拒写（次数盾「每预警一张」另属保命路）
           var shOk = await this.#useSkill(treasureId, SKILL_SHIELD_BATTLE, 'raid-crush-shield');
           log.info(
-            'raid-crush-shield: %s unscathed-shield(26). round=%d enemyFull=%dx%s=%d > myMax=%d',
+            'raid-crush-shield: %s unscathed-shield(26). round=%d enemyFull=%sx%s=%s > myMax=%s enemyCount=%d pendingShield=%d',
             shOk ? 'burned' : 'burn rejected',
             round,
             eCap,
             FIGHT_RATIO_HEAVY,
             Math.round(eCap * FIGHT_RATIO_HEAVY),
             mPow,
+            needShields,
+            pendingShields,
           );
           if (shOk) {
             await this.#reloadBackpack();
@@ -1127,7 +1228,7 @@ export class FlowEngine {
       }
       if (!(eCap * FIGHT_RATIO_LIGHT > mPow)) {
         log.debug(
-          'enemy-strength gate: light-raid raid, saving aid/buff. round=%d enemyFull=%dx%s=%d <= myMax=%d',
+          'enemy-strength gate: light-raid raid, saving aid/buff. round=%d enemyFull=%sx%s=%s <= myMax=%s',
           round,
           eCap,
           FIGHT_RATIO_LIGHT,
@@ -1137,20 +1238,28 @@ export class FlowEngine {
         return;
       }
     }
-    // ① 火线急救：每回合一次，持且未生效即施治；能择到战损最重者则带 tarUid 定向施治，否则不带（服务器自决，与原生一致）
+    // ① 火线急救：每回合一次，持且未生效即施治；侦察成功且有伤兵→带 tarUid 定向；侦察成功但无伤兵→不发（避免白烧）；
+    //   侦察失败/数据缺失→fail-open 不带 tarUid 交服务器自决（与原生 7551{27} tarUid=0 一致）
     var aidk = round + ':aid';
     if (!this.#done.has(aidk) && this.#canSpend(SKILL_AID)) {
-      this.#done.add(aidk);
-      var healUid = await this.#mostDamagedUid(treasureId);
-      var aidOk = await this.#useSkill(
-        treasureId,
-        SKILL_AID,
-        'battle-aid',
-        healUid ? { tarUid: healUid } : undefined,
-      );
-      if (!aidOk) this.#done.delete(aidk);
-      await this.#reloadBackpack();
-      return;
+      var heal = await this.#mostDamagedUid(treasureId);
+      if (heal.known && !heal.uid) {
+        log.debug(
+          'battle-aid: recon ok and no damaged troop (gap=0), skip aid to avoid burning. round=%d',
+          round,
+        );
+      } else {
+        this.#done.add(aidk);
+        var aidOk = await this.#useSkill(
+          treasureId,
+          SKILL_AID,
+          'battle-aid',
+          heal.uid ? { tarUid: heal.uid } : undefined,
+        );
+        if (!aidOk) this.#done.delete(aidk);
+        await this.#reloadBackpack();
+        return;
+      }
     }
     // ② 增益即用：本拍无急救可用/已施治 → 增益族逐个（每拍一个）
     for (var i = 0; i < FIGHT_BUFF_SKILLS.length; i++) {
@@ -1189,7 +1298,7 @@ export class FlowEngine {
     if (!sb) return; // 拉取失败（ack 空/无 skillBackpack）→ 不落地、不清旧缓存，下一拍自然重试
     var personal = specIdCount(sb.personalSkillInfoList);
     var teamS = specIdCount(sb.teamSkillInfoList);
-    var pending = specIdSet(sb.skillPendingEffectInfoList);
+    var pending = specIdCount(sb.skillPendingEffectInfoList);
     // **空背包（三表皆空）多半是 OPEN 首帧/在途去重的未就绪占位 ack，非「玩家真的一无所有」**：连续前 2 次空不固化、保留旧缓存下拍重试，
     //   否则会把 load-once 缓存毒化成 #personal={} → 掷骰时 #canUse(幸运) 误判 false 漏用幸运（真机实录 round6：掷骰前一次 7550 返空 PERSONAL 被固化）
     if (personal.size === 0 && teamS.size === 0 && pending.size === 0 && this.#bpEmptyStreak < 2) {
@@ -1204,7 +1313,7 @@ export class FlowEngine {
    * 从已算好的三张表提交一份权威背包态并置已落地；顺带清「用后已新鲜」标记（本次是 7550 重拉，非 7551 内嵌回写）。
    * @param {Map<number,number>} personal 个人技能 specId→张数
    * @param {Map<number,number>} teamS 队伍技能 specId→张数
-   * @param {Set<number>} pending 生效中 specId
+   * @param {Map<number,number>} pending 生效中 specId→数量
    */
   #commitBackpack(personal, teamS, pending) {
     this.#personal = personal;
@@ -1238,13 +1347,37 @@ export class FlowEngine {
   }
 
   /**
-   * 自动策略路径的统一闸门：持有可用 **且** 该科技当前不在生效中列表（对齐游戏「生效中不重施、逐个用」
-   *   ——幸运下次奖励前只用一次、盾/隐身生效期间不叠同一效果）。scene 侧仍用 #canUse（纯持有），不受此闸影响。
+   * 该科技当前生效中数量（skillPendingEffectInfoList 可重复出现同 id，按张计数）。
+   * @param {number} id skillSpecId
+   * @returns {number}
+   */
+  #pendingCount(id) {
+    return this.#pending.get(id) || 0;
+  }
+
+  /**
+   * 该科技本回合是否已成功使用过（#sameRoundUsed 按 hunt.round 记账）。
+   * @param {number} id skillSpecId
+   * @returns {boolean}
+   */
+  #usedInRound(id) {
+    var r = Number(this.#hunt && this.#hunt.round) || 0;
+    return !!r && this.#sameRoundUsed[id] === r;
+  }
+
+  /**
+   * 自动策略路径的统一闸门：持有可用 **且** 该科技未处于生效中/未在本回合用过（对齐游戏「生效中不重施、逐个用」）。
+   *   同回合可重复白名单（10 动态隐形 / 26 毫发难伤次数盾）绕过 pending 与同回合 once 闸；
+   *   其余科技同回合成功用过一次后拦截（#sameRoundUsed），避免 2/11/27/1 等连发；scene 侧仍用 #canUse。
    * @param {number} id skillSpecId
    * @returns {boolean}
    */
   #usable(id) {
-    return this.#canUse(id) && !this.#pending.has(id);
+    if (!this.#canUse(id)) return false;
+    if (SKILL_SAME_ROUND_REPEATABLE.indexOf(id) >= 0) return true;
+    if (this.#pending.has(id)) return false;
+    if (this.#usedInRound(id)) return false;
+    return true;
   }
 
   /**
@@ -1285,15 +1418,16 @@ export class FlowEngine {
         this.#commitBackpack(
           specIdCount(sb.personalSkillInfoList),
           specIdCount(sb.teamSkillInfoList),
-          specIdSet(sb.skillPendingEffectInfoList),
+          specIdCount(sb.skillPendingEffectInfoList),
         );
         this.#bpFreshFromUse = true; // 紧随的 #reloadBackpack 可据此跳过 7550
       } else {
         this.#backpackLoaded = false; // 无内嵌背包 → 作废缓存，紧随的 #reloadBackpack 走 7550
-        this.#pending.add(id); // 乐观记入生效中，防陈旧持有态驱动幽灵重发
+        this.#pending.set(id, (this.#pending.get(id) || 0) + 1); // 乐观记入生效中（计数），防陈旧持有态驱动幽灵重发
       }
-      // #5 族级用量记账：成功用后记本回合（供 #canSpend 的限窗本回合去重闸，借鉴竞对 sci[type]=round）
+      // #5 族级用量记账 + 同回合 once 账本：成功用后记本回合（供 #canSpend 限窗与 #usable 同回合拦截）
       var rr = Number(this.#hunt && this.#hunt.round) || 0;
+      if (rr) this.#sameRoundUsed[id] = rr;
       var trow = SKILL_BY_ID[id];
       if (rr && trow && trow.type != null) this.#typeUseRound[trow.type] = rr;
     }
@@ -1502,6 +1636,7 @@ export class FlowEngine {
     this.#lastFightWake = 0;
     this.#flushedRound = 0;
     this.#typeUseRound = {};
+    this.#sameRoundUsed = {};
     this.#lastRecon = null;
     this.#lastReconAt = 0;
     this.#reconCheckedRounds.clear();
@@ -1627,22 +1762,6 @@ function specIdCount(arr) {
     }
   }
   return m;
-}
-
-/**
- * 技能列表 `[{skillSpecId}]` → Set<specId>（去重；用于 skillPendingEffectInfoList 生效集，只关心「有没有生效」）。
- * @param {*} arr 原始列表
- * @returns {Set<number>}
- */
-function specIdSet(arr) {
-  var s = new Set();
-  if (Array.isArray(arr)) {
-    for (var i = 0; i < arr.length; i++) {
-      var id = Number(arr[i] && arr[i].skillSpecId);
-      if (id) s.add(id);
-    }
-  }
-  return s;
 }
 
 /**

@@ -1446,7 +1446,7 @@ export class TeamEngine {
       if (this.#noArmyLoggedTeamId !== t.id) {
         this.#noArmyLoggedTeamId = t.id;
         log.info(
-          'presetPool %j has no dispatchable army, holding march, waiting return-home wake to re-dispatch',
+          'presetPool %s has no dispatchable army, holding march, waiting return-home wake to re-dispatch',
           cfg.presetPool || [],
         );
       }
