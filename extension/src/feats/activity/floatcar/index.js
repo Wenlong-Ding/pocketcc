@@ -100,6 +100,13 @@ const ERR_QUEUE_FULL = 'world_130516';
 const ERR_RATE_LIMIT = 'march_time_control_info001';
 
 /**
+ * @type {number} 单类花车每日可领取上限（日志进度展示用：今日领取 + 还可领取 = 此值）。
+ * 真机日志实证：2026-11-29 当日第 10 箱到账后 902 回 mysterioustriangle_10（今日剩余次数不足）；
+ * 协议无权威额度字段可读，故按实证值固定，服务器判满时还可领取仍由 capReachedOn 归零兜底。
+ */
+const FLOAT_DAILY_LIMIT = 10;
+
+/**
  * 花车活动配置表：DROP（投放/查询用）与 GET（派遣用）是**配对关系**，必须成对写死。
  * 源码里三组恰好都是 +1（256/257 芯片祝福、285/286 圣诞弹珠、287/288 新年弹珠），
  * 但那是命名约定不是推导依据，禁止写成 dropType + 1。
@@ -826,6 +833,22 @@ function isCapReached(floatId) {
 }
 
 /**
+ * 该花车类型今日领取进度（日志展示用）：今日领取取到账与已受理派遣的较大值，
+ * 还可领取=上限-今日领取；服务器已判该类型今日满则还可领取恒 0。
+ * 协议无权威日额度字段，上限取真机实证值 FLOAT_DAILY_LIMIT。
+ * @param {string} floatId 花车类型 id（未知传空串，今日领取回落到总到账）
+ * @returns {{today:number, remain:number}}
+ */
+function floatProgress(floatId) {
+  if (floatId && isCapReached(floatId)) return { today: FLOAT_DAILY_LIMIT, remain: 0 };
+  var arrive = dailyLedger.get(floatId ? 'arrive_' + floatId : 'arrive');
+  var sent = floatId ? dailyLedger.get('send_' + floatId) : 0;
+  var today = Math.max(arrive, sent);
+  var remain = Math.max(0, FLOAT_DAILY_LIMIT - today);
+  return { today: today, remain: remain };
+}
+
+/**
  * 记下"该类型今日已满"，并当场收掉同类型的全部在飞流程与待派项：
  * 上限是类型级的，再探下去每台车只会得到同一个拒绝，纯属空转。
  * 只动同类型——其他花车类型的上限各自独立
@@ -844,12 +867,15 @@ function markCapReached(flow, data) {
       closed++;
     }
   }
+  var prog = floatProgress(flow.floatId);
   log.info(
-    'float type daily pickup limit reached. float=%s;date=%s;resp=%s;why=%s;flows closed=%d;pending left=%d',
+    'float type daily pickup limit reached. float=%s;date=%s;resp=%s;why=%s;today=%d;remain=%d;flows closed=%d;pending left=%d',
     flow.floatId,
     todayStr(),
     respText(data),
     whyText(data),
+    prog.today,
+    prog.remain,
     closed,
     pendingPickups.length,
   );
@@ -937,11 +963,14 @@ function onLuckyBagPush(ev) {
     var floatId = marchFloat.get(marchId);
     var keys = floatId ? ['arrive', 'arrive_' + floatId] : ['arrive'];
     if (!dailyLedger.countOnce(marchId + '#' + ord, keys)) continue;
+    var prog = floatProgress(floatId || '');
     log.info(
-      'cmd 21653 lucky bag arrived. marchId=%s;num=%s;float=%s',
+      'cmd 21653 lucky bag arrived. marchId=%s;num=%s;float=%s;today=%d;remain=%d',
       marchId,
       ord,
       floatId || 'unknown',
+      prog.today,
+      prog.remain,
     );
   }
 }
@@ -1034,12 +1063,13 @@ async function onProbe(flow, payload) {
     if (res.key && !seenEmptyKeys.has(res.key)) {
       seenEmptyKeys.add(res.key);
       log.info(
-        'new 8852 empty reason. marchId=%s;period=%d;code=%d;resp=%s;why=%s',
+        'new 8852 empty reason. marchId=%s;period=%d;code=%d;resp=%s;why=%s;float=%s',
         flow.marchId,
         k,
         res.code,
         res.resp,
         res.why,
+        flow.floatId,
       );
     } else {
       log.debug('no box for this parade. marchId=%s;period=%d;code=%d', flow.marchId, k, res.code);
@@ -1347,9 +1377,10 @@ async function onPickup(item) {
     var raw = payloadOf(ret);
     var mi = (raw && (raw.marchInfo || (raw.data && raw.data.marchInfo) || raw)) || {};
     var hasId = mi.marchId != null;
+    var progOk = floatProgress(flow.floatId);
     // 埋点①：应答自带出发/到达时刻，返程两字段此刻必为 0（回城 push 合并后才有值，见 SlotModel 迭代打点）
     log.info(
-      'pick up march started. marchId=%s;x=%d;y=%d;code=%d;marchId64=%s;marchStart=%s;marchArrive=%s;retArrive=%s',
+      'pick up march started. marchId=%s;x=%d;y=%d;code=%d;marchId64=%s;marchStart=%s;marchArrive=%s;retArrive=%s;float=%s;today=%d;remain=%d',
       item.marchId,
       item.x,
       item.y,
@@ -1358,6 +1389,9 @@ async function onPickup(item) {
       mi.marchStartTime != null ? mi.marchStartTime : '-',
       mi.marchArrive != null ? mi.marchArrive : '-',
       mi.returnArriveTime != null ? mi.returnArriveTime : '0',
+      flow.floatId,
+      progOk.today,
+      progOk.remain,
     );
     if (!hasId) {
       // 应答形态与预期不符：吐一次原始结构，定位 marchId/回程时刻的真实路径（真机参数观测用）
@@ -1378,25 +1412,35 @@ async function onPickup(item) {
     if (accelEnabled && accelTargetSec > 0) {
       var arriveSec = +mi.marchArrive;
       if (arriveSec > 0) {
-        maybeAccelerate(String(mi.marchId), arriveSec, item.getType).catch(function (err) {
-          log.warn('speed up threw. marchId=%s', mi.marchId, err);
-        });
+        maybeAccelerate(String(mi.marchId), arriveSec, item.getType, flow.floatId).catch(
+          function (err) {
+            log.warn('speed up threw. marchId=%s', mi.marchId, err);
+          },
+        );
       }
     }
     return;
   }
 
   var errKey = rejectErrKey(ret.data);
+  var progRej = floatProgress(flow.floatId);
+  if (errKey === ERR_FLOAT_DAILY_LIMIT) {
+    progRej.today = FLOAT_DAILY_LIMIT;
+    progRej.remain = 0;
+  }
   // 服务器对成形领车请求的结构化拒绝（限流/目标被占/队满/日限额等）属预期业务态 → info；
   // 未知键首遇仍由下方 1051 的 warn 单独报警（新枚举发现机制），不丢信号。
   log.info(
-    'pick up march rejected. marchId=%s;x=%d;y=%d;code=%d;resp=%s;why=%s',
+    'pick up march rejected. marchId=%s;x=%d;y=%d;code=%d;resp=%s;why=%s;float=%s;today=%d;remain=%d',
     item.marchId,
     item.x,
     item.y,
     ret.code,
     respText(ret.data),
     whyText(ret.data),
+    flow.floatId,
+    progRej.today,
+    progRej.remain,
   );
 
   // 路由表按 errKey 分派（队满不进 rejects/熔断，上限走熔断，其余走退避）
@@ -1688,8 +1732,9 @@ async function waitArriveDrop(marchIdStr, prevArrive) {
  * @param {string} marchIdStr 拾取行军 id（902 应答 marchInfo.marchId，string 防 Int64）
  * @param {number} arriveSec 该行军当前段到达时刻（服务器 epoch 秒）
  * @param {number} [getType] 该拾取行军类型（用于加速后重排 slotFree 腾位打点）
+ * @param {string} [floatId] 该行车队花车类型 id（仅日志展示用）
  */
-async function maybeAccelerate(marchIdStr, arriveSec, getType) {
+async function maybeAccelerate(marchIdStr, arriveSec, getType, floatId) {
   if (!accelEnabled) return; // 面板未勾选「启用行军加速」：不消耗任何道具
   var target = accelTargetSec | 0;
   if (target <= 0) return;
@@ -1718,10 +1763,11 @@ async function maybeAccelerate(marchIdStr, arriveSec, getType) {
     var ret = await march.speedUp(marchIdStr, { itemId: itemId });
     if (!ret || !ret.ok) {
       log.info(
-        'speed up rejected, stop. marchId=%s;itemId=%d;code=%d',
+        'speed up rejected, stop. marchId=%s;itemId=%d;code=%d;float=%s',
         marchIdStr,
         itemId,
         ret && ret.code,
+        floatId || '',
       );
       break;
     }
@@ -1729,13 +1775,14 @@ async function maybeAccelerate(marchIdStr, arriveSec, getType) {
     // 920 受理即扣道具（resp 空 {}，code=0）：逐道具计当日加速消耗
     dailyLedger.bump('accel' + itemId);
     log.info(
-      'speed up pickup march. marchId=%s;itemId=%d;remain=%ds;after~=%ds;target=%ds;shot=%d',
+      'speed up pickup march. marchId=%s;itemId=%d;remain=%ds;after~=%ds;target=%ds;shot=%d;float=%s',
       marchIdStr,
       itemId,
       Math.round(remain),
       Math.round(remain * (itemId === advanced ? 0.5 : 0.75)),
       target,
       applied,
+      floatId || '',
     );
     var newArrive = await waitArriveDrop(marchIdStr, arrive);
     if (!(newArrive > 0)) break; // 行军消失
