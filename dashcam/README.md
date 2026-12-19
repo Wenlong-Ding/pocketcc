@@ -56,6 +56,7 @@ npm run rec        # 等价 node cli.js，跑下文「离线分析 CLI」（不�
 - `GET /`（`/health` 同义）— 健康检查，返回 `{ service, out, port, activeSessions }`，可在浏览器直接打开验证服务在跑。
 - `POST /ingest` — 请求头 `x-session` / `x-uid` / `x-start` / `x-note`（percent 编码；`sanitizeNote` 去路径与控制字符后**截 40 字**）/ `x-done`，body 为 NDJSON（每行一条报文）。
 - `POST /log` — 请求头 `x-uid`（决定落盘目录，缺省归 `anon`）；`x-run` 由扩展上送但**服务端当前不消费**（仅在 CORS 白名单与函数签名里保留，为将来按 run 分段留位），body 为 NDJSON（每行一条日志 `{ts,lvl,mod,msg,n}`）。
+- `POST /export-log` — 面板运行日志导出 NDJSON 直写 `store/` 根目录：请求头 `x-name`（文件名如 `pocketcc-log-<uid>-YYYYMMDD-HHmmss.ndjson`，percent 编码，服务端净化防穿越并强制 `.ndjson` 后缀，同名自动追加 `-1/-2…`），body 为 NDJSON 文本；返回 `{ ok, file, out, bytes }`。
 
 ## 报文命名规范
 

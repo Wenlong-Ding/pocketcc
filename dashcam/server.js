@@ -26,7 +26,7 @@
  *   环境变量 DASHCAM_PORT 监听端口（默认 7391）· DASHCAM_OUT 落盘根目录（默认 <工程>/store）
  *   DASHCAM_LOG_MAXSEG 日志单段字节上限（默认 32MB）
  * 路由：GET / 健康检查 · POST /ingest（x-session/x-uid/x-start/x-note/x-done 头 + NDJSON body）
- *       POST /log（x-uid/x-run 头 + NDJSON body）
+ *       POST /log（x-uid/x-run 头 + NDJSON body）· POST /export-log（x-name 头 + NDJSON body）
  * 安全：仅绑 127.0.0.1；uid/session/note 做文件名净化并强制剥离 .. 防目录穿越。
  */
 import http from 'node:http';
@@ -686,6 +686,40 @@ function ingestLog(headers, ndjson) {
   }
 }
 
+/**
+ * 面板运行日志导出 NDJSON 落盘：直接写入 store 根目录（与 rec/log 子目录并列）。
+ * 文件名经净化防目录穿越（默认 pocketcc-log-anon-<YYYYMMDD-HHmmss>.ndjson）；同名已存在自动追加 -1/-2… 不覆盖历史导出。
+ * @param {string|undefined} rawName 请求头 x-name（可能 percent 编码）
+ * @param {string} ndjson NDJSON 文本
+ * @returns {{name:string, file:string, bytes:number}}
+ */
+function writeExportLog(rawName, ndjson) {
+  let name = '';
+  try {
+    name = decodeURIComponent(String(rawName || ''));
+  } catch (_) {
+    name = String(rawName || '');
+  }
+  name = path
+    .basename(name)
+    .replace(/[^\w.-]+/g, '_')
+    .replace(/\.\./g, '_')
+    .replace(/^[._]+|[._]+$/g, '');
+  if (!name) name = `pocketcc-log-anon-${fmtLocal(Date.now()).replace('T', '-')}.ndjson`;
+  if (!/\.ndjson$/i.test(name)) name = `${name.replace(/\.csv$/i, '')}.ndjson`;
+  const stem = name.replace(/\.ndjson$/i, '').slice(0, 100);
+  fs.mkdirSync(OUT, { recursive: true });
+  let outName = `${stem}.ndjson`;
+  let file = path.join(OUT, outName);
+  for (let i = 1; fs.existsSync(file) && i < 1000; i++) {
+    outName = `${stem}-${i}.ndjson`;
+    file = path.join(OUT, outName);
+  }
+  const body = String(ndjson == null ? '' : ndjson);
+  fs.writeFileSync(file, body, 'utf8');
+  return { name: outName, file, bytes: Buffer.byteLength(body, 'utf8') };
+}
+
 // ── HTTP ──────────────────────────────────────────────────────────
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -710,7 +744,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'content-type, x-session, x-uid, x-start, x-note, x-done, x-run',
+    'content-type, x-session, x-uid, x-start, x-note, x-done, x-run, x-name',
   );
 
   if (req.method === 'OPTIONS') {
@@ -759,6 +793,21 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url === '/export-log') {
+    try {
+      const ndjson = await readBody(req);
+      const saved = writeExportLog(req.headers['x-name'], ndjson);
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: 1, file: saved.name, out: OUT, bytes: saved.bytes }));
+    } catch (e) {
+      console.error('[dashcam] export-log error:', e.message);
+      const tooLarge = e.message === 'payload too large';
+      res.writeHead(tooLarge ? 413 : 500, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: 0, error: e.message }));
+    }
+    return;
+  }
+
   res.writeHead(404, { 'content-type': 'application/json' });
   res.end('{"error":"not found"}');
 });
@@ -784,6 +833,6 @@ process.on('SIGTERM', shutdown);
 server.listen(PORT, HOST, () => {
   console.log('[dashcam] listening http://' + HOST + ':' + PORT + '  ->  ' + OUT);
   console.log(
-    '[dashcam] POST /ingest(报文会话，跨天自动分段) · POST /log(日志天轮转) · GET / · 命名 store/rec/<uid>/dashcam-rec-<segStartLocal>[-<note>][-<slug>].ndjson · dashcam-rec-index.ndjson 侧车',
+    '[dashcam] POST /ingest(报文会话，跨天自动分段) · POST /log(日志天轮转) · POST /export-log(面板日志 NDJSON 直存 store) · GET / · 命名 store/rec/<uid>/dashcam-rec-<segStartLocal>[-<note>][-<slug>].ndjson · dashcam-rec-index.ndjson 侧车',
   );
 });

@@ -909,6 +909,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ err: String(e) }));
     return true;
   }
+  if (msg && msg.type === 'dashcam-log-export') {
+    saveLogExport(msg)
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((e) => sendResponse({ ok: false, err: String((e && e.message) || e) }));
+    return true;
+  }
   if (msg && msg.type === 'pcc-update') {
     const task =
       msg.op === 'update-bundle'
@@ -1025,6 +1031,44 @@ function dashcamPortOf(msg) {
     }
   }
   return 7391;
+}
+
+/**
+ * 把面板运行日志 NDJSON POST 到本机 dashcam /export-log，由其写入 dashcam/store 根目录。
+ * URL 由端口拼死为 127.0.0.1，不接受消息里的任意主机；返回 dashcam 回执 {file,out,bytes}。
+ * @param {{port?:*, name?:*, ndjson?:*}} msg
+ * @returns {Promise<object>}
+ */
+async function saveLogExport(msg) {
+  const ndjson = String(msg.ndjson || '');
+  if (ndjson.length > DASHCAM_MAX_BYTES) throw new Error('dashcam payload too large');
+  const name = String(msg.name || '');
+  const url = `http://127.0.0.1:${dashcamPortOf(msg)}/export-log`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), DASHCAM_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'x-name': encodeURIComponent(name.slice(0, 160)),
+      },
+      body: ndjson,
+      signal: ctl.signal,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      /* 非 JSON 响应按 HTTP 状态报错 */
+    }
+    if (!res.ok || !data || data.ok !== 1) {
+      throw new Error((data && data.error) || `dashcam export http ${res.status}`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
