@@ -862,7 +862,7 @@
                     })[0];
                     state.settings[key] = def.bool ? el.checked : Math.max(def.min, Math.min(def.max, num(el.value) || def.min));
                     save();
-                    regenAll(true);
+                    queueRegen();
                 });
             });
             renderSessMax();
@@ -881,7 +881,7 @@
                     var si = Number(el.dataset.smax);
                     state.sessMax[si] = Math.max(1, Math.min(9, num(el.value) || 1));
                     save();
-                    regenAll(true);
+                    queueRegen();
                 });
             });
         }
@@ -1244,7 +1244,25 @@
             }
             return gainCache;
         }
-        function evalSlots(players, slots, withNotes) {
+        /* 生成期让出主线程：搜索量随人数/主跑人数/信标持有者数上涨，长任务必须分片 await，
+           否则点「重新生成」或连续改参数会把页面冻住。GEN_CANCELLED 是内部哨兵：
+           新一次生成/用户改动打断旧任务时由 checkpoint 抛出，generateTeamPlan 捕获后返回 null。 */
+        var GEN_CANCELLED = {};
+        function yieldToUi() {
+            return new Promise(function (resolve) {
+                setTimeout(resolve, 0);
+            });
+        }
+        function genCheckpoint(ctx) {
+            if (ctx && ctx.cancelled && ctx.cancelled()) throw GEN_CANCELLED;
+        }
+        function evalSlots(players, slots, withNotes, cache) {
+            var ck = null;
+            if (!withNotes && cache) {
+                ck = slotsKey(slots);
+                var hit = cache.map[ck];
+                if (hit) return hit;
+            }
             var cfg = S();
             var st = players.map(function (p) {
                 return { id: p.id, name: p.name, mark: p.mark, bal: Math.min(cfg.capNatural, p.tickets), bea: p.beacons, last: -1, allowMain: p.allowMain };
@@ -1266,9 +1284,6 @@
             var capHits = 0;
             var switches = 0;
             var prevCapId = null;
-            var eff = SESSIONS.map(function () {
-                return null;
-            });
             SESSIONS.forEach(function (s, si) {
                 var gain = gains[si];
                 st.forEach(function (x) {
@@ -1312,7 +1327,6 @@
                 });
                 if (sessMains > 1) extraMains += sessMains - 1;
                 if (capId !== null) {
-                    eff[si] = capId;
                     if (prevCapId !== null && capId !== prevCapId) switches++;
                     prevCapId = capId;
                 }
@@ -1326,7 +1340,12 @@
                 endSum += left;
                 beaLeft += x.bea;
             });
-            return { plan: plan, score: [over1, endSum, overflow, extraMains, capHits, switches, beaLeft], eff: eff };
+            var out = { plan: plan, score: [over1, endSum, overflow, extraMains, capHits, switches, beaLeft] };
+            if (!withNotes && cache && cache.n < 40000) {
+                cache.map[ck] = out;
+                cache.n++;
+            }
+            return out;
         }
         function scoreLess(a, b) {
             for (var i = 0; i < a.length; i++) {
@@ -1419,7 +1438,7 @@
         }
         /* 局部搜索：只在本队 players 范围内做单槽替换 / 空位补人 / 移除，以及本队各场次队长互换，绝不跨队换人。
            每场槽位数不超过该场上限；先在评分上严格改进，再在「主评分不变」的平台上搜索更少换队长的排法 */
-        function optimizeSlots(players, rawSlots) {
+        async function optimizeSlots(players, rawSlots, cache, ctx) {
             var pById = {};
             players.forEach(function (p) {
                 pById[p.id] = p;
@@ -1432,8 +1451,14 @@
                 });
                 return out;
             });
-            var best = evalSlots(players, slots, false).score;
+            var best = evalSlots(players, slots, false, cache).score;
+            var sliceT = performance.now();
             for (var iter = 0; iter < 240; iter++) {
+                if (performance.now() - sliceT > 12) {
+                    await yieldToUi();
+                    genCheckpoint(ctx);
+                    sliceT = performance.now();
+                }
                 var improved = false;
                 /* 1) 逐槽替换 / 置空 / 在上限内补人 */
                 for (var si = 0; si < SESSIONS.length && !improved; si++) {
@@ -1441,6 +1466,11 @@
                     var cands = candBySi[si];
                     var cur = slots[si];
                     for (var pos = 0; pos < maxM && !improved; pos++) {
+                        if (performance.now() - sliceT > 12) {
+                            await yieldToUi();
+                            genCheckpoint(ctx);
+                            sliceT = performance.now();
+                        }
                         var isAppend = pos === cur.length;
                         if (pos > cur.length) break;
                         var old = isAppend ? null : cur[pos];
@@ -1452,7 +1482,7 @@
                             if (isAppend) cur.push(nv);
                             else if (nv === null) cur.splice(pos, 1);
                             else cur[pos] = nv;
-                            var sc = evalSlots(players, slots, false).score;
+                            var sc = evalSlots(players, slots, false, cache).score;
                             if (scoreLess(sc, best)) {
                                 best = sc;
                                 improved = true;
@@ -1475,7 +1505,7 @@
                         if (xa && !canMain(pById[xa], sb)) continue;
                         slots[sa][0] = xb;
                         slots[sb][0] = xa;
-                        var sc2 = evalSlots(players, slots, false).score;
+                        var sc2 = evalSlots(players, slots, false, cache).score;
                         if (scoreLess(sc2, best)) {
                             best = sc2;
                             improved = true;
@@ -1490,7 +1520,7 @@
             return { slots: slots, score: best };
         }
         /* 在不改变前 5 项主评分（期末票/溢出/多余主跑/满 5 票）的前提下，探索等价平台把换队长次数与剩标压到更低 */
-        function refineSwitches(players, slots, best) {
+        async function refineSwitches(players, slots, best, cache, ctx) {
             var pById = {};
             players.forEach(function (p) {
                 pById[p.id] = p;
@@ -1519,9 +1549,12 @@
             seen[slotsKey(queue[0])] = 1;
             var head = 0;
             var budget = 2000;
+            var evalCount = 0;
+            var sliceT = performance.now();
             function visit(nb) {
                 budget--;
-                var res = evalSlots(players, nb, false);
+                evalCount++;
+                var res = evalSlots(players, nb, false, cache);
                 if (!samePrimary(res.score)) return;
                 if (scoreLess(res.score, best)) {
                     best = res.score;
@@ -1535,6 +1568,11 @@
                 }
             }
             while (head < queue.length && budget > 0) {
+                if (performance.now() - sliceT > 12) {
+                    await yieldToUi();
+                    genCheckpoint(ctx);
+                    sliceT = performance.now();
+                }
                 var cur = queue[head++];
                 for (var si = 0; si < SESSIONS.length && budget > 0; si++) {
                     var maxM = maxMainsOf(si);
@@ -1553,6 +1591,11 @@
                             else if (nv === null) nb[si].splice(pos, 1);
                             else nb[si][pos] = nv;
                             visit(nb);
+                            if ((evalCount & 31) === 0 && performance.now() - sliceT > 12) {
+                                await yieldToUi();
+                                genCheckpoint(ctx);
+                                sliceT = performance.now();
+                            }
                         }
                     }
                 }
@@ -1582,11 +1625,12 @@
             });
             return out;
         }
-        function generateTeamPlan(players) {
+        async function generateTeamPlan(players, ctx) {
             if (!players.length)
                 return SESSIONS.map(function () {
                     return [];
                 });
+            var cache = { map: Object.create(null), n: 0 };
             var bestSlots = null;
             var bestScore = null;
             /* 多起点：默认清标 + 票量优先 + 每个信标持有者各自优先清标；
@@ -1625,43 +1669,53 @@
                 seen[key] = 1;
                 return true;
             });
-            starts.forEach(function (forceNight) {
-                var opt = optimizeSlots(players, greedySlots(players, forceNight));
-                if (!bestScore || scoreLess(opt.score, bestScore)) {
-                    bestScore = opt.score;
-                    bestSlots = opt.slots;
+            try {
+                for (var st = 0; st < starts.length; st++) {
+                    genCheckpoint(ctx);
+                    var opt = await optimizeSlots(players, greedySlots(players, starts[st]), cache, ctx);
+                    if (!bestScore || scoreLess(opt.score, bestScore)) {
+                        bestScore = opt.score;
+                        bestSlots = opt.slots;
+                    }
                 }
-            });
-            /* 逃逸探测：若某个达门槛的持有者在最佳解里整周期没进过凌晨场，
-               把他逐个凌晨场强塞进去再优化一遍，绕开「标少的人永远排不上」的多步盆地 */
-            var escapeSeeds = [];
-            bestSlots.forEach(function (mains, si) {
-                if (!SESSIONS[si].night) return;
-                holders.forEach(function (id) {
-                    if (mains.indexOf(id) < 0) escapeSeeds.push([si, id]);
+                /* 逃逸探测：若某个达门槛的持有者在最佳解里整周期没进过凌晨场，
+                   把他逐个凌晨场强塞进去再优化一遍，绕开「标少的人永远排不上」的多步盆地 */
+                var escapeSeeds = [];
+                bestSlots.forEach(function (mains, si) {
+                    if (!SESSIONS[si].night) return;
+                    holders.forEach(function (id) {
+                        if (mains.indexOf(id) < 0) escapeSeeds.push([si, id]);
+                    });
                 });
-            });
-            escapeSeeds.forEach(function (sd) {
-                var trial = bestSlots.map(function (mains) {
-                    return mains.slice();
-                });
-                if (trial[sd[0]].length >= maxMainsOf(sd[0])) trial[sd[0]][0] = sd[1];
-                else trial[sd[0]].push(sd[1]);
-                var opt = optimizeSlots(players, normalizeSlots(players, trial));
-                if (scoreLess(opt.score, bestScore)) {
-                    bestScore = opt.score;
-                    bestSlots = opt.slots;
+                for (var ei = 0; ei < escapeSeeds.length; ei++) {
+                    genCheckpoint(ctx);
+                    var sd = escapeSeeds[ei];
+                    var trial = bestSlots.map(function (mains) {
+                        return mains.slice();
+                    });
+                    if (trial[sd[0]].length >= maxMainsOf(sd[0])) trial[sd[0]][0] = sd[1];
+                    else trial[sd[0]].push(sd[1]);
+                    var optE = await optimizeSlots(players, normalizeSlots(players, trial), cache, ctx);
+                    if (scoreLess(optE.score, bestScore)) {
+                        bestScore = optE.score;
+                        bestSlots = optE.slots;
+                    }
                 }
-            });
-            var refined = refineSwitches(players, bestSlots, bestScore);
-            /* 精修只在「前 5 项评分不变」的平台上搜索，可能落到一个单步还能改进的状态；
-               交替执行「优化 → 精修」直到不再严格改进，保证初稿是真正的局部最优 */
-            for (var round = 0; round < 4; round++) {
-                var opt2 = optimizeSlots(players, refined.slots);
-                if (!scoreLess(opt2.score, refined.score)) break;
-                refined = refineSwitches(players, opt2.slots, opt2.score);
+                var refined = await refineSwitches(players, bestSlots, bestScore, cache, ctx);
+                /* 精修只在「前 5 项评分不变」的平台上搜索，可能落到一个单步还能改进的状态；
+                   交替执行「优化 → 精修」直到不再严格改进，保证初稿是真正的局部最优 */
+                for (var round = 0; round < 4; round++) {
+                    genCheckpoint(ctx);
+                    var opt2 = await optimizeSlots(players, refined.slots, cache, ctx);
+                    if (!scoreLess(opt2.score, refined.score)) break;
+                    refined = await refineSwitches(players, opt2.slots, opt2.score, cache, ctx);
+                }
+                genCheckpoint(ctx);
+                return evalSlots(players, refined.slots, true).plan;
+            } catch (e) {
+                if (e === GEN_CANCELLED) return null;
+                throw e;
             }
-            return evalSlots(players, refined.slots, true).plan;
         }
 
         /* ====================== 台账模拟 ====================== */
@@ -1821,13 +1875,10 @@
         }
 
         /* ====================== 重算入口 ====================== */
-        function regenAll(generate) {
-            if (generate) {
-                teams().forEach(function (t) {
-                    state.plans[t] = generateTeamPlan(teamPlayers(t));
-                });
-                save();
-            }
+        var regenSeq = 0;
+        var regenTimer = null;
+
+        function renderAll() {
             Object.keys(state.plans).forEach(function (t) {
                 if (teams().indexOf(t) < 0) delete state.plans[t];
             });
@@ -1835,6 +1886,52 @@
             renderPlan();
             renderPersonal();
             renderLedger();
+        }
+
+        /* 生成按时间片异步执行：搜索内部定期 await 让出主线程，界面在生成期间仍可响应点击/输入；
+           新请求或用户改动会递增 regenSeq，旧任务在下一个检查点自行退出且不写 state。 */
+        function regenAll(generate) {
+            if (!generate) {
+                regenSeq++; // 作废在飞生成，避免旧结果覆盖刚发生的手改
+                renderAll();
+                return Promise.resolve(true);
+            }
+            if (regenTimer) {
+                clearTimeout(regenTimer);
+                regenTimer = null;
+            }
+            var seq = ++regenSeq;
+            var ts = teams();
+            var out = {};
+            var ctx = {
+                cancelled: function () {
+                    return seq !== regenSeq;
+                }
+            };
+            return (async function () {
+                for (var i = 0; i < ts.length; i++) {
+                    var plan = await generateTeamPlan(teamPlayers(ts[i]), ctx);
+                    if (plan == null || ctx.cancelled()) return false;
+                    out[ts[i]] = plan;
+                }
+                if (ctx.cancelled()) return false;
+                ts.forEach(function (t) {
+                    state.plans[t] = out[t];
+                });
+                save();
+                renderAll();
+                return true;
+            })();
+        }
+
+        /* 数值输入框连续改值：去抖后再重算，避免每敲一键都把全部队伍重新搜索一遍 */
+        function queueRegen() {
+            regenSeq++;
+            if (regenTimer) clearTimeout(regenTimer);
+            regenTimer = setTimeout(function () {
+                regenTimer = null;
+                regenAll(true);
+            }, 260);
         }
 
         /* ====================== 排班计划渲染 ====================== */
@@ -1906,10 +2003,8 @@
                     return planOf(t);
                 })
             ) {
-                ts.forEach(function (t) {
-                    state.plans[t] = generateTeamPlan(teamPlayers(t));
-                });
-                save();
+                // 缺计划（首次/损坏）：异步补生成，不阻塞渲染
+                queueRegen();
             }
             var blocks = ts.map(function (t) {
                 var r = planRowsForTeam(t);
@@ -2258,18 +2353,26 @@
                 state.players = SEED.map(normPlayer);
                 save();
                 renderMembers();
-                regenAll(true);
+                setPlanMsg("正在按规则生成初稿…");
+                regenAll(true).then(function (ok) {
+                    if (ok) setPlanMsg("已按规则生成初稿（计划表仍可直接改）");
+                });
             });
             document.getElementById("btnGen").addEventListener("click", function () {
                 goTab("plan");
-                regenAll(true);
-                setPlanMsg("已按规则生成初稿（计划表仍可直接改）");
-                toast("已按规则生成初稿（计划表仍可直接改）");
+                setPlanMsg("正在按规则生成初稿…");
+                regenAll(true).then(function (ok) {
+                    if (!ok) return;
+                    setPlanMsg("已按规则生成初稿（计划表仍可直接改）");
+                    toast("已按规则生成初稿（计划表仍可直接改）");
+                });
             });
             document.getElementById("btnRegen").addEventListener("click", function () {
                 if (!confirm("重新生成会覆盖全部手改，确定？")) return;
-                regenAll(true);
-                setPlanMsg("已按规则重新生成，手改已被覆盖");
+                setPlanMsg("正在按规则重新生成…");
+                regenAll(true).then(function (ok) {
+                    if (ok) setPlanMsg("已按规则重新生成，手改已被覆盖");
+                });
             });
             document.getElementById("btnClearPlan").addEventListener("click", function () {
                 // 写空槽而不是直接删 key：保留「计划结构」，否则 renderPlan 会立即重新生成，清空看上去无效
@@ -2343,8 +2446,15 @@
             renderMembers();
             wire();
             var restored = hasAnyPlan(); // 必须在生成初稿之前取，否则生成后必为 true
-            regenAll(!restored);
-            setPlanMsg(restored ? bootMsg() : "已按规则生成初稿");
+            if (restored) {
+                regenAll(false);
+                setPlanMsg(bootMsg());
+            } else {
+                setPlanMsg("正在按规则生成初稿…");
+                regenAll(true).then(function (ok) {
+                    if (ok) setPlanMsg("已按规则生成初稿");
+                });
+            }
         }
         boot();
 
