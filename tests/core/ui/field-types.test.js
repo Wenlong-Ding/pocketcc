@@ -1289,6 +1289,30 @@ test('T4 buildFieldsHTML：显式 type:number + zeroUnlimited（0 → 留空 + �
   assert.match(html, /value=""/);
 });
 
+test('T4 buildFieldsHTML：number prefix/suffix 端点常显（完整地址包住可编辑端口）', () => {
+  configs['ft-affix'] = { p: 7391 };
+  const f = {
+    fields: [
+      {
+        key: 'p',
+        type: 'number',
+        label: '本机端口',
+        prefix: 'http://127.0.0.1:',
+        suffix: '/log',
+        min: 1,
+        max: 65535,
+        step: 1,
+      },
+    ],
+  };
+  const html = buildFieldsHTML('ft-affix', f);
+  assert.match(html, /class="pc-row pc-affixrow"/);
+  assert.match(html, /class="pc-affixwrap"/);
+  assert.match(html, />http:\/\/127\.0\.0\.1:</);
+  assert.match(html, />\/log</);
+  assert.match(html, /input type="number" data-id="ft-affix" data-key="p"[^>]*value="7391"/);
+});
+
 // checkbox 事件级
 function cbCtx(checked) {
   const calls = { commit: 0, refresh: 0 };
