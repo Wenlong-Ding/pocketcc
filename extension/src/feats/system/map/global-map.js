@@ -43,6 +43,12 @@ import {
   pickShipEntries,
   int64String,
 } from './ship-model.js';
+import {
+  SHIP_ENTRY_TTL_MS,
+  MARCH139_TTL_MS,
+  snapshotShipLedgers,
+  mergeShipLedgerSnapshot,
+} from './ship-ledger.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=GLOBALMAP） */
 const log = createLog('GLOBALMAP');
@@ -51,15 +57,15 @@ const log = createLog('GLOBALMAP');
 const GEOM_KEY = 'pocketcc.map.geom';
 /** @type {string} 横竖屏列宽比例存储键（UID 命名空间下） */
 const COL_WIDTH_KEY = 'pocketcc.map.colWidths';
+/** @type {string} 轮次账本存储键（UID 命名空间下独立键）：页面刷新后回灌 21380/139 锚点 */
+const SLOT_SHIP_LEDGER = 'map.world.shipLedger';
+/** 账本变更后的落盘去抖：扫描期间 901 marchList 高频入账，合并成一次写 */
+const LEDGER_PERSIST_DEBOUNCE_MS = 1000;
+/** 139 条目 seenMs 续写落盘的最小间隔：避免同一批行军反复刷同一份快照 */
+const LEDGER_SEEN_RENEW_MS = 30 * 1000;
 
 /** 夺宝船在 901 快照里消失超该时长即移出列表（活动结束的残留点位不再展示/查询）。 */
 const SHIP_STALE_MS = 5 * 60 * 1000;
-
-/** 21380 进入账本保留时长：覆盖 t0→进入 max 442s + 往返余量。 */
-const SHIP_ENTRY_TTL_MS = 10 * 60 * 1000;
-
-/** 139 行军账本保留时长：覆盖单船全生命周期（实测 9~13 分钟）。 */
-const MARCH139_TTL_MS = 15 * 60 * 1000;
 
 /** @type {object|null} reactor 上下文 */
 var ctxRef = null;
@@ -75,6 +81,12 @@ var lastVk = 0;
 var shipEntryLedger = new Map();
 /** @type {Map<string,{arriveMs:number,seenMs:number}>} 139 行军账本：marchId → 到达宝藏点时刻（与 133 飞船 marchId 同源）。 */
 var march139Ledger = new Map();
+/** @type {?number} 账本落盘去抖定时器（pause 时立即 flush 并清掉） */
+var ledgerPersistTimer = null;
+/** @type {boolean} 账本是否有未落盘变更 */
+var ledgerDirty = false;
+/** @type {boolean} 是否已从盘上回灌账本（读取失败复位，下次 activate 重试） */
+var ledgerLoaded = false;
 /** @type {?number} 可见期视角轮询定时器（ctx 托管句柄；兜底：SERVER_VIEW_CHANGE 常量取不到/事件漏收） */
 var pollTimer = null;
 /** @type {?number} 护盾过滤激活期的实体重建定时器（ctx 托管句柄；每分钟重判跨档） */
@@ -405,16 +417,24 @@ function ingestMarchList(data) {
   const list = data && Array.isArray(data.marchList) ? data.marchList : null;
   if (!list || !list.length) return;
   const now = Date.now();
+  let changed = false;
   for (const m of list) {
     if (!m || Number(m.marchType) !== 139) continue;
     const id = int64String(m.marchId);
     const arrive = Number(m.marchArrive) || 0;
     if (!id || !arrive) continue;
-    march139Ledger.set(id, { arriveMs: arrive * 1000, seenMs: now });
+    const prev = march139Ledger.get(id);
+    const arriveMs = arrive * 1000;
+    if (!prev || prev.arriveMs !== arriveMs || now - prev.seenMs >= LEDGER_SEEN_RENEW_MS)
+      changed = true;
+    march139Ledger.set(id, { arriveMs, seenMs: now });
   }
+  const before = march139Ledger.size;
   for (const [id, v] of march139Ledger) {
     if (now - v.seenMs > MARCH139_TTL_MS) march139Ledger.delete(id);
   }
+  if (march139Ledger.size !== before) changed = true;
+  if (changed) scheduleShipLedgerPersist();
 }
 
 /**
@@ -435,7 +455,48 @@ function recordShipEntry(sid, ts) {
   list.push(at);
   const floor = at - SHIP_ENTRY_TTL_MS;
   while (list.length && list[0] < floor) list.shift();
+  scheduleShipLedgerPersist();
   return true;
+}
+
+/** 记脏并去抖落盘（变更高频时合并写；pause 时立即 flush）。 */
+function scheduleShipLedgerPersist() {
+  ledgerDirty = true;
+  if (ledgerPersistTimer) return;
+  ledgerPersistTimer = setTimeout(() => {
+    ledgerPersistTimer = null;
+    flushShipLedger();
+  }, LEDGER_PERSIST_DEBOUNCE_MS);
+}
+
+/** 立即落盘账本快照（无变更不写；失败只告警，内存账本不受影响）。 */
+function flushShipLedger() {
+  if (ledgerPersistTimer) {
+    clearTimeout(ledgerPersistTimer);
+    ledgerPersistTimer = null;
+  }
+  if (!ledgerDirty) return;
+  ledgerDirty = false;
+  const snap = snapshotShipLedgers(shipEntryLedger, march139Ledger, Date.now());
+  Promise.resolve(storage.slot.set(SLOT_SHIP_LEDGER, snap)).catch((err) =>
+    log.warn('ship ledger persist failed: %s', err && err.message),
+  );
+}
+
+/** 页面刷新/扩展重载后首次 activate 从盘上回灌账本；并入新条目后重绑当前行并刷新列表。 */
+function loadShipLedger() {
+  if (ledgerLoaded) return;
+  ledgerLoaded = true;
+  Promise.resolve(storage.slot.get(SLOT_SHIP_LEDGER))
+    .then((d) => {
+      if (!mergeShipLedgerSnapshot(shipEntryLedger, march139Ledger, d, Date.now())) return;
+      for (const row of listShips.values()) applyShipEntry(row);
+      if (overlay && overlay.isListOpen()) refreshListThrottled();
+    })
+    .catch((err) => {
+      ledgerLoaded = false; // UID 命名空间未就绪等：下次 activate 再试，别把「读不到」当「盘上没数据」
+      log.debug('ship ledger load failed: %s', err && err.message);
+    });
 }
 
 function shipRow(e, env) {
@@ -1020,6 +1081,7 @@ function configure(partial) {
  */
 function run(ctx) {
   ctxRef = ctx;
+  loadShipLedger();
   buildTerrainBase();
   ctx.on.req(CMD_GET_WORLD_INFO, (ev) => {
     if (!scanner.isBusy() || !ev || typeof ev.ts !== 'number') return;
@@ -1058,14 +1120,15 @@ function run(ctx) {
  * 暂停：复位两个托管定时器的模块句柄。定时器本体已由 reactor 代清（ctx.clearInterval 对已清句柄 no-op），
  * 这里必须置 null——否则 startVkPoll/startShieldTimer 的幂等守卫会拿陈旧句柄挡住 resume 后重启。
  * 可见性驱动的 start/stop 语义不变，托管只是 pause 兜底（离开世界态时 onVisibleChange 未必触发）。
+ * 轮次账本不随 pause 清空：切区/回城会重建 NWorldMap 触发 pause→activate，清掉会让切回后的船
+ * 失去 arrive/entry 锚点（轮次退化雪花粗估）；过期由 TTL 老化负责，这里只把未落盘变更立即落盘。
  */
 function pause() {
   stopVkPoll();
   stopShieldTimer();
   cancelListRefresh();
   scanReqLog.length = 0;
-  shipEntryLedger = new Map();
-  march139Ledger = new Map();
+  flushShipLedger();
   if (intel) intel.reset();
 }
 
@@ -1095,6 +1158,8 @@ reactor.register({
       type: 'button',
       section: '持久化',
       label: '清空全部区数据（内存 + 磁盘）',
+      confirmLabel: '再点一次确认清空全部区',
+      confirmMs: 3000,
       busyText: '清理中…',
       onClick: clearAllBuckets,
     },

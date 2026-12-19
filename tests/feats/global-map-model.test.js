@@ -15,6 +15,12 @@ import {
   classifyPoint,
   isSoloEnemy,
 } from '../../extension/src/feats/system/map/map-meta.js';
+import {
+  SHIP_ENTRY_TTL_MS,
+  MARCH139_TTL_MS,
+  snapshotShipLedgers,
+  mergeShipLedgerSnapshot,
+} from '../../extension/src/feats/system/map/ship-ledger.js';
 
 const SHIP_ID = '4949456280778406913';
 
@@ -2133,4 +2139,131 @@ test('estimateShipRounds 多候选各出一条预估（同 sid 多船歧义并�
   assert.equal(ests[1].r1, r1b);
   // 早候选轮次更高（进入更早 → 轮次更老）
   assert.ok(ests[0].r >= ests[1].r);
+});
+
+test('轮次账本快照只带 TTL 内条目，过期 21380/139 同时从内存与快照裁掉', () => {
+  const now = 1792000000000;
+  const entries = new Map([
+    [4313, [now - SHIP_ENTRY_TTL_MS - 1, now - 60000]],
+    [4314, [now - SHIP_ENTRY_TTL_MS - 5000]],
+  ]);
+  const march = new Map([
+    ['m-fresh', { arriveMs: now - 1000, seenMs: now - 1000 }],
+    ['m-stale', { arriveMs: now - 2000, seenMs: now - MARCH139_TTL_MS - 1 }],
+  ]);
+  const snap = snapshotShipLedgers(entries, march, now);
+  assert.equal(snap.v, 1);
+  assert.deepEqual(snap.entries, { 4313: [now - 60000] });
+  assert.deepEqual(snap.march139, {
+    'm-fresh': { arriveMs: now - 1000, seenMs: now - 1000 },
+  });
+  assert.deepEqual(Array.from(entries.keys()), [4313]);
+  assert.deepEqual(Array.from(march.keys()), ['m-fresh']);
+});
+
+test('盘上快照回灌：只收未过期、21380 去重升序、139 以 seenMs 新者为准', () => {
+  const now = 1792000000000;
+  const entries = new Map([[4313, [now - 10000]]]);
+  const march = new Map([['m1', { arriveMs: now - 5000, seenMs: now - 1000 }]]);
+  const snap = {
+    v: 1,
+    entries: {
+      4313: [now - 5000, now - 10000, now - SHIP_ENTRY_TTL_MS - 1],
+      4315: [now - 20000],
+    },
+    march139: {
+      m1: { arriveMs: now - 9999, seenMs: now - 5000 },
+      m2: { arriveMs: now + 9000, seenMs: now - 1000 },
+      m3: { arriveMs: 0, seenMs: now - 1000 },
+      m4: { arriveMs: now + 1, seenMs: now - MARCH139_TTL_MS - 1 },
+    },
+  };
+  assert.equal(mergeShipLedgerSnapshot(entries, march, snap, now), true);
+  assert.deepEqual(entries.get(4313), [now - 10000, now - 5000]);
+  assert.deepEqual(entries.get(4315), [now - 20000]);
+  assert.deepEqual(march.get('m1'), { arriveMs: now - 5000, seenMs: now - 1000 });
+  assert.deepEqual(march.get('m2'), { arriveMs: now + 9000, seenMs: now - 1000 });
+  assert.equal(march.has('m3'), false);
+  assert.equal(march.has('m4'), false);
+  // 相同快照再并一次无变更
+  assert.equal(mergeShipLedgerSnapshot(entries, march, snap, now), false);
+});
+
+test('盘上快照损坏或版本不符整份忽略，不抛错也不污染内存账本', () => {
+  const entries = new Map();
+  const march = new Map();
+  const now = 1792000000000;
+  for (const bad of [
+    null,
+    undefined,
+    'text',
+    {},
+    { v: 2, entries: { 4313: [now - 1000] } },
+    { v: 1, entries: 'bad', march139: 42 },
+  ]) {
+    assert.equal(mergeShipLedgerSnapshot(entries, march, bad, now), false);
+  }
+  assert.equal(entries.size, 0);
+  assert.equal(march.size, 0);
+});
+
+test('轮次账本快照 JSON 往返后完整回灌', () => {
+  const now = Date.parse('2026-12-19T04:20:00Z');
+  const entries = new Map([[4313, [now - 60000, now - 30000]]]);
+  const march = new Map([['4949456280778406913', { arriveMs: now + 20000, seenMs: now - 1000 }]]);
+  const snap = JSON.parse(JSON.stringify(snapshotShipLedgers(entries, march, now)));
+  const restored = new Map();
+  const restoredMarch = new Map();
+  assert.equal(mergeShipLedgerSnapshot(restored, restoredMarch, snap, now), true);
+  assert.deepEqual(restored.get(4313), [now - 60000, now - 30000]);
+  assert.deepEqual(restoredMarch.get('4949456280778406913'), {
+    arriveMs: now + 20000,
+    seenMs: now - 1000,
+  });
+});
+
+test('轮次账本跨 pause 保留并落盘回灌，清空全部区按钮需二次确认', () => {
+  const globalMap = readFileSync(
+    new URL('../../extension/src/feats/system/map/global-map.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(globalMap, /from '\.\/ship-ledger\.js'/);
+  assert.match(globalMap, /const SLOT_SHIP_LEDGER = 'map\.world\.shipLedger';/);
+  // pause 不再清两个账本：切区重建 NWorldMap 触发的 pause→activate 必须保住轮次锚点
+  const pauseBody = globalMap.slice(
+    globalMap.indexOf('function pause()'),
+    globalMap.indexOf('reactor.register('),
+  );
+  assert.doesNotMatch(pauseBody, /shipEntryLedger\s*=\s*new Map/);
+  assert.doesNotMatch(pauseBody, /march139Ledger\s*=\s*new Map/);
+  assert.match(pauseBody, /flushShipLedger\(\)/);
+  assert.match(pauseBody, /intel\.reset\(\)/);
+  // activate 时从盘上回灌（页面刷新/扩展重载后仍保留 TTL 内锚点）
+  const runBody = globalMap.slice(
+    globalMap.indexOf('function run(ctx)'),
+    globalMap.indexOf('function pause()'),
+  );
+  assert.match(runBody, /loadShipLedger\(\)/);
+  const ingest = globalMap.slice(
+    globalMap.indexOf('function ingestMarchList('),
+    globalMap.indexOf('function recordShipEntry('),
+  );
+  assert.match(ingest, /if \(changed\) scheduleShipLedgerPersist\(\);/);
+  const record = globalMap.slice(
+    globalMap.indexOf('function recordShipEntry('),
+    globalMap.indexOf('function scheduleShipLedgerPersist('),
+  );
+  assert.match(record, /scheduleShipLedgerPersist\(\);\s*return true;/);
+  assert.match(globalMap, /storage\.slot\.set\(SLOT_SHIP_LEDGER, snap\)/);
+  assert.match(globalMap, /snapshotShipLedgers\(shipEntryLedger, march139Ledger, Date\.now\(\)\)/);
+  assert.match(globalMap, /storage\.slot\.get\(SLOT_SHIP_LEDGER\)/);
+  assert.match(
+    globalMap,
+    /mergeShipLedgerSnapshot\(shipEntryLedger, march139Ledger, d, Date\.now\(\)\)/,
+  );
+  assert.match(globalMap, /ledgerLoaded = false;/);
+  // 面板「清空全部区数据」二次确认：防误点一键清掉所有区 14 区/1226 点
+  assert.match(globalMap, /confirmLabel: '再点一次确认清空全部区'/);
+  assert.match(globalMap, /confirmMs: 3000/);
+  assert.match(globalMap, /onClick: clearAllBuckets/);
 });
