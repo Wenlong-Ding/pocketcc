@@ -59,7 +59,7 @@ test('bargainShop 进 FIELD_VISIBLE（详细参数才会落盘/读回）', () =>
   assert.ok(fieldVisibleFeatureIds().has('bargainShop'));
 });
 
-test('面板 HTML 渲染出 bargainShop 的砍价分享下拉、兑换开关与进度行', () => {
+test('面板 HTML 渲染出 bargainShop 的砍价分享下拉、兑换开关与状态区两行', () => {
   // 面板渲染会读各功能配置；只注册了 bargain-shop 的 descriptor，其余菜单项无 descriptor 时降级为纯开关行不崩
   for (const f of features()) configs[f.id] = Object.assign({}, f.defaults, { enabled: false });
   const html = buildPanelHTML();
@@ -67,5 +67,6 @@ test('面板 HTML 渲染出 bargainShop 的砍价分享下拉、兑换开关与�
   assert.match(html, /data-key="shareChannel"/);
   assert.match(html, /<label class="pc-row"><span>砍价分享<\/span><select class="pc-fsel"/);
   assert.match(html, /data-key="autoExchange"/);
-  assert.match(html, /data-fkey="_bargainInfo"/);
+  assert.match(html, /data-fkey="_todayCut"/);
+  assert.match(html, /data-fkey="_couponLeft"/);
 });
