@@ -952,3 +952,25 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 **与现有功能边界**：活动 BP 的「积分奖励一键领取」（1777）与任务 842 已由「超值活动一键领取」全局处理（录制里可见其自动链路），本功能只负责飞船面板的「个人奖励」（7991 档位 + 无限宝箱）。
 
 **验证**：`tests/feats/cs-hunt-ship.test.js` 覆盖档位解析/宝箱配置/可领计划/畸形 fail-closed，`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过。
+
+## 33. 终局竞态致陪跑找队卡死：7522 被拒后 `#appliedTeamId` 未回收 + `#waitHome` 置闸晚于 `#wake`（真机事故修复，2026-12-19 19 点场）
+
+**事故**（玩家 `14179309129759` 19 点场，录制 `store/rec/14179309129759/dashcam-rec-20261219T123459-…part.ndjson` + 当日日志对拍）：
+
+- 19:00:18 陪跑按 `rolePool` 游标搜中 Ricc 的队 → 7522 ok → 入队开跑，19:11:52 状态机 push `status=4(END)` 终局；
+- **END 同毫秒（19:11:52.129）引擎仍发出 7530 搜「書院✨如果✨」并 7522 申请**，19:11:52.193 被拒 `ava_team_tips_011`（旧队飞船返程未散队，服务器判已加入其他队伍）；
+- 19:12:58 飞船到家散队后，`#appliedTeamId` 仍留着被拒申请的 teamId `4980362561169024002`，之后 19:12:58–19:18:38 六次搜到「如果」的 4/5 未满队（`applied=false`）全部被 `#joinTeam` 的 `teamId === this.#appliedTeamId` 当「已申请」跳过（日志均 `no under-full team hit`），直到 19:18:55 手动 pause/activate 清态，19:19:11 才入队；
+- 19:22:46 该轮 END 再次出现「END 后同拍发出 7530」日志，验证竞态每轮必现（该次池成员无队，未触发 7522 拒因）。
+
+**根因（两处叠加）**：
+
+1. **置闸晚于唤醒**：`#finishHunt` 先 `#clearTeam()`（末尾 `#wake()` 在 `createCycle` 空闲时同步起一轮 tick），后置 `#waitHome`；该拍 tick 在 `#homeWait()` 读到 `null` 放行，穿过回城散队闸进入 `#joinTeam` 搜队并 7522。
+2. **记账不回收**：`#joinTeam` 在发出 7522 **前**就写 `#appliedTeamId`且丢弃 `#sendPB` 返回值；`#sendPB` 对 7522 的 `code≠0`（含 `ava_team_tips_011` / `CODE_NOT_SENT`）只打日志不清账，后续同队命中被永久跳过（清账点仅 `stop()` / 换入新队 / `#clearTeam()`，到家散队推 `homeUnsub` 不清）。
+
+**修法**（`engine-team.js`）：
+
+- `#finishHunt` 调整顺序：先置 `#waitHome` 并留痕，再 `#clearTeam()`（其 `#wake` 同步重入 tick 时闸门已落地，落回 `HOME_POLL_MS` 等待）；
+- `#joinTeam` 检查 7522 返回值：`code !== 0`（服务器拒因或 `CODE_NOT_SENT`）即回收 `#appliedTeamId` 并 info 留痕，等游标轮转到该队再申请（`ACTIVE_TICK_MS=15s` 拍间隔，非紧循环）；成功受理才保锁防快照滞后重复申请；
+- 新增 `#joinGateClosed(stage)`：`#joinTeam` 入口、630 取名后、7530 应答后各复验 `#team || #waitHome`，等待期间入队/终局置闸即放弃本拍后续写包（debug 留痕）。
+
+**验证**：`tests/feats/cs-hunt-join-race.test.js` 两例（7522 被拒→回收重发→受理后保锁；END 同步 tick 落 `HOME_POLL_MS` 零请求、10019 到家解锁后 7522 成功）；`node --test` / `eslint` / `prettier` / `arch` / `build` 全过。

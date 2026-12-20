@@ -24,6 +24,8 @@
  *     （报文实证：实录 END@+986s → 21371 散队@+1063s）。窗口内建队 7521/申请 7522
  *     会被拒 ava_team_tips_011=已加入其他队伍（游戏 UI 随之反复提示）→ #finishHunt 置 #waitHome 闸门，
  *     解除走三通道：10019 飞船(marchType=137)到家边沿推送 / 21371 队伍清空推送 / 快照轮询+超时兑底。
+ *     置闸必须先于 #clearTeam()（其末尾 #wake 在 cycle 空闲时会同步起一轮 tick，闸门未落地则该拍绕闸搜队）；
+ *     #joinTeam 在 await 后再验闸，且 7522 被拒/未发出即回收 #appliedTeamId，防该队此后命中都被当「已申请」跳过。
  *
  * 已知缺口（不阻塞本闭环）：
  *   - huntCount 只由推送 21375 喂（游戏侧同款口径：RealCSHuntController.updateUserCrossTreasureChange），
@@ -310,7 +312,7 @@ export class TeamEngine {
   #joinIdleRounds = 0;
   /** @type {number} 本圈锚定的池下标（搜索后游标回到该值即视为走完一圈）；-1=未锚定 */
   #joinRoundMark = -1;
-  /** @type {string} 已向哪个队发过 7522 申请（防找队快照滞后时重复申请同一队） */
+  /** @type {string} 已向哪个队发过 7522 申请（防找队快照滞后时重复申请同一队；7522 被拒/未发出即回收，入队/清队/stop 清） */
   #appliedTeamId = '';
   /** @type {Map<string,string>} 引擎级 uid→昵称缓存（陪跑找队 630 取名用；查过不重查，查无记空串避免反复打网络；stop 清空） */
   #uidName = new Map();
@@ -656,7 +658,9 @@ export class TeamEngine {
       source,
     );
     this.#flow.reset();
-    this.#clearTeam();
+    // 置闸必须先于 #clearTeam()：#clearTeam 末尾 #wake() 在 cycle 空闲时同步起一轮 tick，
+    //   若此刻 #waitHome 尚未落地，该拍 #homeWait() 读到 null 直接放行，会在飞船返程未散队窗口搜队并 7522
+    //   （真机事故：首轮 END 同毫秒 7522 被 ava_team_tips_011 拒，appliedTeamId 未回收卡死下一轮）。
     if (!this.#waitHome) {
       this.#waitHome = { marchId: waitMarchId, deadline: Date.now() + WAIT_HOME_MAX_MS };
       log.info(
@@ -664,6 +668,7 @@ export class TeamEngine {
         waitMarchId ? ' (march ' + waitMarchId + ')' : '',
       );
     }
+    this.#clearTeam();
   }
 
   /**
@@ -1205,6 +1210,7 @@ export class TeamEngine {
   async #joinTeam(cfg) {
     var net = this.#env.net();
     if (!net) return IDLE_TICK_MS;
+    if (this.#joinGateClosed('entry')) return ACTIVE_TICK_MS;
     var now = Date.now();
     var since = now - this.#lastJoinAt;
     var gap = this.#joinGap();
@@ -1229,6 +1235,7 @@ export class TeamEngine {
       idx = i;
       this.#joinCursor = (i + 1) % n;
     }
+    if (this.#joinGateClosed('lookup-name')) return ACTIVE_TICK_MS;
     if (idx < 0) {
       this.#blockOnce(
         'nojoin',
@@ -1238,6 +1245,7 @@ export class TeamEngine {
     }
     // 本拍只搜这一个：7530 按昵称搜其创建的队，命中未满/未申请/队长即该玩家的队即 7522 申请
     var ret = await this.#sendPB(REQ_SEARCH_TEAM_LIST, { likeName: name }, 'search-team-by-name');
+    if (this.#joinGateClosed('search-team')) return ACTIVE_TICK_MS;
     var payload = ret && ret.payload ? ret.payload[ACK_SEARCH_TEAM_LIST] : null;
     var teams = payload && Array.isArray(payload.team) ? payload.team : [];
     for (var k = 0; k < teams.length; k++) {
@@ -1251,11 +1259,22 @@ export class TeamEngine {
       this.#appliedTeamId = teamId;
       this.#joinIdleRounds = 0; // 已锁定可申请的队 → 退避归零，散队后再找队从首档 5s 重新起步
       this.#joinRoundMark = -1;
-      await this.#sendPB(
+      var applyRet = await this.#sendPB(
         REQ_TEAM_APPLY_OR_CANCEL,
         { teamId: bits.int64(teamId), op: 1 },
         'apply-join-team',
       );
+      if (!applyRet || applyRet.code !== 0) {
+        // 未被受理（服务器拒因如 ava_team_tips_011=旧队返程未散队，或 CODE_NOT_SENT 未真正发出）：
+        //   必须回收记账，否则该 teamId 之后每次 7530 命中都会被 `teamId === #appliedTeamId` 当已申请跳过
+        //   （真机事故：END 竞态窗内 7522 被拒后连续 6 次搜到同一支 4/5 可加入队全被吞，卡到手动重启 feat）。
+        if (this.#appliedTeamId === teamId) this.#appliedTeamId = '';
+        log.info(
+          'join-team apply to %s not accepted (code=%s), released applied lock for retry',
+          teamId,
+          applyRet ? applyRet.code : CODE_NOT_SENT,
+        );
+      }
       return ACTIVE_TICK_MS;
     }
     // 整池空转一圈的判定：本拍搜到的下标回到/越过本圈锚点（游标单调前移，回绕才会出现 ≤）——一圈全无队可加才升一档
@@ -1275,6 +1294,23 @@ export class TeamEngine {
       `search-team-by-name: searched ${name} this tick (pool ${n} rotating, next tick #${(idx + 1) % n}), no under-full team hit`,
     );
     return this.#joinGap();
+  }
+
+  /**
+   * 找队链路 await 后复验闸门：等待期间入队（21371）或终局置闸（#finishHunt 置 #waitHome）已落地时
+   *   放弃本拍后续写包，避免在返程未散队窗口内发 7522 被拒。
+   * @param {string} stage 当前步骤（日志定位用）
+   * @returns {boolean} true=闸门已关（#team 已就位或 #waitHome 已置位）
+   */
+  #joinGateClosed(stage) {
+    if (!this.#team && !this.#waitHome) return false;
+    log.debug(
+      'join-team: gate closed at %s (team=%s, waitHome=%s), abort this tick',
+      stage,
+      this.#team ? this.#team.id : '-',
+      this.#waitHome ? 'set' : '-',
+    );
+    return true;
   }
 
   /**
