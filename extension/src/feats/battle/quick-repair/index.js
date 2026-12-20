@@ -6,7 +6,7 @@
  * 协议字典、去重不变式与合规说明见 core/repair/index.js 头部。
  *
  * 本模块：
- *   - 面板 descriptor（三场地维修矩阵 + 钻石日上限 + 今日已用）；
+ *   - 面板 descriptor（三场地维修矩阵 + 钻石日上限 + 今日已用只读行）；
  *   - push 唤醒（10120 / 13006 / 无双四模式队列变化）+ 慢心跳兜底；
  *   - pass 串行化由引擎负责：本 feat 的 pass 与战备坞 execute 排队共用同一在途令牌表，不会第二枪。
  *   - 配置经 configure() 灌入引擎；reactor 对未启用功能的重推也会经 toModuleCfg 同步，
@@ -143,7 +143,7 @@ const DEFAULT_CFG = defaultConfig();
  * kinds 覆盖本服 + 无双峡谷（AVA/TM/大师赛/传奇小队）+ 天梯三国 + 征服者 + 盟决，跨服战场图内持续自动修理；
  * 秘境（pab）由 world 门控隔离，不放行。places 限 base/world（医院 UI 所在场景）。
  * 面板按场地分三段：基地修理厂 / 战场抢修车间 / 无双修理厂——每段「维修矩阵（每格 select: 不维修/普通/道具/钻石）」；
- * 「加速预算」段为钻石日上限（0=不限）+ 「今日已用」只读行（当日钻石加速估算和）。
+ * 「加速预算」段为钻石日上限（0=不限）+ 「今日」只读行（已用 x/y 或已用 x）。
  * 存档版本 5：migrate 把 v4 数组+速度键合并为每格 mode 对象。
  */
 reactor.register({
@@ -199,15 +199,16 @@ reactor.register({
     },
     {
       key: 'goldUsedToday',
-      label: '今日已用',
-      section: '加速预算',
+      label: '今日加速预算',
       type: 'text',
+      status: true,
       get: function (c) {
-        // 日账未读回前显 '—'（不谎报 0）；有上限时按「已用/上限」夹紧展示，不限时只显已用
+        // 面板打开兜底读盘：功能未启用时也能看到上次持久化的当日已用；未读回前显 '—'（不谎报 0）
+        goldLedger.ensureLoaded();
         if (!goldLedger.loaded()) return '—';
         var spent = Math.max(0, Math.ceil(goldLedger.get('goldSpent') || 0));
         var cap = Number(c && c.goldDailyCap) || 0;
-        return cap > 0 ? Math.min(spent, cap) + '/' + cap : String(spent);
+        return cap > 0 ? '已用 ' + Math.min(spent, cap) + '/' + cap : '已用 ' + spent;
       },
     },
   ],
