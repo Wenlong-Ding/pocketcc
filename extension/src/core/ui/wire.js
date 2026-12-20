@@ -1,8 +1,7 @@
-// 面板事件绑定：wirePanel 把类别 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 登出 / 战斗模式
+// 面板事件绑定：wirePanel 把类别 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 战斗模式
 // 统一挂到面板根。动态可增删行的字段（ranges/multiopts/minerules/farmrules）走面板级事件委托。
 // 从 core/ui.js 迁出。骨架渲染在 panel.js，有状态控件装配在 field-types 各 module（assemble 钩子），纯 HTML 在 fields.js。
 import { createLog } from '../log.js';
-import { session } from '../game-api.js';
 import {
   configs,
   findFeature,
@@ -34,7 +33,6 @@ import {
   updateCanReload,
   setUpdateSysView,
   renderImportConfirm,
-  renderLogoutDialog,
   chatQuickKey,
 } from './panel.js';
 import { refreshFieldBox } from './fields.js';
@@ -75,7 +73,7 @@ const makeCtx = (f, fd, c, box, el) => ({
  * @param {Element} panel 面板根元素
  */
 export function wirePanel(panel) {
-  // 类别 TAB 点击切换（PC 主干左 TAB 与手机旧版 TAB 共用）：带 gate 的 TAB 未开时被 refreshTreeGates 置 disabled，原生不派发 click
+  // 类别 TAB 点击切换：带 gate 的 TAB 未开时被 refreshTreeGates 置 disabled，原生不派发 click
   panel.querySelectorAll('.pc-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       activateTab(panel, tab.dataset.tab);
@@ -221,8 +219,6 @@ export function wirePanel(panel) {
   wireCustomControls(panel);
   syncCustomControls(panel);
 
-  // 退出确认弹窗（唯一保留的模态弹窗）；旧版系统动作的更新/备份按钮只滚动定位到内联卡。
-  wireSysDialog(panel);
   wireUpdate(panel);
   // 设置备份（导出/导入）在卡内联确认；状态行现查不缓存（见 wireSettings 注释）。
   wireSettings(panel);
@@ -353,115 +349,6 @@ function wireCustomControls(panel) {
       });
     }
   });
-}
-
-/**
- * 系统动作绑定：退出 / 换号确认弹窗（全应用唯一保留的模态对话框）与旧版系统动作按钮的内联定位。
- *   - [data-sysact="logout"]（PC 系统 pane 登出按钮 / 旧版系统动作「退出」）打开退出确认弹窗；
- *   - [data-sysact="update"|"backup"]（旧版系统动作）只滚动并聚焦对应内联卡片（更新 / 设置备份），不弹窗；
- *   - data-dlgact="close" / 点遮罩 / 原生 Esc（dialog cancel→close）都会关闭并清空状态、归还焦点到触发按钮；
- *   - data-dlgact="logout-ok" 确认后先关弹窗再执行 session.logout()；
- *   - 状态（触发按钮）留在闭包里，UI 由 panel.js 的 renderLogoutDialog() 产出。
- * @param {Element} panel 面板根元素
- * @returns {{isOpen:function():boolean, open:function(Element):void, close:function():void, dlg:Element|null}}
- */
-function wireSysDialog(panel) {
-  const dlg = panel.querySelector('#pc-sysdlg');
-  /** @type {{trigger:Element|null}|null} */
-  let st = null;
-
-  /** 按当前状态重绘弹窗内容 */
-  function render() {
-    if (!dlg || !st) return;
-    const out = renderLogoutDialog();
-    dlg.dataset.tone = out.tone;
-    dlg.dataset.kind = 'logout';
-    dlg.innerHTML = out.html;
-  }
-
-  /** 打开退出确认弹窗；已打开时直接替换内容（不重复 showModal） */
-  function open(trigger) {
-    if (!dlg) return;
-    st = { trigger: trigger || null };
-    render();
-    if (dlg.open) return;
-    if (typeof dlg.showModal === 'function') dlg.showModal();
-    else dlg.setAttribute('open', '');
-    const target =
-      dlg.querySelector('.pc-dlgbtn:not(.pc-dlgbtn-primary)') || dlg.querySelector('.pc-dlgx');
-    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
-  }
-
-  /** 关闭弹窗并清空状态（trigger 焦点归还给触发它的按钮） */
-  function close() {
-    if (!dlg) return;
-    // 先关 dialog 再 finish：模态 dialog 打开期间焦点不能移出到面板按钮，关闭后归还才生效
-    if (dlg.open && typeof dlg.close === 'function') dlg.close();
-    else if (dlg.open) dlg.removeAttribute('open');
-    finish();
-  }
-
-  /** 终态清理：状态与内容置空，焦点仅在面板仍可见时归还触发按钮（可重入：close 事件会再调一次） */
-  function finish() {
-    const trigger = st && st.trigger;
-    st = null;
-    if (dlg) {
-      delete dlg.dataset.kind;
-      dlg.innerHTML = '';
-    }
-    if (trigger && trigger.isConnected && !panel.hidden && typeof trigger.focus === 'function') {
-      trigger.focus({ preventScroll: true });
-    }
-  }
-
-  /** 旧版系统动作「更新/备份」：滚动定位到内联卡片并把焦点交给卡内首个操作控件 */
-  function revealCard(selector) {
-    const card = panel.querySelector(selector);
-    if (!card) return;
-    if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
-    const target = card.querySelector('button, input, select');
-    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
-  }
-
-  if (dlg) {
-    // 原生 Esc / dialog.close() 都会派发 close 事件：统一在终态清状态与归还焦点
-    dlg.addEventListener('close', finish);
-    // 点遮罩关闭：原生模态 dialog 的遮罩点击目标是 dialog 自身（内部内容点击目标是子节点）
-    dlg.addEventListener('click', (e) => {
-      if (e.target === dlg) close();
-    });
-  }
-
-  panel.addEventListener('click', (e) => {
-    const t = e.target;
-    if (!t || !t.closest) return;
-    const opener = t.closest('[data-sysact]');
-    if (opener) {
-      const act = opener.dataset.sysact;
-      if (act === 'logout') open(opener);
-      else if (act === 'update') revealCard('.pc-sec[data-upd="1"]');
-      else if (act === 'backup') revealCard('.pc-sec[data-cfg="1"]');
-      return;
-    }
-    const closer = t.closest('#pc-sysdlg [data-dlgact="close"]');
-    if (closer) {
-      close();
-      return;
-    }
-    const logoutOk = t.closest('#pc-sysdlg [data-dlgact="logout-ok"]');
-    if (logoutOk) {
-      // 破坏性动作：确认后先收弹窗再登出（游戏登出符号收口于 core/game-api.js 防腐层）
-      close();
-      session.logout();
-    }
-  });
-
-  return {
-    dlg,
-    isOpen: () => !!(dlg && dlg.open && st),
-    open,
-    close,
-  };
 }
 
 /**
@@ -739,7 +626,7 @@ function wireSettings(panel) {
 
   /**
    * 导入校验：统一在设置备份卡内展开确认区（带覆盖范围与跨账号提醒，不落盘）。
-   * 两壳都走这条路径，不再退回原生 confirm。
+   * 统一走这条路径，不再退回原生 confirm。
    * @param {File} file 选中的备份件
    * @returns {Promise<void>}
    */

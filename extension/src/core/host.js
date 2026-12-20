@@ -3,8 +3,8 @@
 // 换壳 = 换 APK；浏览器扩展没有这个注入对象，壳可单独替换（shell.json / 内置提醒负责）。
 // 不拿 UA 当判据：安卓上的 Kiwi 浏览器同样能跑扩展，UA 不可靠；__pccShell__ 两边都有，分不出来。
 // 用途：① 面板「运行环境」读数与壳版本标注；② 1.0.0 壳的内置提醒只对扩展宿主生效（安卓走 APK 更新）。
-// 宿主身份（hostKind）与界面形态/能力判据分开：iOS Orion 等移动浏览器扩展宿主仍是 'ext'，
-// 但按触屏移动终端呈现 legacy 面板与触控交互层，且没有本机 dashcam sink。
+// 宿主身份（hostKind）与能力判据分开：iOS Orion 等移动浏览器扩展宿主仍是 'ext'，
+// 但按触屏移动终端启用共享触控交互层，且没有本机 dashcam sink（面板骨架三端统一）。
 /**
  * @returns {'android'|'ext'} 当前宿主：安卓 App / 浏览器扩展
  */
@@ -80,23 +80,4 @@ export function dashcamAvailable(nav, mm, kind) {
  */
 export function runLogOverlayAvailable() {
   return true;
-}
-
-/**
- * 是否走手机端旧版面板布局：安卓 App、触屏移动终端、粗指针或窄视口。
- * 桌面扩展保持新版固定窗口；该判据只决定界面形态，不参与宿主身份。
- * @param {{userAgent?:string,maxTouchPoints?:number}|null} [nav]
- * @param {((q:string)=>MediaQueryList)|null} [mm]
- * @returns {boolean}
- */
-export function isLegacyUIHost(nav, mm) {
-  if (hostKind() === 'android') return true;
-  if (isTouchMobileDevice(nav, mm)) return true;
-  const match = mm !== undefined ? mm : globalMatchMedia();
-  if (!match) return false;
-  try {
-    return !!match('(pointer: coarse)').matches || !!match('(max-width: 560px)').matches;
-  } catch (e) {
-    return false;
-  }
 }

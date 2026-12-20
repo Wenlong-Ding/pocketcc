@@ -1,7 +1,7 @@
-// PC 主干单窗口与系统卡片回归：标题 + 世界/钻石行 + 战斗模式条 + 左侧文字 TAB + 右侧 pane；
-// 运行日志收回系统设置内卡片（默认日志等级调试），软件更新/设置备份卡两壳内联（更新/备份确认在卡内完成，
-// 仅退出/换号保留确认弹窗）；手机旧版系统 pane 保留系统动作栏并内联更新/备份/运行日志卡。
-// 同时锁 updateSysBody / renderImportConfirm / renderLogoutDialog 纯函数的关键文案、动作与判据。
+// 统一骨架与系统卡片回归：标题栏 + 类别 TAB（图标/标签/启用计数，桌面左栏、窄屏顶部横滑）+ 类别 pane，
+// 战斗模式为战斗设置首张卡片；运行日志收回系统设置内卡片（默认日志等级调试），系统 pane 尾部为
+// 内联更新/备份卡（更新/备份确认在卡内完成；旧系统动作栏与退出确认弹窗已移除）。
+// 同时锁 updateSysBody / renderImportConfirm 纯函数的关键文案、动作与判据。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -39,7 +39,6 @@ const {
   updateCanReload,
   buildSettingsSys,
   renderImportConfirm,
-  renderLogoutDialog,
   setUpdateSysView,
 } = await import('../../../extension/src/core/ui/panel.js');
 const { configs, features, findFeature } = await import('../../../extension/src/core/registry.js');
@@ -82,32 +81,64 @@ function snap(over) {
 }
 const SRC = { ver: '1.3.0', from: 'baseline', degraded: false, shellVer: '1.3.0' };
 
-test('PC 主干骨架：标题 + 状态行 + 顶部战斗模式 + 六个文字分类 TAB，无旧版左树/系统动作栏', () => {
+test('统一骨架：标题栏（含钻石胶囊）+ 六类别 TAB（含计数）+ 战斗模式卡，无编号分段/旧树/旧动作栏', () => {
   const html = buildPanelHTML();
-  assert.match(html, /<h3>口袋控制中心<span class="pc-sub">POCKETCC<\/span><\/h3>/);
   assert.match(
     html,
-    /<div class="pc-headrow">\s*<div class="pc-world" id="pc-world"><\/div>\s*<div class="pc-gem" id="pc-gem"><\/div>\s*<\/div>/,
+    /<div class="pc-titlebar">\s*<div class="pc-tb-title">口袋控制中心<span class="pc-sub">POCKETCC<\/span><\/div>\s*<div class="pc-gem" id="pc-gem"><\/div>\s*<div class="pc-tb-tools">/,
   );
-  assert.match(
-    html,
-    /<label class="pc-mode"><span>战斗模式<\/span><input type="checkbox" id="pc-combat"><\/label>/,
+  assert.ok(html.includes('id="pc-theme"') && html.includes('id="pc-winclose"'));
+  assert.ok(!html.includes('<h3>'), '统一骨架不再渲染旧 PC h3 标题');
+  assert.ok(!html.includes('class="pc-mode"'), '不再渲染旧顶部战斗模式条');
+  assert.match(html, /<div class="pc-sec pc-modecard"[^>]*>/);
+  assert.equal(html.split('id="pc-combat"').length - 1, 1, '战斗模式开关唯一');
+  const battle = paneOf(html, 'battle');
+  const modePos = battle.indexOf('pc-modecard');
+  assert.ok(
+    modePos > 0 && modePos < battle.indexOf('class="pc-sec', modePos + 1),
+    '战斗模式卡位于战斗设置 pane 首位',
   );
   const tabs = [...html.matchAll(/<button class="pc-tab[^"]*" id="pc-tab-([^"]+)"/g)].map(
     (m) => m[1],
   );
   assert.deepEqual(tabs, ['player', 'alliance', 'activity', 'cq26', 'battle', 'system']);
   assert.match(html, /class="pc-tabbar" role="tablist" aria-orientation="vertical"/);
-  assert.ok(!html.includes('pc-sidefoot'), 'PC 不再有左下角系统动作栏');
-  assert.ok(!html.includes('pc-tree'), 'PC 不再使用两级左树');
-  assert.ok(!html.includes('pc-sysactions'), 'PC 不再渲染旧版系统动作按钮组');
-  assert.ok(!html.includes('pc-side-update'), 'PC 不再使用旧版系统动作按钮');
-  assert.ok(!html.includes('pc-pane-pcSys'), 'PC 不再渲染系统伪叶子 pane');
-  assert.ok(!html.includes('id="pc-pane-runLog"'), '顶层运行日志 pane 已移除');
-  assert.ok(html.includes('id="pc-sysdlg"'), 'PC 挂载系统弹窗 dialog 壳');
+  const tabHtml = [...html.matchAll(/<button class="pc-tab[^"]*"[^>]*>[\s\S]*?<\/button>/g)].map(
+    (m) => m[0],
+  );
+  assert.equal(tabHtml.length, 6);
+  for (const tab of tabHtml) {
+    assert.match(tab, /class="pc-ticon"/, 'TAB 带图标');
+    assert.match(tab, /class="pc-tlabel"/, 'TAB 带标签');
+    assert.match(tab, /<span class="pc-tcount">\d+\/\d+<\/span>/, 'TAB 带启用计数');
+  }
+  assert.match(
+    html,
+    /<span class="pc-gcount" data-gid="playerBasics" title="已启用 0\/\d+">0\/\d+<\/span>/,
+    '组卡片头带启用计数',
+  );
+  for (const removed of [
+    'pc-legacy',
+    'pc-headrow',
+    'pc-world',
+    'pc-sidefoot',
+    'pc-tree',
+    'pc-pane-pcSys',
+    'id="pc-pane-runLog"',
+    'pc-secthead',
+    'pc-sectnum',
+    '系统操作',
+    'pc-sysactions',
+    'pc-side-update',
+    'pc-side-backup',
+    'pc-side-logout',
+    'pc-sysdlg',
+  ]) {
+    assert.ok(!html.includes(removed), `统一骨架不应含 ${removed}`);
+  }
 });
 
-test('PC 系统 pane：运行日志卡收回系统设置（默认调试等级），尾部仍为快捷键/更新/备份/登出', () => {
+test('系统 pane：运行日志卡收回系统设置（默认调试等级），尾部为内联更新/备份卡', () => {
   const html = buildPanelHTML();
   const sys = paneOf(html, 'system');
   assert.ok(sys.includes('快捷键一览'), '系统设置保留快捷键一览');
@@ -194,46 +225,23 @@ test('PC 系统 pane：运行日志卡收回系统设置（默认调试等级）
   const hkPos = pos('data-hk="1"');
   const updPos = pos('data-upd="1"');
   const cfgPos = pos('data-cfg="1"');
-  const logoutPos = pos('id="pc-logout"');
   assert.ok(
-    dashPos > 0 && dashPos < hkPos && hkPos < updPos && updPos < cfgPos && cfgPos < logoutPos,
-    '系统 pane 顺序：运行日志/快捷键一览/更新/备份/登出',
+    dashPos > 0 && dashPos < hkPos && hkPos < updPos && updPos < cfgPos,
+    '系统 pane 顺序：运行日志/快捷键一览/更新/备份',
   );
   assert.ok(sys.includes('data-upd-body="1"'), '软件更新卡保留状态体');
-  assert.match(sys, /id="pc-logout"[^>]*data-sysact="logout" aria-haspopup="dialog"/);
+  assert.ok(!html.includes('id="pc-logout"'), '旧 PC 独立登出按钮已移除');
+  assert.ok(!html.includes('系统操作'), '不再渲染 03 系统操作编号分段');
+  assert.ok(!html.includes('pc-secthead'));
   assert.ok(!html.includes('data-item="pcSysUpdate"'), '更新不再走旧 pane 导航');
   assert.ok(!html.includes('data-item="pcSysBackup"'), '备份不再走旧 pane 导航');
   assert.ok(!html.includes('data-item="pcSysLogout"'), '退出不参与 pane 导航');
-});
-
-test('旧版系统 pane：系统操作栏 + 内联更新/备份卡 + 运行日志卡，无独立日志 pane', () => {
-  const legacy = buildPanelHTML(true);
-  assert.ok(!legacy.includes('id="pc-tab-runLog"'));
-  assert.ok(!legacy.includes('id="pc-pane-runLog"'));
-  assert.ok(!legacy.includes('data-fid="runLog"'));
-  const lSys = paneOf(legacy, 'system');
-  assert.ok(lSys.includes('系统操作'));
-  assert.match(lSys, /class="pc-sysactions"/);
-  for (const id of ['pc-side-update', 'pc-side-backup', 'pc-side-logout']) {
-    assert.ok(lSys.includes(`id="${id}"`), `旧版系统操作应含 ${id}`);
-  }
-  for (const needle of [
-    '运行日志',
-    'data-fid="dashcam"',
-    'id="pc-dash-lvl"',
-    'data-upd="1"',
-    'data-cfg="1"',
-  ]) {
-    assert.ok(lSys.includes(needle), `旧版系统 pane 应含 ${needle}`);
-  }
-  assert.match(lSys, /class="pc-sec ms-dashcard" data-fid="dashcam"/);
-  assert.match(lSys, /<div class="pc-sec-body ms-dashbody" hidden>/);
-  assert.ok(legacy.includes('id="pc-sysdlg"'), '旧版挂载共享系统弹窗壳');
-  for (const needle of ['pc-logbox', 'pc-loglist', 'pc-log-sum', 'ms-logbody', 'pc-logauto']) {
-    assert.ok(!lSys.includes(needle), `旧版系统 pane 不应含 ${needle}`);
-  }
-  assert.ok(!legacy.includes('id="pc-logout"'), '旧版使用系统动作栏退出按钮');
-  assert.ok(!legacy.includes('pc-sidefoot'));
+  assert.ok(!sys.includes('pc-sysactions'));
+  assert.ok(!sys.includes('pc-side-update') && !sys.includes('pc-side-backup'));
+  assert.ok(!sys.includes('pc-side-logout'));
+  assert.ok(!sys.includes('pc-logbox'));
+  assert.ok(!sys.includes('id="pc-loglist"'));
+  assert.equal(html.split('id="pc-sysdlg"').length - 1, 0);
 });
 
 test('聊天窗口卡：标签改为时间戳格式，快捷切换多选与格式下拉共用等宽类', () => {
@@ -246,7 +254,7 @@ test('聊天窗口卡：标签改为时间戳格式，快捷切换多选与格�
   );
 });
 
-test('运行日志卡「唤出」：feature 挂 panelOpen 后双壳始终渲染行为日志浮窗入口（不随系统日志开关置灰）', () => {
+test('运行日志卡「唤出」：feature 挂 panelOpen 后始终渲染行为日志浮窗入口（不随系统日志开关置灰）', () => {
   const f = findFeature('dashcam');
   assert.ok(f);
   const prev = f.panelOpen;
@@ -257,19 +265,17 @@ test('运行日志卡「唤出」：feature 挂 panelOpen 后双壳始终渲染�
   try {
     for (const enabled of [false, true]) {
       configs.dashcam.enabled = enabled;
-      for (const legacy of [false, true]) {
-        const html = buildPanelHTML(legacy);
-        assert.equal(
-          html.split('class="pc-sec-open" data-fid="dashcam"').length - 1,
-          1,
-          `${legacy ? '旧版' : 'PC'} 应有一个行为日志浮窗唤出按钮`,
-        );
-        assert.match(
-          html,
-          /<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="dashcam" title="唤出行为日志浮窗并收起面板（Ctrl\+L）">唤出<\/button><kbd class="pc-sec-key">Ctrl\+L<\/kbd><\/span>/,
-        );
-        assert.ok(!html.includes('需先启用本功能（Ctrl+L）'), '行为日志入口不随系统日志开关置灰');
-      }
+      const html = buildPanelHTML();
+      assert.equal(
+        html.split('class="pc-sec-open" data-fid="dashcam"').length - 1,
+        1,
+        '应有一个行为日志浮窗唤出按钮',
+      );
+      assert.match(
+        html,
+        /<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="dashcam" title="唤出行为日志浮窗并收起面板（Ctrl\+L）">唤出<\/button><kbd class="pc-sec-key">Ctrl\+L<\/kbd><\/span>/,
+      );
+      assert.ok(!html.includes('需先启用本功能（Ctrl+L）'), '行为日志入口不随系统日志开关置灰');
     }
   } finally {
     configs.dashcam.enabled = prevEnabled;
@@ -278,17 +284,6 @@ test('运行日志卡「唤出」：feature 挂 panelOpen 后双壳始终渲染�
     if (prevHotkey === undefined) delete f.panelHotkey;
     else f.panelHotkey = prevHotkey;
   }
-});
-
-test('退出确认弹窗：危险色样式 + 取消/确认退出按钮，确认才执行登出', () => {
-  const { tone, html } = renderLogoutDialog();
-  assert.equal(tone, 'danger');
-  assert.match(html, /class="pc-dlgttl" id="pc-dlg-ttl">确认退出 \/ 换号？</);
-  assert.ok(html.includes('将退出当前账号并返回登录界面'));
-  assert.ok(html.includes('退出后当前账号的所有自动化任务随之停止'));
-  assert.ok(html.includes('data-dlgact="close"'));
-  assert.ok(html.includes('data-dlgact="logout-ok"'));
-  assert.ok(html.includes('data-variant="danger"'));
 });
 
 test('更新卡片主态（有新版）：状态绿条 + 版本行 + 检查/清除/立即刷新入口 + 自动检查开关', () => {

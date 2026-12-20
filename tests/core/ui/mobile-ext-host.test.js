@@ -77,9 +77,8 @@ test('Orion 形态移动扩展宿主：系统日志设置只读降级、行为�
     const dash = findMenuNode('dashcam');
     assert.ok(dash);
     assert.equal(dash.label, '运行日志');
-    const legacy = buildPanelHTML(true);
-    const desktop = buildPanelHTML(false);
-    for (const html of [legacy, desktop]) {
+    const html = buildPanelHTML();
+    {
       for (const old of ['netRecord', 'logRecord', 'netLog', 'eventLog']) {
         assert.ok(!html.includes(`data-fid="${old}"`), `不应渲染 ${old} 卡片`);
       }
@@ -144,10 +143,10 @@ test('Orion 形态移动扩展宿主：系统日志设置只读降级、行为�
         ['player', 'alliance', 'activity', 'cq26', 'battle', 'system'],
       );
     }
-    // 旧版系统 pane：菜单顺序含运行日志卡，系统操作区含内联更新/备份卡与三格动作栏
-    assert.ok(legacy.includes('pc-sysactions'));
-    const lSys = paneOf(legacy, 'system');
-    assert.ok(lSys.includes('系统操作'));
+    // 统一系统 pane：菜单顺序含运行日志卡，尾部内联更新/备份卡
+    const sys = paneOf(html, 'system');
+    assert.ok(!sys.includes('系统操作'), '不再渲染系统操作编号分段');
+    assert.ok(!sys.includes('pc-secthead'));
     for (const needle of [
       '运行日志',
       'data-fid="dashcam"',
@@ -155,31 +154,24 @@ test('Orion 形态移动扩展宿主：系统日志设置只读降级、行为�
       'data-upd="1"',
       'data-cfg="1"',
     ]) {
-      assert.ok(lSys.includes(needle), `旧版系统 pane 应含 ${needle}`);
+      assert.ok(sys.includes(needle), `系统 pane 应含 ${needle}`);
     }
-    assert.ok(!lSys.includes('pc-logbox'));
-    assert.ok(!lSys.includes('id="pc-loglist"'));
+    assert.ok(!html.includes('pc-sysactions'), '系统动作栏已移除');
+    assert.ok(!sys.includes('pc-side-update'));
+    assert.ok(!sys.includes('pc-side-backup'));
+    assert.ok(!sys.includes('pc-side-logout'));
+    assert.ok(!sys.includes('pc-logbox'));
+    assert.ok(!sys.includes('id="pc-loglist"'));
+    assert.ok(!sys.includes('id="pc-logout"'), '旧 PC 独立登出按钮已移除');
+    assert.ok(!sys.includes('ms-logcard'));
     assert.ok(
-      lSys.indexOf('data-fid="dashcam"') < lSys.indexOf('data-upd="1"'),
-      '运行日志卡在系统操作区之前',
+      sys.indexOf('data-fid="dashcam"') < sys.indexOf('data-upd="1"') &&
+        sys.indexOf('data-upd="1"') < sys.indexOf('data-cfg="1"'),
+      '运行日志卡在内联更新卡之前，更新卡在备份卡之前',
     );
-    // PC 主干：系统 pane 含运行日志卡与内联更新/备份/登出，无 runLog pane
-    assert.ok(!desktop.includes('pc-sidefoot'), 'PC 不再有旧版左下角系统动作栏');
-    const dSys = paneOf(desktop, 'system');
-    for (const needle of [
-      '运行日志',
-      'data-fid="dashcam"',
-      'id="pc-dash-lvl"',
-      'data-upd="1"',
-      'data-cfg="1"',
-      'id="pc-logout"',
-    ]) {
-      assert.ok(dSys.includes(needle), `PC 系统 pane 应含 ${needle}`);
-    }
-    assert.ok(!dSys.includes('ms-logcard'));
-    assert.ok(!dSys.includes('id="pc-loglist"'));
-    assert.ok(!desktop.includes('id="pc-pane-runLog"'));
-    assert.ok(!legacy.includes('id="pc-pane-runLog"'));
+    assert.ok(!html.includes('pc-legacy'), '统一骨架不再有双壳标记');
+    assert.ok(!html.includes('pc-sidefoot'));
+    assert.ok(!html.includes('id="pc-pane-runLog"'));
   } finally {
     restoreNavigator();
   }
@@ -285,7 +277,10 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
     readFileSync(new URL('../../../extension/manifest.json', import.meta.url), 'utf8'),
   );
 
-  assert.match(index, /isLegacyUIHost\(\)/);
+  assert.ok(!index.includes('isLegacyUIHost'), 'PC 与移动端统一骨架，不再按宿主判据切壳');
+  assert.match(index, /panel\.innerHTML = buildPanelHTML\(\);/);
+  assert.ok(!index.includes('pc-legacy'), '不再按宿主切换旧版/PC 骨架类名');
+  assert.ok(!index.includes('legacyUI'));
   assert.match(index, /if \(isMobileTouchExtHost\(\)\) installMobileTouchUI\(\);/);
   assert.match(index, /mountRunLogOverlay\(\)/);
   assert.match(index, /findFeature\('dashcam'\)/);

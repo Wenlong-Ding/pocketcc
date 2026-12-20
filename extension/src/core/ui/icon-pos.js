@@ -30,7 +30,7 @@ export function clampPos(pos) {
 }
 
 /**
- * 面板拖动位置钳制（桌面 left/top 与手机旧版视觉锚点共用）：整块面板夹在可视视口内并留 margin；面板比视口大时退化为视口居中。
+ * 面板拖动位置钳制（left/top 与视觉锚点两种模式共用）：整块面板夹在可视视口内并留 margin；面板比视口大时退化为视口居中。
  * @param {{x:number, y:number}} pos 期望视觉左上角
  * @param {{w:number, h:number}} size 面板视觉宽高（缩放档已乘 zoom）
  * @param {{x:number, y:number, w:number, h:number}} viewport 可视视口（含 visualViewport 偏移）

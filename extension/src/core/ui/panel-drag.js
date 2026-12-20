@@ -1,4 +1,4 @@
-// 面板标题栏拖动（手机旧版标题栏）：按住标题栏空白/标题区移动面板，按钮等交互控件不拦截。
+// 面板标题栏拖动：按住标题栏空白/标题区移动面板，按钮等交互控件不拦截。
 // 提供 anchor 回调时读写视觉锚点（panelAnchor），transform:scale 的换算由回调负责；
 // 未提供时退回 left/top + .pc-panel-moved 模式（通用后备，供独立调用/单测使用）。
 import { clampPanelPos } from './icon-pos.js';
@@ -30,7 +30,7 @@ export function installPanelDrag(panel, opts) {
   const anchor = opts.anchor || null;
   /** @type {?PanelPoint} 桌面模式：拖动后的布局左上角（锚点模式以 anchor.read 为准） */
   let movedPos = null;
-  /** 是否发生过渡动（手机旧版据此不再随图标回锚） */
+  /** 是否发生过拖动（据此不再随图标回锚） */
   let hasMoved = false;
   /** @type {?{pid:number, sx:number, sy:number, ox:number, oy:number, slop:number, moved:boolean}} */
   let drag = null;
@@ -49,7 +49,7 @@ export function installPanelDrag(panel, opts) {
   }
 
   /**
-   * 落位：桌面写 left/top 并切 moved 态；手机旧版交给调用方写视觉锚点（含 scale 换算）。
+   * 落位：无 anchor 时写 left/top 并切 moved 态；有 anchor 时交给调用方写视觉锚点（含 scale 换算）。
    * @param {PanelPoint} pos 视觉坐标
    * @returns {void}
    */

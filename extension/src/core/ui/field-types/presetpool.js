@@ -38,9 +38,9 @@ function presetPoolInnerHTML(list, fd) {
       if (!opts) opts = `<option value="${v}" selected>${presetLabel(v)}</option>`; // 全占用的兜底（不该发生）
       return (
         `<div class="pc-pprow" data-idx="${i}">` +
-        `<span class="pc-ppslot" title="出兵顺序">#${i + 1}</span>` +
+        `<span class="pc-ppslot" title="打野队列顺序">打野队列${i + 1}</span>` +
         `<select class="pc-ppsel" title="该位的战斗预设">${opts}</select>` +
-        `<button class="pc-ppdel" type="button" title="移出战斗预设池" aria-label="移出战斗预设池（第 ${i + 1} 位）">×</button>` +
+        `<button class="pc-ppdel" type="button" title="移出战斗预设池" aria-label="移出打野队列${i + 1}">×</button>` +
         `</div>`
       );
     })

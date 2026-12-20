@@ -157,35 +157,19 @@ test('「唤出」按钮：前三功能未启用时置灰并附快捷键说明�
   try {
     setNavigator(DESKTOP_UA, 0);
     setAllEnabled(false);
-    for (const legacy of [false, true]) {
-      const html = buildPanelHTML(legacy);
-      for (const [fid, key] of OPEN_CASES.slice(0, 3)) {
-        const off = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="${fid}" title="需先启用本功能（${key}）" disabled>唤出</button><kbd class="pc-sec-key">${key}</kbd></span>`;
-        assert.equal(
-          html.split(off).length - 1,
-          1,
-          `${legacy ? '旧版' : 'PC'} 应有一个置灰的 ${fid} 唤出入口`,
-        );
-      }
-      const dashBtn = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="dashcam" title="唤出行为日志浮窗并收起面板（Ctrl+L）">唤出</button><kbd class="pc-sec-key">Ctrl+L</kbd></span>`;
-      assert.equal(
-        html.split(dashBtn).length - 1,
-        1,
-        `${legacy ? '旧版' : 'PC'} 行为日志唤出入口不应置灰`,
-      );
+    const offHtml = buildPanelHTML();
+    for (const [fid, key] of OPEN_CASES.slice(0, 3)) {
+      const off = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="${fid}" title="需先启用本功能（${key}）" disabled>唤出</button><kbd class="pc-sec-key">${key}</kbd></span>`;
+      assert.equal(offHtml.split(off).length - 1, 1, `应有一个置灰的 ${fid} 唤出入口`);
     }
+    const dashBtn = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="dashcam" title="唤出行为日志浮窗并收起面板（Ctrl+L）">唤出</button><kbd class="pc-sec-key">Ctrl+L</kbd></span>`;
+    assert.equal(offHtml.split(dashBtn).length - 1, 1, '行为日志唤出入口不应置灰');
     setAllEnabled(true);
-    for (const legacy of [false, true]) {
-      const html = buildPanelHTML(legacy);
-      for (const [fid, key, base] of OPEN_CASES) {
-        const on = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="${fid}" title="${base}（${key}）">唤出</button><kbd class="pc-sec-key">${key}</kbd></span>`;
-        assert.equal(
-          html.split(on).length - 1,
-          1,
-          `${legacy ? '旧版' : 'PC'} 应有一个可用的 ${fid} 唤出入口`,
-        );
-        assert.ok(!html.includes(`class="pc-sec-open" data-fid="${fid}" title="需先启用`));
-      }
+    const onHtml = buildPanelHTML();
+    for (const [fid, key, base] of OPEN_CASES) {
+      const on = `<span class="pc-sec-ops"><button type="button" class="pc-sec-open" data-fid="${fid}" title="${base}（${key}）">唤出</button><kbd class="pc-sec-key">${key}</kbd></span>`;
+      assert.equal(onHtml.split(on).length - 1, 1, `应有一个可用的 ${fid} 唤出入口`);
+      assert.ok(!onHtml.includes(`class="pc-sec-open" data-fid="${fid}" title="需先启用`));
     }
   } finally {
     restoreNavigator();

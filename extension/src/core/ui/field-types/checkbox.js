@@ -12,28 +12,32 @@
  *   的描述符回调先例），供「开关翻动时联动改写其它键」类需求（如夺宝奇兵按场次开关开启瞬间播种矩阵）；
  *   回调就地 mutate cfg，随后统一 commit 落盘+热更，不另开提交流管道。缺省无回调时行为与旧版逐字一致。
  *
- * 依赖面 = ctx（dispatcher 传入）；不反查 fields.js/wire.js。
+ * 依赖面 = ctx（dispatcher 传入）+ dom.escAttr；不反查 fields.js/wire.js。
  */
+import { escAttr } from '../dom.js';
 
 /**
  * 行 HTML：label 接一枚 .pc-fchk（data-id/data-key 镜像旧 schema），现值 = c[fd.key]。
+ * 可选 fd.hint：默认在开关行下方渲染整行 .pc-rnghint（长说明完整换行，不省略）；
+ *   fd.hintInline:true 时保留紧凑行（城市技能）——技能名作行标签，弱化小字说明与开关同排。
  * @param {boolean} val 配置里的字段值（本类型直接读 c[fd.key]，val 仅占位对齐 module render 签名）
- * @param {object} fd 字段描述符（label / key）
+ * @param {object} fd 字段描述符（label / key / hint / hintInline）
  * @param {object} c 该功能当前配置
  * @param {string} fid 功能 id
  * @returns {string}
  */
 function renderCheckbox(val, fd, c, fid) {
   void val;
-  // fd.hint 可选：紧凑行（城市技能）——技能名作行标签，弱化小字说明行为，与开关同排
-  const tight = fd.hint ? ' pc-frow' : '';
-  const lab = fd.hint
-    ? `<span class="pc-flab"><span class="pc-fname">${fd.label}</span><i class="pc-fhint">${fd.hint}</i></span>`
+  const inlineHint = !!(fd.hint && fd.hintInline);
+  const tight = inlineHint ? ' pc-frow' : '';
+  const lab = inlineHint
+    ? `<span class="pc-flab"><span class="pc-fname">${fd.label}</span><i class="pc-fhint">${escAttr(fd.hint)}</i></span>`
     : `<span>${fd.label}</span>`;
-  return (
+  const row =
     `<label class="pc-row${tight}">${lab}` +
-    `<input type="checkbox" class="pc-fchk" data-id="${fid}" data-key="${fd.key}" ${c[fd.key] ? 'checked' : ''}></label>`
-  );
+    `<input type="checkbox" class="pc-fchk" data-id="${fid}" data-key="${fd.key}" ${c[fd.key] ? 'checked' : ''}></label>`;
+  if (!fd.hint || inlineHint) return row;
+  return `<div class="pc-cbhint">${row}<div class="pc-rnghint">${escAttr(fd.hint)}</div></div>`;
 }
 
 /** 开关行类型（inline，click 止折叠 + change 写勾选态；interface 形状见 index.js 头注释） */

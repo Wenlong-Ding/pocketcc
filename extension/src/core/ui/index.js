@@ -26,14 +26,12 @@ import {
   rerenderFeatureCard,
   rerenderUpdateSys,
   syncControls,
-  buildWorldStatus,
   buildDiamondStatus,
 } from './panel.js';
 import { wirePanel, wireControls } from './wire.js';
 import { mountTheme } from './theme.js';
 import { mountRunLogOverlay } from './run-log-overlay.js';
-import { worldState } from '../world/state.js';
-import { dashcamAvailable, isLegacyUIHost, isMobileTouchExtHost } from '../host.js';
+import { dashcamAvailable, isMobileTouchExtHost } from '../host.js';
 import { installMobileTouchUI } from '../mobile-touch.js';
 
 /** 扩展重载后旧页面的存储桥已断：面板顶部只读警告（不自动刷新、不打断游戏进程） */
@@ -93,7 +91,6 @@ export async function mountUI() {
   renderIcon();
   bus.on(EVT.MODE_CHANGE, renderIcon);
 
-  const legacyUI = isLegacyUIHost();
   // 行为日志浮窗与全局 Ctrl+L 先挂好：面板卡片「唤出」在 buildPanelHTML 时按 feature.panelOpen 是否存在渲染按钮。
   // 行为日志独立于运行日志（dashcam）开关与系统日志等级，面板停用不再关闭浮窗。
   const runLog = mountRunLogOverlay();
@@ -106,12 +103,12 @@ export async function mountUI() {
   }
   const panel = document.createElement('div');
   panel.id = 'pc-panel';
-  // 手机端走旧版壳（安卓 App / 粗指针触屏 / 窄视口初始挂载）：640 宽自动高度、旧版类别 TAB + 01/02/03/04 分区卡片；
-  // 桌面浏览器扩展回到主干 PC 布局：520 宽自动高度单窗口、居中可拖动、88px 左侧文字 TAB + 右侧功能设置区。
-  panel.className = legacyUI ? 'pc-panel pc-legacy' : 'pc-panel';
+  // PC 与移动端共用同一套骨架：570 宽自动高度面板（右侧 pane 400），标题栏 + 类别 TAB（桌面左栏 / 窄屏顶部横滑）+ 类别 pane；
+  // 宽度档位与 TAB 方向由容器宽度 data-size 决定，不再按宿主维护两套壳。
+  panel.className = 'pc-panel';
   panel.dataset.host = dashcamAvailable() ? 'desktop' : 'ios';
   panel.hidden = true;
-  panel.innerHTML = buildPanelHTML(legacyUI);
+  panel.innerHTML = buildPanelHTML();
 
   root.appendChild(icon);
   root.appendChild(panel);
@@ -160,27 +157,13 @@ export async function mountUI() {
     if (panel.hidden) return;
     const w = panel.offsetWidth;
     if (!w) return;
-    // 按面板实际宽度分档：PC 单窗口 520（lg ≥481 走左 TAB，窄屏横滑 TAB），旧版定宽 640（lg ≥640 恢复左侧竖排 TAB）
-    const size = legacyUI
-      ? w < 340
-        ? 'xs'
-        : w <= 544
-          ? 'sm'
-          : w < 640
-            ? 'md'
-            : 'lg'
-      : w < 340
-        ? 'xs'
-        : w <= 430
-          ? 'sm'
-          : w <= 480
-            ? 'md'
-            : 'lg';
+    // 按面板实际宽度分档：570 设计宽（lg ≥481 走左 TAB，窄屏横滑 TAB）
+    const size = w < 340 ? 'xs' : w <= 430 ? 'sm' : w <= 480 ? 'md' : 'lg';
     if (panel.dataset.size !== size) panel.dataset.size = size;
   }
 
-  // 标题栏拖动（手机旧版有标题栏；PC 无标题栏时 moved() 恒为 false，由 placePanel 持续锚定浮动图标）：
-  // 两壳统一读写 panelAnchor 视觉坐标（scale 换算由 applyPanelAnchor 负责），手动拖动后不再随图标回锚。
+  // 标题栏拖动：按住标题栏移动面板并读写 panelAnchor 视觉坐标（scale 换算由 applyPanelAnchor 负责），
+  // 手动拖动后不再随图标回锚；未拖动时由 placePanel 锚定浮动图标。
   const panelDrag = installPanelDrag(panel, {
     viewport: viewportBox,
     anchor: {
@@ -193,6 +176,19 @@ export async function mountUI() {
     },
   });
 
+  // 窄屏 TAB 条是单行横滑，两端淡蓝小箭头提示哪边还有未露出的类别（纯视觉，不拦截触摸）。
+  // 面板 hidden 时布局为零量不到溢出，故除 scroll 事件外，开面板/resize 后还要主动重算一次。
+  const tabScroll = panel.querySelector('.pc-tabscroll');
+  const tabbar = panel.querySelector('.pc-tabbar');
+  let syncTabMore = () => {
+    if (!tabScroll || !tabbar) return;
+    const max = tabbar.scrollWidth - tabbar.clientWidth;
+    const x = tabbar.scrollLeft;
+    tabScroll.classList.toggle('pc-more-l', max > 1 && x > 1);
+    tabScroll.classList.toggle('pc-more-r', max > 1 && x < max - 1);
+  };
+  if (tabbar) tabbar.addEventListener('scroll', syncTabMore, { passive: true });
+
   // 面板内容高度变化（切页签/展开卡片/动态字段）后重新锚定浮动图标，避免面板脱离图标或底边越出视口——
   // placePanel 自身的 hidden 切换会二次触发观察，用 roSuppressUntil 抑制窗口防「重锚→观察→重锚」死循环。
   // 手动拖动过的面板保留用户位置，仅把越界边钳回视口；同时监听面板宽度同步 data-size 与 TAB 横滑箭头。
@@ -204,22 +200,6 @@ export async function mountUI() {
       else placePanel();
       syncTabMore();
     }).observe(panel);
-  }
-
-  // 手机端旧版：窄屏 TAB 条是单行横滑，两端淡蓝小箭头提示哪边还有未露出的类别（纯视觉，不拦截触摸）。
-  // 面板 hidden 时布局为零量不到溢出，故除 scroll 事件外，开面板/resize 后还要主动重算一次；桌面新版无此条。
-  let syncTabMore = () => {};
-  if (legacyUI) {
-    const tabScroll = panel.querySelector('.pc-tabscroll');
-    const tabbar = panel.querySelector('.pc-tabbar');
-    syncTabMore = () => {
-      if (!tabScroll || !tabbar) return;
-      const max = tabbar.scrollWidth - tabbar.clientWidth;
-      const x = tabbar.scrollLeft;
-      tabScroll.classList.toggle('pc-more-l', max > 1 && x > 1);
-      tabScroll.classList.toggle('pc-more-r', max > 1 && x < max - 1);
-    };
-    if (tabbar) tabbar.addEventListener('scroll', syncTabMore, { passive: true });
   }
 
   // 可视视口变化（移动端软键盘弹出/收起、地址栏伸缩、捏合缩放）：同步高度上限并钳回越界边；
@@ -246,34 +226,22 @@ export async function mountUI() {
   refreshFieldVisibility(panel); // 条件字段（fd.showIf）初始态：按当前配置把不该出现的行收起
   refreshTreeGates(panel); // 活动型类别（CQ26印石）初始可点态；游戏符号未就绪时下面开面板还会再核一次
   refreshFeatureAvailability(panel); // 功能卡片/子项的可用性（场景/战斗模式/活动闸）初始置灰态
-  refreshTreeCounts(panel); // 左树类别小计/组子项小计/叶子状态灯（旧版为 TAB 计数）初始态
+  refreshTreeCounts(panel); // 类别 TAB 与组卡片头启用计数（on/total）初始态
 
   // 战斗模式复选框随模式广播同步（含下面的 F8 热键切换，避免图标翻了但面板未跟着变）
   bus.on(EVT.MODE_CHANGE, () => {
     const cb = panel.querySelector('#pc-combat');
     if (cb) cb.checked = isCombat();
-    refreshTreeCounts(panel); // 左树「战斗模式」叶子状态灯同步
+    refreshTreeCounts(panel); // 类别/组启用计数同步
     if (!panel.hidden) refreshFeatureAvailability(panel); // 战斗态翻转会暂停 offInCombat 功能，卡片跟着置灰
   });
 
-  // 世界态胶囊：展示当前 Kind(场景)·Place(地图)。world.change 只在四维翻转才广播（常驻 2s 兜底轮询本就在跑，
-  // 不新增轮询），故订阅它刷新即可；面板未展开时元素仍在 DOM，更新照常生效。
-  function renderWorldStatus() {
-    const el = panel.querySelector('#pc-world');
-    if (!el) return;
-    const s = buildWorldStatus(worldState.current());
-    el.innerHTML = s.inner;
-    el.classList.toggle('warn', s.warn);
-    el.title = s.title;
-  }
-  renderWorldStatus();
-  bus.on(EVT.WORLD_CHANGE, renderWorldStatus);
-  // 世界态翻转同时改变 feat 的可用性（场景/地图不匹配即被 world 门控暂停），面板开着就地重算置灰态
+  // 世界态翻转改变 feat 的可用性（场景/地图不匹配即被 world 门控暂停），面板开着就地重算置灰态
   bus.on(EVT.WORLD_CHANGE, () => {
     if (!panel.hidden) refreshFeatureAvailability(panel);
   });
 
-  // 钻石胶囊：纯本地读（余额 + 背包钻石道具货值），零网络请求。数值变化无广播源，
+  // 钻石胶囊（标题栏）：纯本地读（余额 + 背包钻石道具货值），零网络请求。数值变化无广播源，
   // 故展开期间 2s 轻刷（与世界态兜底轮询同频），收起零轮询；展开/世界态翻转时立即现读兜底。
   let gemTimer = null;
   function renderDiamonds() {
@@ -416,7 +384,7 @@ export async function mountUI() {
   }
 
   /**
-   * 把面板摆到图标上方（放不下则往下），右缘对齐图标右缘，先量高再定位（PC 与手机旧版共用）。
+   * 把面板摆到图标上方（放不下则往下），右缘对齐图标右缘，先量高再定位。
    * 移动壳会给面板加 transform:scale（transform-origin:top right），此时 getBoundingClientRect
    * 与图标 rect 都是视觉坐标，而 style.left/top 是布局坐标：按矩阵 a 分量还原视觉尺寸，
    * 算完再换回布局坐标（origin 为 top right 时视觉右缘/顶边与布局一致）。zoom=1 时与旧逻辑等价。
@@ -482,7 +450,7 @@ export async function mountUI() {
 
   /**
    * 展开面板并刷一次只读字段：默认按浮动图标当前位置锚定（收起期间图标可能被拖动或视口变化），
-   * 手动拖动过面板（手机旧版标题栏）则保持用户位置并钳回视口。
+   * 手动拖动过面板（标题栏）则保持用户位置并钳回视口。
    */
   function openPanel() {
     panel.hidden = false; // 定位/钳制/档位同步都需要可量尺寸
@@ -494,7 +462,6 @@ export async function mountUI() {
     refreshTexts(panel);
     refreshTreeGates(panel); // 活动开/退常在面板收起期间发生，展开时按实时判据回算左树类别可点态
     refreshFeatureAvailability(panel); // 同上：收起期间场景/战斗态/活动闸可能已翻，展开时补核卡片置灰态
-    renderWorldStatus(); // 展开时再核一次世界态（订阅已常驻，此处兜住极早期 world.change 先于挂订阅的窗口）
     renderDiamonds();
     // 升级读数向后台现要一次（4h 一轮的 alarms 之间面板可能已开着）；回执经镜像广播 → renderUpdateUI 自动跟上
     fetchSnapshot();
@@ -508,13 +475,10 @@ export async function mountUI() {
       el.focus({ preventScroll: true });
       break;
     }
-    if (legacyUI) syncTabMore(); // 旧版面板由 hidden 转可见后才有布局宽度，此时才能判断 TAB 条是否溢出
+    syncTabMore(); // 面板由 hidden 转可见后才有布局宽度，此时才能判断 TAB 条是否溢出
   }
   /** 收起面板 */
   function closePanel() {
-    // 退出/换号确认弹窗在 top layer 独立于面板显隐：收面板时一并收起，避免弹窗悬空留在页面上
-    const sysDlg = panel.querySelector('#pc-sysdlg[open]');
-    if (sysDlg && typeof sysDlg.close === 'function') sysDlg.close();
     panel.hidden = true;
     icon.setAttribute('aria-expanded', 'false');
     if (gemTimer != null) {
@@ -530,8 +494,6 @@ export async function mountUI() {
   // 再按一次 Esc 才收面板，避免一键连收两层。
   root.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || panel.hidden) return;
-    // 退出/换号确认弹窗打开时，Esc 归原生 dialog 收起（取消语义）；不让同一次 Esc 连面板一起收掉
-    if (panel.querySelector('#pc-sysdlg[open]')) return;
     let popOpen = false;
     try {
       popOpen = !!panel.querySelector('.pc-frkpop:popover-open');

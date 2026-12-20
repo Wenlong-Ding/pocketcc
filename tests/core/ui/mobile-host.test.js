@@ -1,6 +1,6 @@
-// 移动扩展宿主判据与纯函数决策：Orion 等移动浏览器扩展仍属 ext 宿主，但按触屏移动形态走
-// legacy UI/触控层，且无本机 dashcam（运行日志收回系统设置内只读卡片：实时上报禁用，
-// 日志浮窗仍可经卡片「唤出」或 Ctrl+L 打开只读查看）。
+// 移动扩展宿主判据与纯函数决策：Orion 等移动浏览器扩展仍属 ext 宿主，按触屏移动形态启用共享触控层，
+// 且无本机 dashcam（运行日志收回系统设置内只读卡片：实时上报禁用，
+// 日志浮窗仍可经卡片「唤出」或 Ctrl+L 打开只读查看）；面板骨架三端统一，不再按宿主区分。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,7 +8,6 @@ import {
   isTouchMobileDevice,
   isMobileTouchExtHost,
   dashcamAvailable,
-  isLegacyUIHost,
 } from '../../../extension/src/core/host.js';
 import { MENU, menuForHost } from '../../../extension/src/core/menu.js';
 import {
@@ -31,10 +30,6 @@ const coarseOnly = (q) => ({ matches: q === '(pointer: coarse)' });
 const coarseWithFine = (q) => ({
   matches: q === '(pointer: coarse)' || q === '(any-pointer: fine)',
 });
-const desktopMatch = (q) => ({
-  matches: q === '(pointer: fine)' || q === '(any-pointer: fine)',
-});
-const narrowMatch = (q) => ({ matches: q === '(max-width: 560px)' });
 
 test('isTouchMobileDevice：识别 iOS/Android/iPadOS 与无细指针触屏，不误判桌面', () => {
   assert.equal(isTouchMobileDevice(null, noMatch), false);
@@ -76,25 +71,6 @@ test('isMobileTouchExtHost / dashcamAvailable：仅移动触控扩展宿主无�
   assert.equal(dashcamAvailable(iphone, noMatch, 'ext'), false);
   assert.equal(dashcamAvailable(iphone, noMatch, 'android'), true, 'Android 保留 dashcam 链路');
   assert.equal(dashcamAvailable(desktop, noMatch, 'ext'), true, '桌面扩展保留 dashcam 链路');
-});
-
-test('isLegacyUIHost：安卓/移动触屏/粗指针/窄视口走 legacy，桌面保持新版', () => {
-  const desktop = { userAgent: DESKTOP_UA, maxTouchPoints: 0 };
-  const iphone = { userAgent: IPHONE_UA, maxTouchPoints: 5 };
-  assert.equal(isLegacyUIHost(desktop, desktopMatch), false);
-  assert.equal(isLegacyUIHost(desktop, noMatch), false);
-  assert.equal(isLegacyUIHost(iphone, noMatch), true);
-  assert.equal(isLegacyUIHost(desktop, coarseOnly), true);
-  assert.equal(isLegacyUIHost(desktop, narrowMatch), true);
-  assert.equal(isLegacyUIHost(desktop, coarseWithFine), true, '现有粗指针判据保持兼容');
-  const prevWindow = globalThis.window;
-  try {
-    globalThis.window = { __pccNative: {} };
-    assert.equal(isLegacyUIHost(desktop, desktopMatch), true, 'Android 宿主始终 legacy');
-  } finally {
-    if (prevWindow === undefined) delete globalThis.window;
-    else globalThis.window = prevWindow;
-  }
 });
 
 test('menuForHost：运行日志收回系统设置内，桌面与 Android/移动扩展宿主菜单一致', () => {

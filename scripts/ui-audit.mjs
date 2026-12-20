@@ -4,12 +4,12 @@
  *
  * 为什么需要它：字段类型的 render 是纯字符串，`ui-snapshot` 只能锁 HTML 结构，
  * 锁不住「320/360px 面板下这一行会不会溢出、头部按钮还在不在」。本脚本把
- * tests/fixtures/ui-snapshots 的渲染夹具塞进 PC 主干单窗口 / 手机旧版两套真实面板骨架
- * （PC：h3 + 世界/钻石行 + 战斗模式条 + 左侧文字 TAB + 聊天/运行日志卡 + 更新/备份卡 + 登出；
- *  旧版：共享标题栏 + 聊天/运行日志卡 + 系统操作栏 + 内联更新/备份卡），按多档视口在 iframe 里模拟容器宽度，逐用例量化：
+ * tests/fixtures/ui-snapshots 的渲染夹具塞进三端共用的真实面板骨架（标题栏 + 类别 TAB +
+ * 类别 pane：战斗模式卡 / 组网格与计数 / 聊天卡 / 运行日志卡 / 内联更新与备份卡），
+ * 按多档视口在 iframe 里模拟容器宽度，逐用例量化：
  *   面板横向溢出、卡片内容区横向滚动、子元素越出面板右缘、无 title 的硬截断、
- *   标题/胶囊宽度或截断、主题与收起按钮可见性（旧版）、头部工具溢出、容器档位下的布局方向
- *   （TAB 方向、网格列数）。
+ *   标题/胶囊宽度或截断、主题与收起按钮可见性、头部工具溢出、容器档位下的布局方向
+ *   （TAB 方向、网格列数、TAB/组计数显隐）、战斗模式开关可见性、input/select/textarea 字号受控。
  *
  * 用法：
  *   node scripts/ui-audit.mjs                 # 生成 .reviewtmp/ui-audit.html 并在 8141 端口提供页面
@@ -22,7 +22,9 @@
  *   - 面板 / 卡片内容区横向溢出 > 1px = FAIL；
  *   - 标题文字宽 <72px、不可见/被硬截断、标题栏工具溢出、主题/收起按钮不可见或小于 24px = FAIL；
  *   - 文字被硬截断：有 title 记 WARN（桌面可 hover 看全文、触屏仍不可达），无 title 记 FAIL；
- *   - 容器档位与布局方向不符（如 xs/sm 未堆叠、lg 未切两列）= FAIL；
+ *   - 容器档位与布局方向不符（如 xs/sm/md 未切顶部横滑 TAB / 单列、lg 未切左栏 TAB + 单列）= FAIL；
+ *   - TAB 计数 xs/sm 隐藏、md/lg 显示；组卡计数全档可见且不溢出；
+ *   - 多行输入类控件（input/select/textarea）字号 > 14.5px（UA 回落 16px）= FAIL；
  *   - 纯二维表允许卡内横滑（.pc-sec-body 的 overflow-x:auto），但溢出量会在报告里列出，
  *     便于确认「横滑是设计声明过的」而不是意外。
  */
@@ -100,17 +102,14 @@ for (const [id, hotkey] of [
 
 /** 夹具审计视口：320 WebView 下限、360 主流手机、430 大屏手机、1000 桌面档 */
 const WIDTHS = [320, 360, 430, 1000];
-/** 档位边界探针：面板实际宽 = 视口 - 16（max-width 钳制），故阈值视口 = 阈值 + 16：
- *  xs/sm 340 → 356；PC sm/md 430 → 446、md/lg 480 → 496；旧版 sm/md 544 → 560、md/lg 640 → 656 */
-const PROBE_WIDTHS = [
-  320, 340, 355, 356, 360, 430, 446, 447, 496, 497, 560, 561, 655, 656, 719, 720, 1000,
-];
+/** 档位边界探针：面板实际宽 = min(PANEL_W, 视口 - 16)，故阈值视口 = 阈值 + 16：
+ *  xs/sm 340 → 356；sm/md 430 → 446；md/lg 480 → 496 */
+const PROBE_WIDTHS = [320, 340, 355, 356, 360, 430, 446, 447, 496, 497, 1000];
 /** 横屏矮视口探针：主流手机横屏 640×360 / 568×320，验证横屏压缩与面板限高 */
 const LANDSCAPE_VIEWPORTS = [
   [640, 360],
   [568, 320],
 ];
-const SHELLS = ['desktop', 'legacy'];
 const PROBE_NAME = '__shell__';
 const PROBE_FIXTURE =
   '<div class="pc-grid">' +
@@ -120,10 +119,8 @@ const PROBE_FIXTURE =
   '<label class="pc-row"><span>数量</span><input type="number" value="3"></label>';
 
 function extractTitlebar(html) {
-  const start = html.indexOf('<div class="pc-titlebar">');
-  const end = html.indexOf('<div id="pc-upd-banner">');
-  if (start < 0 || end < 0) throw new Error('panel HTML 缺少标题栏标记');
-  return html.slice(start, end);
+  const tb = extractBalancedDiv(html, '<div class="pc-titlebar">', '标题栏');
+  return tb;
 }
 
 /** 平衡截取从 marker 开始的整个 <div>（卡片内含嵌套 div，不能用非贪婪正则） */
@@ -148,73 +145,49 @@ function extractBalancedDiv(html, marker, label) {
   throw new Error(`${label} div 未配平`);
 }
 
-const DESKTOP_HTML = buildPanelHTML(false);
-const LEGACY_HTML = buildPanelHTML(true);
+const HTML = buildPanelHTML();
 
-const LEGACY_TITLEBAR = extractTitlebar(LEGACY_HTML);
-
-/** 从真实壳产物截取共享片段，避免审计骨架与运行时 DOM 漂移 */
+/** 从真实骨架产物截取共享片段，避免审计骨架与运行时 DOM 漂移 */
 function extractByRe(html, re, label) {
   const m = html.match(re);
   if (!m) throw new Error(`panel HTML 缺少${label}标记`);
   return m[0];
 }
-const SYS_ACTIONS_HTML = extractByRe(
-  LEGACY_HTML,
-  /<div class="pc-sysactions"[\s\S]*?<\/div>/,
-  '旧版系统操作',
-);
-const PC_TITLE_HTML = extractByRe(DESKTOP_HTML, /<h3>[\s\S]*?<\/h3>/, 'PC 标题');
-const PC_HEADROW_HTML = extractByRe(
-  DESKTOP_HTML,
-  /<div class="pc-headrow">[\s\S]*?<div class="pc-gem" id="pc-gem"><\/div>\s*<\/div>/,
-  'PC 状态行',
-);
-const PC_MODE_HTML = extractByRe(
-  DESKTOP_HTML,
-  /<label class="pc-mode">[\s\S]*?<\/label>/,
-  'PC 战斗模式条',
-);
-const PC_TABBAR_HTML = extractByRe(
-  DESKTOP_HTML,
-  /<div class="pc-tabbar"[^>]*>[\s\S]*?<\/div>/,
-  'PC TAB 条',
-);
-const LEGACY_TABBAR_HTML = extractByRe(
-  LEGACY_HTML,
-  /<div class="pc-tabbar"[^>]*>[\s\S]*?<\/div>/,
-  '旧版 TAB 条',
-);
+const TITLEBAR_HTML = extractTitlebar(HTML);
+const TABBAR_HTML = extractByRe(HTML, /<div class="pc-tabbar"[^>]*>[\s\S]*?<\/div>/, '类别 TAB 条');
+const PC_MODE_CARD_HTML = extractBalancedDiv(HTML, '<div class="pc-sec pc-modecard"', '战斗模式卡');
+const PC_GROUP_CARD_HTML = extractBalancedDiv(
+  HTML,
+  '<div class="pc-sec" data-gid="playerBasics"',
+  '基础设置组卡',
+)
+  .replace(
+    '<div class="pc-sec" data-gid="playerBasics">',
+    '<div class="pc-sec open" data-gid="playerBasics">',
+  )
+  .replace('aria-expanded="false"', 'aria-expanded="true"')
+  .replace('<div class="pc-sec-body" hidden>', '<div class="pc-sec-body">');
 const PC_DASHCAM_CARD_HTML = extractBalancedDiv(
-  DESKTOP_HTML,
+  HTML,
   '<div class="pc-sec ms-dashcard"',
-  'PC 日志设置卡',
+  '运行日志卡',
 )
   .replace('class="pc-sec ms-dashcard"', 'class="pc-sec open ms-dashcard"')
   .replace('aria-expanded="false"', 'aria-expanded="true"')
   .replace('<div class="pc-sec-body ms-dashbody" hidden>', '<div class="pc-sec-body ms-dashbody">');
-const PC_CHAT_CARD_HTML = extractBalancedDiv(
-  DESKTOP_HTML,
-  '<div class="pc-sec ms-chatcard"',
-  'PC 聊天窗口卡',
-)
+const PC_CHAT_CARD_HTML = extractBalancedDiv(HTML, '<div class="pc-sec ms-chatcard"', '聊天窗口卡')
   .replace('class="pc-sec ms-chatcard"', 'class="pc-sec open ms-chatcard"')
   .replace('aria-expanded="false"', 'aria-expanded="true"')
   .replace('<div class="pc-sec-body" hidden>', '<div class="pc-sec-body">');
 const PC_UPDATE_CARD_HTML = extractBalancedDiv(
-  DESKTOP_HTML,
+  HTML,
   '<div class="pc-sec" data-upd="1">',
-  'PC 软件更新卡',
+  '软件更新卡',
 );
 const PC_CFG_CARD_HTML = extractBalancedDiv(
-  DESKTOP_HTML,
+  HTML,
   '<div class="pc-sec" data-cfg="1">',
-  'PC 设置备份卡',
-);
-const PC_LOGOUT_HTML = extractByRe(
-  DESKTOP_HTML,
-  /<button class="pc-btn pc-btn-danger" id="pc-logout"[\s\S]*?<\/button>/,
-  'PC 登出按钮',
+  '设置备份卡',
 );
 
 /** 从 tests/fixtures/ui-snapshots 读取全部夹具（manifest.json 只是清单，跳过） */
@@ -236,18 +209,14 @@ function embed(value) {
 function buildPage({
   fixtures,
   css,
-  legacyTitlebar,
-  legacyTabbarHtml,
-  sysActionsHtml,
-  pcTitleHtml,
-  pcHeadrowHtml,
-  pcModeHtml,
-  pcTabbarHtml,
-  pcDashcamCardHtml,
-  pcChatCardHtml,
-  pcUpdateCardHtml,
-  pcCfgCardHtml,
-  pcLogoutHtml,
+  titlebarHtml,
+  tabbarHtml,
+  modeCardHtml,
+  groupCardHtml,
+  dashcamCardHtml,
+  chatCardHtml,
+  updateCardHtml,
+  cfgCardHtml,
   probeFixture,
   check,
 }) {
@@ -269,24 +238,19 @@ function buildPage({
 <script type="application/json" id="audit-result"></script>
 <script>
 const CSS = ${embed(css)};
-const LEGACY_TITLEBAR = ${embed(legacyTitlebar)};
-const LEGACY_TABBAR_HTML = ${embed(legacyTabbarHtml)};
-const SYS_ACTIONS_HTML = ${embed(sysActionsHtml)};
-const PC_TITLE_HTML = ${embed(pcTitleHtml)};
-const PC_HEADROW_HTML = ${embed(pcHeadrowHtml)};
-const PC_MODE_HTML = ${embed(pcModeHtml)};
-const PC_TABBAR_HTML = ${embed(pcTabbarHtml)};
-const PC_DASHCAM_CARD_HTML = ${embed(pcDashcamCardHtml)};
-const PC_CHAT_CARD_HTML = ${embed(pcChatCardHtml)};
-const PC_UPDATE_CARD_HTML = ${embed(pcUpdateCardHtml)};
-const PC_CFG_CARD_HTML = ${embed(pcCfgCardHtml)};
-const PC_LOGOUT_HTML = ${embed(pcLogoutHtml)};
+const TITLEBAR_HTML = ${embed(titlebarHtml)};
+const TABBAR_HTML = ${embed(tabbarHtml)};
+const PC_MODE_CARD_HTML = ${embed(modeCardHtml)};
+const PC_GROUP_CARD_HTML = ${embed(groupCardHtml)};
+const PC_DASHCAM_CARD_HTML = ${embed(dashcamCardHtml)};
+const PC_CHAT_CARD_HTML = ${embed(chatCardHtml)};
+const PC_UPDATE_CARD_HTML = ${embed(updateCardHtml)};
+const PC_CFG_CARD_HTML = ${embed(cfgCardHtml)};
 const PROBE_FIXTURE = ${embed(probeFixture)};
 const FIXTURES = ${embed(fixtures)};
 const WIDTHS = ${embed(WIDTHS)};
 const PROBE_WIDTHS = ${embed(PROBE_WIDTHS)};
 const LANDSCAPE_VIEWPORTS = ${embed(LANDSCAPE_VIEWPORTS)};
-const SHELLS = ${embed(SHELLS)};
 const PROBE_NAME = ${embed(PROBE_NAME)};
 const CHECK = ${check ? 'true' : 'false'};
 
@@ -298,37 +262,20 @@ function fixtureInner(fx) {
       '<span class="pc-sec-title">字段</span></div><div class="pc-sec-body">' + fx.html + '</div></div>';
 }
 
-/** 完整壳骨架：PC 主干单窗口 / 手机旧版（均取真实 buildPanelHTML 产物片段） */
-function shellHTML(mode, fx) {
+/** 三端共用的单一骨架（片段全部取自真实 buildPanelHTML 产物） */
+function shellHTML(fx) {
   const inner = fx ? fixtureInner(fx) : PROBE_FIXTURE;
-  if (mode === 'legacy') {
-    return '<div class="pc-panel pc-legacy">' + LEGACY_TITLEBAR +
-      '<div id="pc-upd-banner"></div>' +
-      '<div class="pc-tabs"><div class="pc-tabscroll">' +
-      LEGACY_TABBAR_HTML +
-      '</div><div class="pc-tabpanes"><div class="pc-pane" role="tabpanel" tabindex="0">' + inner +
-      PC_CHAT_CARD_HTML + PC_DASHCAM_CARD_HTML +
-      '<div class="pc-secthead"><span class="pc-sectnum">03</span><span class="pc-sectname">系统操作</span></div>' +
-      SYS_ACTIONS_HTML + PC_UPDATE_CARD_HTML + PC_CFG_CARD_HTML +
-      '</div></div></div></div>';
-  }
-  return '<div class="pc-panel">' + PC_TITLE_HTML + PC_HEADROW_HTML +
-    '<div id="pc-upd-banner"></div>' + PC_MODE_HTML +
-    '<div class="pc-tabs">' + PC_TABBAR_HTML +
-    '<div class="pc-tabpanes"><div class="pc-pane" role="tabpanel" tabindex="0">' +
-    inner + PC_CHAT_CARD_HTML + PC_DASHCAM_CARD_HTML +
-    PC_UPDATE_CARD_HTML + PC_CFG_CARD_HTML + PC_LOGOUT_HTML +
+  return '<div class="pc-panel">' + TITLEBAR_HTML +
+    '<div id="pc-upd-banner"></div>' +
+    '<div class="pc-tabs"><div class="pc-tabscroll">' + TABBAR_HTML +
+    '</div><div class="pc-tabpanes"><div class="pc-pane" role="tabpanel" tabindex="0">' +
+    inner + PC_MODE_CARD_HTML + PC_GROUP_CARD_HTML + PC_CHAT_CARD_HTML + PC_DASHCAM_CARD_HTML +
+    PC_UPDATE_CARD_HTML + PC_CFG_CARD_HTML +
     '</div></div></div></div>';
 }
 
-/** 标题栏胶囊填最坏情况文案（真实运行期由 world/Diamond 状态渲染） */
+/** 标题栏钻石胶囊填最坏情况文案（真实运行期由 Diamond 状态渲染） */
 function fillHeader(doc, panel) {
-  const world = panel.querySelector('#pc-world');
-  if (world) {
-    world.innerHTML = '<span class="pc-wk">战斗中</span><span class="pc-wdot">·</span>' +
-      '<span class="pc-wp">世界地图 · 资源带 · 敌方占领区</span>';
-    world.title = 'Kind=battle Place=world scene=world_0 reason=-';
-  }
   const gem = panel.querySelector('#pc-gem');
   if (gem) {
     gem.textContent = '钻石：9999999';
@@ -337,10 +284,9 @@ function fillHeader(doc, panel) {
 }
 
 /** 与 index.js syncPanelSize() 同口径：按面板实际宽度写 data-size */
-function sizeOf(panel, mode) {
+function sizeOf(panel) {
   const w = panel.offsetWidth;
   if (!w) return '';
-  if (mode === 'legacy') return w < 340 ? 'xs' : w <= 544 ? 'sm' : w < 640 ? 'md' : 'lg';
   return w < 340 ? 'xs' : w <= 430 ? 'sm' : w <= 480 ? 'md' : 'lg';
 }
 
@@ -364,6 +310,7 @@ function measureHeader(doc, panel) {
   const tb = panel.querySelector('.pc-titlebar');
   if (!tb) return null;
   const tr = tb.getBoundingClientRect();
+  const pr = panel.getBoundingClientRect();
   const titleEl = tb.querySelector('.pc-tb-title');
   const titleRect = titleEl ? titleEl.getBoundingClientRect() : { width: 0, left: 0, right: 0 };
   const titleCs = titleEl ? doc.defaultView.getComputedStyle(titleEl) : {};
@@ -373,8 +320,14 @@ function measureHeader(doc, panel) {
   const subEl = tb.querySelector('.pc-sub');
   const theme = tb.querySelector('#pc-theme');
   const close = tb.querySelector('#pc-winclose');
-  const world = tb.querySelector('#pc-world');
   const gem = tb.querySelector('#pc-gem');
+  const gemRect = gem ? gem.getBoundingClientRect() : { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 };
+  const gemCs = gem ? doc.defaultView.getComputedStyle(gem) : {};
+  const gemVisible = !!gem && gemCs.display !== 'none' && gemCs.visibility !== 'hidden' &&
+    parseFloat(gemCs.opacity || '1') > 0 && gemRect.width > 0 && gemRect.height > 0 &&
+    gemRect.left >= tr.left - 0.5 && gemRect.right <= tr.right + 0.5 &&
+    gemRect.top >= tr.top - 0.5 && gemRect.bottom <= tr.bottom + 0.5 &&
+    gemRect.left >= pr.left - 0.5 && gemRect.right <= pr.right + 0.5;
   const bleed = [];
   tb.querySelectorAll('*').forEach((el) => {
     const r = el.getBoundingClientRect();
@@ -388,11 +341,10 @@ function measureHeader(doc, panel) {
     }
   });
   bleed.sort((a, b) => b.over - a.over);
-  const order = [world, gem, theme, close].every((el, i, arr) => {
-    if (!el || i === arr.length - 1) return true;
-    const next = arr[i + 1];
-    if (!next) return true;
-    return el.getBoundingClientRect().right <= next.getBoundingClientRect().left + 1;
+  const seq = [titleEl, gem, theme, close].map((el) => (el ? el.getBoundingClientRect() : null));
+  const order = seq.every((r, i) => {
+    if (i === 0 || !r || !seq[i - 1]) return true;
+    return seq[i - 1].right <= r.left + 1;
   });
   return {
     w: Math.round(titleRect.width * 10) / 10,
@@ -404,89 +356,62 @@ function measureHeader(doc, panel) {
     logo: logoEl ? doc.defaultView.getComputedStyle(logoEl).display : 'none',
     sub: subEl ? doc.defaultView.getComputedStyle(subEl).display : 'none',
     order,
+    gemVisible,
+    gemClipped: !!gem && gem.scrollWidth > gem.clientWidth + 1,
     bleed: bleed.slice(0, 3),
   };
 }
 
-function measureDesktopHeader(doc, panel) {
-  const got = (el) => {
-    if (!el) {
-      return {
-        el: null,
-        r: { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 },
-        visible: false,
-      };
-    }
-    const r = el.getBoundingClientRect();
-    const cs = doc.defaultView.getComputedStyle(el);
-    const visible =
-      cs.display !== 'none' &&
-      cs.visibility !== 'hidden' &&
-      parseFloat(cs.opacity || '1') > 0 &&
-      r.width > 0 &&
-      r.height > 0;
-    return { el, r, visible };
-  };
+function measureCombat(doc, panel) {
   const pr = panel.getBoundingClientRect();
-  const h3 = got(panel.querySelector(':scope > h3'));
-  const subEl = h3.el ? h3.el.querySelector('.pc-sub') : null;
-  const headrowEl = panel.querySelector('.pc-headrow');
-  const headrow = got(headrowEl);
-  const world = got(panel.querySelector('#pc-world'));
-  const gem = got(panel.querySelector('#pc-gem'));
-  const mode = got(panel.querySelector('.pc-mode'));
-  const combat = got(panel.querySelector('#pc-combat'));
-  const inside = (g) =>
-    g.visible &&
-    g.r.left >= pr.left - 0.5 &&
-    g.r.right <= pr.right + 0.5 &&
-    g.r.top >= pr.top - 0.5 &&
-    g.r.top <= pr.bottom + 0.5;
-  const bleed = [];
-  [h3, headrow, mode].forEach((g) => {
-    if (!g.el) return;
-    [g.el, ...g.el.querySelectorAll('*')].forEach((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
-      let over = 0;
-      if (r.right > pr.right + 0.5) over = Math.max(over, Math.round(r.right - pr.right));
-      if (r.left < pr.left - 0.5) over = Math.max(over, Math.round(pr.left - r.left));
-      if (over > 0) {
-        const cls =
-          el.className && el.className.baseVal === undefined ? String(el.className) : el.tagName;
-        bleed.push({ cls: cls.slice(0, 36), over });
-      }
-    });
-  });
-  bleed.sort((a, b) => b.over - a.over);
-  return {
-    w: Math.round(h3.r.width * 10) / 10,
-    visible: inside(h3),
-    clipped: !!h3.el && h3.el.scrollWidth > h3.el.clientWidth + 1,
-    sub: subEl ? doc.defaultView.getComputedStyle(subEl).display : 'none',
-    worldVisible: inside(world),
-    gemVisible: inside(gem),
-    order: world.visible && gem.visible && world.r.right <= gem.r.left + 1,
-    headOver: headrowEl ? Math.max(0, headrowEl.scrollWidth - headrowEl.clientWidth) : 0,
-    modeVisible: inside(mode),
-    combatVisible: inside(combat) && combat.r.width >= 12 && combat.r.height >= 12,
-    modeOver: mode.el ? Math.max(0, mode.el.scrollWidth - mode.el.clientWidth) : 0,
-    bleed: bleed.slice(0, 3),
-  };
+  const card = panel.querySelector('.pc-modecard');
+  const cb = panel.querySelector('#pc-combat');
+  if (!card || !cb) return { visible: false, over: 0 };
+  const r = cb.getBoundingClientRect();
+  const cs = doc.defaultView.getComputedStyle(cb);
+  const visible =
+    cs.display !== 'none' &&
+    cs.visibility !== 'hidden' &&
+    r.width >= 12 &&
+    r.height >= 12 &&
+    r.left >= pr.left - 0.5 &&
+    r.right <= pr.right + 0.5;
+  return { visible, over: Math.max(0, card.scrollWidth - card.clientWidth) };
 }
 
-function measureLayout(doc, panel, mode) {
+function measureControls(doc, panel) {
+  const base = parseFloat(doc.defaultView.getComputedStyle(panel).fontSize) || 0;
+  const list = panel.querySelectorAll(
+    'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea',
+  );
+  let min = 99;
+  let max = 0;
+  let count = 0;
+  const bad = [];
+  list.forEach((el) => {
+    const cs = doc.defaultView.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const fs = parseFloat(cs.fontSize) || 0;
+    count++;
+    if (fs < min) min = fs;
+    if (fs > max) max = fs;
+    if (fs > 14.5) {
+      const tag = el.id || (typeof el.className === 'string' && el.className) || el.tagName;
+      bad.push(String(tag).slice(0, 24) + ':' + fs);
+    }
+  });
+  return { base, count, min: count ? min : 0, max, bad };
+}
+
+function measureLayout(doc, panel, size) {
   const out = {};
+  const tabs = panel.querySelector('.pc-tabs');
   const tabbar = panel.querySelector('.pc-tabbar');
-  if (mode === 'desktop') {
-    const tabs = panel.querySelector('.pc-tabs');
-    out.tabsDir = tabs ? doc.defaultView.getComputedStyle(tabs).flexDirection : '';
-    out.tabbarDir = tabbar ? doc.defaultView.getComputedStyle(tabbar).flexDirection : '';
-    out.tabsOver = tabbar ? Math.max(0, tabbar.scrollWidth - tabbar.clientWidth) : 0;
-  } else if (tabbar) {
-    out.tabsDir = doc.defaultView.getComputedStyle(tabbar).flexDirection;
-    out.tabsOver = Math.max(0, tabbar.scrollWidth - tabbar.clientWidth);
-  }
+  out.tabsDir = tabs ? doc.defaultView.getComputedStyle(tabs).flexDirection : '';
+  out.tabbarDir = tabbar ? doc.defaultView.getComputedStyle(tabbar).flexDirection : '';
+  out.tabbarOver = tabbar ? Math.max(0, tabbar.scrollWidth - tabbar.clientWidth) : 0;
   let paneOver = 0;
   panel.querySelectorAll('.pc-pane').forEach((p) => {
     paneOver = Math.max(paneOver, p.scrollWidth - p.clientWidth);
@@ -497,25 +422,25 @@ function measureLayout(doc, panel, mode) {
     const cols = doc.defaultView.getComputedStyle(grid).gridTemplateColumns.trim();
     out.gridCols = cols ? cols.split(/\\s+/).filter(Boolean).length : 0;
   }
+  const tcount = panel.querySelector('.pc-tcount');
+  out.tcountDisplay = tcount ? doc.defaultView.getComputedStyle(tcount).display : '';
+  const gcount = panel.querySelector('.pc-gcount');
+  if (gcount) {
+    const r = gcount.getBoundingClientRect();
+    const cs = doc.defaultView.getComputedStyle(gcount);
+    out.gcountVisible =
+      cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    out.gcountOver = Math.max(0, gcount.scrollWidth - gcount.clientWidth);
+  } else {
+    out.gcountVisible = false;
+    out.gcountOver = 0;
+  }
   return out;
 }
 
-function checkHeader(mode, size, header, fails) {
+function checkHeader(size, header, fails) {
   if (!header) {
-    fails.push(mode === 'desktop' ? 'missing-pc-header' : 'missing-titlebar');
-    return;
-  }
-  if (mode === 'desktop') {
-    if (!header.visible) fails.push('pc-title-hidden');
-    if (header.clipped) fails.push('pc-title-clipped');
-    if ((size === 'xs' || size === 'sm') && header.sub !== 'none') fails.push('sub-visible');
-    if (!header.worldVisible || !header.gemVisible) fails.push('status-invisible');
-    if (!header.order) fails.push('status-overlap');
-    if (header.headOver > 1) fails.push('headrowOver+' + header.headOver);
-    if (!header.modeVisible) fails.push('mode-invisible');
-    if (!header.combatVisible) fails.push('combat-invisible');
-    if (header.modeOver > 1) fails.push('modeOver+' + header.modeOver);
-    if (header.bleed.length) fails.push('headerBleed+' + header.bleed[0].over);
+    fails.push('missing-header');
     return;
   }
   if (header.w < 71.5) fails.push('titleW=' + header.w);
@@ -525,50 +450,58 @@ function checkHeader(mode, size, header, fails) {
   if (!header.theme.ok) fails.push('theme-invisible');
   if (!header.close.ok) fails.push('close-invisible');
   if (!header.order) fails.push('tools-overlap');
+  if (!header.gemVisible) fails.push('gem-invisible');
+  if (header.gemClipped) fails.push('gem-clipped');
   if (header.bleed.length) fails.push('headerBleed+' + header.bleed[0].over);
-  if ((size === 'xs' || size === 'sm') && header.sub !== 'none') fails.push('sub-visible');
-  if (header.logo !== 'none') fails.push('legacy-logo=' + header.logo);
+  const narrow = size === 'xs' || size === 'sm';
+  if (narrow && header.sub !== 'none') fails.push('sub-visible');
+  if (!narrow && header.sub === 'none') fails.push('sub-hidden');
+  if (header.logo !== 'none') fails.push('logo=' + header.logo);
 }
 
-function checkLayout(mode, size, layout, fails) {
-  if (mode === 'desktop') {
-    const narrow = size === 'xs' || size === 'sm' || size === 'md';
-    const wantTabs = narrow ? 'column' : 'row';
-    if (layout.tabsDir && layout.tabsDir !== wantTabs) fails.push('tabsDir=' + layout.tabsDir);
-    const wantTabbar = narrow ? 'row' : 'column';
-    if (layout.tabbarDir && layout.tabbarDir !== wantTabbar)
-      fails.push('tabbarDir=' + layout.tabbarDir);
-    if (!narrow && layout.tabsOver > 1) fails.push('tabbarOver+' + layout.tabsOver);
-  } else {
-    const wantTabs = size === 'xs' || size === 'sm' ? 'row' : 'column';
-    if (layout.tabsDir && layout.tabsDir !== wantTabs) fails.push('tabsDir=' + layout.tabsDir);
+function checkLayout(size, layout, fails) {
+  const narrow = size === 'xs' || size === 'sm' || size === 'md';
+  const wantTabs = narrow ? 'column' : 'row';
+  if (layout.tabsDir && layout.tabsDir !== wantTabs) fails.push('tabsDir=' + layout.tabsDir);
+  const wantTabbar = narrow ? 'row' : 'column';
+  if (layout.tabbarDir && layout.tabbarDir !== wantTabbar) {
+    fails.push('tabbarDir=' + layout.tabbarDir);
   }
+  if (!narrow && layout.tabbarOver > 1) fails.push('tabbarOver+' + layout.tabbarOver);
   if (layout.paneOver > 1) fails.push('paneOver+' + layout.paneOver);
   if (layout.gridCols != null) {
-    const wantCols = size === 'lg' ? 2 : 1;
+    const wantCols = 1;
     if (layout.gridCols !== wantCols) fails.push('gridCols=' + layout.gridCols);
   }
+  const hideCount = size === 'xs' || size === 'sm';
+  if (layout.tcountDisplay) {
+    if (hideCount && layout.tcountDisplay !== 'none') fails.push('tcount-visible');
+    if (!hideCount && layout.tcountDisplay === 'none') fails.push('tcount-hidden');
+  }
+  if (!layout.gcountVisible) fails.push('gcount-invisible');
+  if (layout.gcountOver > 1) fails.push('gcountOver+' + layout.gcountOver);
 }
 
 /** 单个用例的宽度体检：返回失败项、告警项与关键量值 */
-function measure(doc, mode) {
+function measure(doc) {
   const panel = doc.querySelector('.pc-panel');
-  const size = sizeOf(panel, mode);
+  const size = sizeOf(panel);
   panel.dataset.size = size;
   fillHeader(doc, panel);
   const pr = panel.getBoundingClientRect();
   const out = {
-    mode,
     size,
     panelOver: Math.max(0, panel.scrollWidth - panel.clientWidth),
     bodyOver: [],
     sysOver: null,
     bleed: [],
     trunc: [],
-    header: mode === 'desktop' ? measureDesktopHeader(doc, panel) : measureHeader(doc, panel),
-    layout: measureLayout(doc, panel, mode),
+    header: measureHeader(doc, panel),
+    combat: measureCombat(doc, panel),
+    ctrl: measureControls(doc, panel),
+    layout: measureLayout(doc, panel, size),
   };
-  const sysActs = panel.querySelector('.pc-sysactions, .pc-upd-btns');
+  const sysActs = panel.querySelector('.pc-upd-btns');
   if (sysActs) out.sysOver = Math.max(0, sysActs.scrollWidth - sysActs.clientWidth);
   doc.querySelectorAll('.pc-sec-body').forEach((b) => {
     const over = b.scrollWidth - b.clientWidth;
@@ -595,7 +528,7 @@ function measure(doc, mode) {
       out.bleed.push({ cls: cls.slice(0, 40), over });
     }
     const cs = doc.defaultView.getComputedStyle(el);
-    if (el.closest('.pc-titlebar, .pc-headrow')) return; // 标题栏/状态行胶囊按设计省略并由 header 检查
+    if (el.closest('.pc-titlebar')) return; // 标题栏内省略（如副标/钻石）由 header 检查
     if (el.children.length === 0 && el.textContent.trim() && el.scrollWidth > el.clientWidth + 1 &&
         (cs.overflow === 'hidden' || cs.textOverflow === 'ellipsis')) {
       out.trunc.push({
@@ -612,10 +545,14 @@ function measure(doc, mode) {
   if (out.bodyOver.length) fails.push('card+' + out.bodyOver.join('/'));
   if (out.sysOver > 1) fails.push('sysacts+' + out.sysOver);
   if (out.bleed.length && out.bleed[0].over > 4) fails.push('bleed+' + out.bleed[0].over);
+  if (!out.combat.visible) fails.push('combat-invisible');
+  if (out.combat.over > 1) fails.push('combatOver+' + out.combat.over);
+  if (out.ctrl.bad.length) fails.push('ctrlFont+' + out.ctrl.bad.join(','));
+  if (out.ctrl.base < 11.5 || out.ctrl.base > 13.5) fails.push('baseFont=' + out.ctrl.base);
   const hardTrunc = out.trunc.filter((t) => !t.title);
   if (hardTrunc.length) fails.push('无title截断:' + hardTrunc.map((t) => '『' + t.text + '』').join(''));
-  checkHeader(mode, size, out.header, fails);
-  checkLayout(mode, size, out.layout, fails);
+  checkHeader(size, out.header, fails);
+  checkLayout(size, out.layout, fails);
   out.fails = fails;
   out.warns = out.trunc.filter((t) => t.title).map((t) => '『' + t.text + '』').join('');
   return out;
@@ -623,12 +560,12 @@ function measure(doc, mode) {
 
 const flat = [];
 const frames = document.getElementById('frames');
-function runCase(kind, name, mode, w, fx, h) {
+function runCase(kind, name, w, fx, h) {
   const holder = document.createElement('div');
   holder.className = 'row';
   const height = h || (w >= 1000 ? 760 : 640);
   if (!CHECK) {
-    holder.innerHTML = '<h3>' + name + ' · ' + mode + ' @' + w + '×' + height + '</h3>';
+    holder.innerHTML = '<h3>' + name + ' @' + w + '×' + height + '</h3>';
   }
   const f = document.createElement('iframe');
   f.width = w;
@@ -638,30 +575,29 @@ function runCase(kind, name, mode, w, fx, h) {
   const d = f.contentDocument;
   d.open();
   d.write('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<style>' + CSS + '</style></head><body style="margin:0;background:#1a2030">' + shellHTML(mode, fx) + '</body></html>');
+    '<style>' + CSS + '</style></head><body style="margin:0;background:#1a2030">' + shellHTML(fx) + '</body></html>');
   d.close();
-  const m = measure(d, mode);
+  const m = measure(d);
   flat.push({
-    kind, name, mode, width: w, height, size: m.size,
+    kind, name, width: w, height, size: m.size,
     panelOver: m.panelOver, bodyOver: m.bodyOver, bleed: m.bleed, trunc: m.trunc,
-    header: m.header, layout: m.layout, fails: m.fails, warns: m.warns,
+    header: m.header, combat: m.combat, ctrl: m.ctrl, layout: m.layout,
+    fails: m.fails, warns: m.warns,
   });
   if (CHECK) holder.remove();
 }
 
-for (const mode of SHELLS) {
-  for (const w of WIDTHS) {
-    for (const fx of FIXTURES) runCase('fixture', fx.name, mode, w, fx);
-  }
-  for (const w of PROBE_WIDTHS) runCase('probe', PROBE_NAME, mode, w, null);
-  for (const [w, h] of LANDSCAPE_VIEWPORTS) runCase('landscape', PROBE_NAME, mode, w, null, h);
+for (const w of WIDTHS) {
+  for (const fx of FIXTURES) runCase('fixture', fx.name, w, fx);
 }
+for (const w of PROBE_WIDTHS) runCase('probe', PROBE_NAME, w, null);
+for (const [w, h] of LANDSCAPE_VIEWPORTS) runCase('landscape', PROBE_NAME, w, null, h);
 
 const fails = flat.filter((x) => x.fails.length).map((x) => ({
-  kind: x.kind, name: x.name, mode: x.mode, width: x.width, size: x.size, fails: x.fails,
+  kind: x.kind, name: x.name, width: x.width, size: x.size, fails: x.fails,
 }));
 const warns = flat.filter((x) => x.warns).map((x) => ({
-  kind: x.kind, name: x.name, mode: x.mode, width: x.width, size: x.size, warns: x.warns,
+  kind: x.kind, name: x.name, width: x.width, size: x.size, warns: x.warns,
 }));
 const summary = { total: flat.length, fail: fails.length, warn: warns.length };
 window.__AUDIT__ = { summary, fails, warns, results: flat };
@@ -672,18 +608,18 @@ lines.push('<h2>' + summary.total + ' 个用例：' +
   (summary.fail ? '<span class="bad">' + summary.fail + ' FAIL</span>' : '<span class="ok">0 FAIL</span>') +
   (summary.warn ? '  <span class="warn">' + summary.warn + ' 项截断(有 title)</span>' : '') + '</h2>');
 fails.forEach((x) => {
-  lines.push('<pre class="bad">FAIL  [' + x.mode + '@' + x.width + ' ' + x.size + '] ' + esc(x.name) + '  ' +
+  lines.push('<pre class="bad">FAIL  [@' + x.width + ' ' + x.size + '] ' + esc(x.name) + '  ' +
     esc(x.fails.join(' / ')) + '</pre>');
 });
 warns.forEach((x) => {
-  lines.push('<pre class="warn">WARN  [' + x.mode + '@' + x.width + ' ' + x.size + '] ' + esc(x.name) + '  ' +
+  lines.push('<pre class="warn">WARN  [@' + x.width + ' ' + x.size + '] ' + esc(x.name) + '  ' +
     esc(x.warns) + '</pre>');
 });
 document.getElementById('report').innerHTML =
-  '<h1>pocketcc UI 响应式审计（' + FIXTURES.length + ' 个夹具 × ' + WIDTHS.length + ' 档视口 × ' + SHELLS.length +
-  ' 壳 + ' + PROBE_WIDTHS.length + ' 档边界探针 + ' + LANDSCAPE_VIEWPORTS.length + ' 档横屏探针）</h1>' +
-  '<div>判据：面板/卡片横向溢出、PC 标题/状态行/战斗模式条与旧版标题栏可见性、无 title 的硬截断、' +
-  '容器档位布局方向不符 = FAIL；有 title 的截断 = WARN（触屏仍不可达，建议修）。' +
+  '<h1>pocketcc UI 响应式审计（统一骨架：' + FIXTURES.length + ' 个夹具 × ' + WIDTHS.length + ' 档视口 + ' +
+  PROBE_WIDTHS.length + ' 档边界探针 + ' + LANDSCAPE_VIEWPORTS.length + ' 档横屏探针）</h1>' +
+  '<div>判据：面板/卡片横向溢出、标题栏/战斗模式卡可见性、控件字号受控、TAB/组计数显隐、' +
+  '无 title 的硬截断、容器档位布局方向不符 = FAIL；有 title 的截断 = WARN（触屏仍不可达，建议修）。' +
   ' 纯二维表允许卡内横滑，量值见 FAIL 行的 card+。</div>' + lines.join('');
 document.getElementById('audit-result').textContent =
   JSON.stringify({ summary, fails, warns }).replace(/</g, String.fromCharCode(92) + 'u003c');
@@ -777,12 +713,12 @@ function runCheck(outFile) {
       ' WARN',
   );
   for (const f of data.fails) {
-    console.log(
-      'FAIL [' + f.mode + '@' + f.width + ' ' + f.size + '] ' + f.name + ': ' + f.fails.join(' / '),
-    );
+    console.log('FAIL [@' + f.width + ' ' + f.size + '] ' + f.name + ': ' + f.fails.join(' / '));
   }
   if (data.fails.length) process.exit(1);
-  console.log('UI 响应式审计通过（PC 头部/旧版标题栏、溢出、截断、容器档位全部满足）');
+  console.log(
+    'UI 响应式审计通过（标题栏/钻石胶囊、控件字号、计数显隐、溢出、截断、容器档位全部满足）',
+  );
   process.exit(0);
 }
 
@@ -791,18 +727,14 @@ const check = process.argv.includes('--check');
 const page = buildPage({
   fixtures,
   css: PANEL_CSS,
-  legacyTitlebar: LEGACY_TITLEBAR,
-  legacyTabbarHtml: LEGACY_TABBAR_HTML,
-  sysActionsHtml: SYS_ACTIONS_HTML,
-  pcTitleHtml: PC_TITLE_HTML,
-  pcHeadrowHtml: PC_HEADROW_HTML,
-  pcModeHtml: PC_MODE_HTML,
-  pcTabbarHtml: PC_TABBAR_HTML,
-  pcDashcamCardHtml: PC_DASHCAM_CARD_HTML,
-  pcChatCardHtml: PC_CHAT_CARD_HTML,
-  pcUpdateCardHtml: PC_UPDATE_CARD_HTML,
-  pcCfgCardHtml: PC_CFG_CARD_HTML,
-  pcLogoutHtml: PC_LOGOUT_HTML,
+  titlebarHtml: TITLEBAR_HTML,
+  tabbarHtml: TABBAR_HTML,
+  modeCardHtml: PC_MODE_CARD_HTML,
+  groupCardHtml: PC_GROUP_CARD_HTML,
+  dashcamCardHtml: PC_DASHCAM_CARD_HTML,
+  chatCardHtml: PC_CHAT_CARD_HTML,
+  updateCardHtml: PC_UPDATE_CARD_HTML,
+  cfgCardHtml: PC_CFG_CARD_HTML,
   probeFixture: PROBE_FIXTURE,
   check,
 });
@@ -851,6 +783,6 @@ server.listen(port, '127.0.0.1', () => {
     'UI 审计页: http://127.0.0.1:' + port + '/  （' + fixtures.length + ' 个夹具，Ctrl+C 退出）',
   );
   console.log(
-    '页面汇总桌面/旧版两套壳的溢出、标题栏可见性与容器档位；CI 闸门用 node scripts/ui-audit.mjs --check。',
+    '页面汇总统一骨架在多视口下的溢出、标题栏可见性、控件字号与容器档位；CI 闸门用 node scripts/ui-audit.mjs --check。',
   );
 });

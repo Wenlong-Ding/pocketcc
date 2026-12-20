@@ -74,7 +74,7 @@ function itemListInnerHTML(items, state, fd, order, cfgForSummary, fid) {
   const sortable = !!(fd && fd.sortable);
   const ch2 = fd && fd.channel2;
   // fd.nameGrow：名称列改为弹性填充（flex:1 1 auto）而非固定 66px——长物品名（如密所带钻石价的行）不再被截断，
-  //   且各行的数字/勾选仍对齐成列（价左对齐、数量居中；可用宽度恒定）。缺省（秘境）保持固定 66px，行为不变。
+  //   且各行的数字/勾选仍对齐成列（价左对齐、数量居中；可用宽度恒定）。缺省保持固定 66px（秘境/密所等清单均已显式开启）。
   const nameGrow = !!(fd && fd.nameGrow);
   // fd.costCol：数字输入列换成只读钻石价列（.pc-icost 红色，值取池项 cost）；fd.maxCol 时输入列复活与价列共存
   //   （.pc-imax 委托照旧生效）；缺省 maxCol 时行内无输入节点，委托自然落空，无需额外闸门。
