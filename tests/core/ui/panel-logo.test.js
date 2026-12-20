@@ -1,5 +1,5 @@
-// 桌面端菜单窗口 LOGO 回归：标题栏最左侧渲染品牌图标（data URI 内联，远程体 MAIN world 无扩展资源可引），
-// 手机旧版标题栏保持原样不加 LOGO。
+// 面板标题渲染回归：PC 退回主干骨架（h3 标题 + 世界/钻石行），不渲染旧标题栏与 LOGO；
+// 手机旧版保留标题栏（品牌 LOGO 随之隐藏，不出现 pc-tb-logo）；LOGO 资源本身仍为有效 PNG data URI。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -46,15 +46,17 @@ test('LOGO 资源是有效 PNG data URI', () => {
   );
 });
 
-test('桌面端菜单窗口：标题栏最左侧是 LOGO，紧跟标题文字', () => {
+test('PC 主干骨架：h3 标题，不渲染标题栏 LOGO', () => {
   const html = buildPanelHTML();
-  assert.match(
-    html,
-    /<div class="pc-titlebar">\s*<img class="pc-tb-logo" src="data:image\/png;base64,[A-Za-z0-9+/=]+" alt="" draggable="false">\s*<div class="pc-tb-title">口袋控制中心<span class="pc-sub">POCKETCC<\/span><\/div>/,
-  );
+  assert.match(html, /<h3>口袋控制中心<span class="pc-sub">POCKETCC<\/span><\/h3>/);
+  assert.ok(!html.includes('pc-titlebar'), 'PC 不再渲染旧版标题栏');
+  assert.ok(!html.includes('pc-tb-logo'), 'PC 不渲染 LOGO 图片');
+  assert.ok(!html.includes(PANEL_LOGO_DATA_URI), 'LOGO data URI 不应进入 PC 面板 DOM');
 });
 
-test('手机旧版标题栏保持原样，不加 LOGO', () => {
+test('手机旧版标题栏保留，不显示 LOGO', () => {
   const legacy = buildPanelHTML(true);
+  assert.ok(legacy.includes('class="pc-titlebar"'));
+  assert.ok(legacy.includes('pc-tb-title'));
   assert.ok(!legacy.includes('pc-tb-logo'), '旧版标题栏不应出现 LOGO');
 });

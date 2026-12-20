@@ -46,6 +46,7 @@ export const buttonType = {
         const restore = () => {
           if (btn.isConnected) {
             btn.disabled = false;
+            btn.classList.remove('is-armed');
             btn.textContent = fd.label;
           }
         };
@@ -62,9 +63,11 @@ export const buttonType = {
               restore();
             }, ms),
           );
+          btn.classList.add('is-armed');
           btn.textContent = fd.confirmLabel;
           return;
         }
+        btn.classList.remove('is-armed');
         btn.disabled = true;
         btn.textContent = fd.busyText || '处理中…';
         try {

@@ -90,6 +90,25 @@ test('sortlist 行体不拦手势：touch-action/cursor:grab 只在拖拽手柄�
   );
 });
 
+test('聊天窗口快捷切换多选与时间戳格式下拉等宽（收窄到同一固定宽度）', () => {
+  const msel = code.match(/\.pc-panel \.ms-mselrow > \.pc-msel\{[^}]*\}/);
+  const sel = code.match(/\.pc-panel \.ms-chatcard \.pc-row select\.ms-chatsel\{[^}]*\}/);
+  assert.ok(msel, '缺少 .ms-mselrow > .pc-msel 规则');
+  assert.ok(sel, '缺少 .ms-chatcard select.ms-chatsel 规则');
+  const widthOf = (rule) => {
+    const m = rule.match(/(?:^|[;{])width:(\d+)px/);
+    return m ? Number(m[1]) : NaN;
+  };
+  const wm = widthOf(msel[0]);
+  const ws = widthOf(sel[0]);
+  assert.ok(wm >= 100 && wm <= 130, `快捷切换下拉宽度应收窄到 100–130px，当前 ${wm}`);
+  assert.equal(wm, ws, '快捷切换多选与时间戳格式下拉必须等宽');
+  assert.ok(
+    /flex:0 0 \d+px/.test(msel[0]) && /flex:0 0 \d+px/.test(sel[0]),
+    '两枚下拉都不参与 flex 拉伸，保证窄屏右缘对齐且等宽',
+  );
+});
+
 test('派生档位用 calc 跟着基准同步收敛，不写死 px', () => {
   const derived = code.match(/--pc-fs-[sl]\d\s*:\s*[^;]+;/g) || [];
   assert.ok(derived.length >= 8, `派生档位少于 8 个：${derived.length}`);

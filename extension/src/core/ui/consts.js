@@ -16,12 +16,9 @@ export function iconSize() {
   const short = Math.min(window.innerWidth, window.innerHeight);
   return Math.max(ICON_MIN, Math.min(ICON_SIZE, Math.round(short * 0.08)));
 }
-/** @type {number} 面板宽度（px，固定窗口宽）；左树侧栏固定 180px，余量给右侧设置列。
- * 视口宽度不足 1016 时由 CSS max-width:calc(100vw-16px) 收窄；≥720 视口启用组子项两列网格。 */
-export const PANEL_W = 1000;
-/** @type {number} 面板高度（px，固定窗口高）：右侧设置区内部滚动，切换功能项不改窗口尺寸与位置。
- * 视口更矮时由 CSS max-height:calc(100vh-16px) 封顶。 */
-export const PANEL_H = 700;
+/** @type {number} 面板宽度（px，PC 自动高度窗口宽）；手机旧版由 .pc-legacy 固定 640px 覆盖。
+ * 视口宽度不足时由 CSS max-width:calc(100vw-16px - safe-area) 收窄。 */
+export const PANEL_W = 520;
 /** @type {string} 图标位置存储键（属 UID 命名空间） */
 export const POS_KEY = 'pocketcc.ui.iconPos';
 /** @type {string} 面板主题存储键：走 raw 通道（不随 UID 隔离）——主题是设备偏好，换号不该跟着变。
@@ -29,7 +26,5 @@ export const POS_KEY = 'pocketcc.ui.iconPos';
 export const THEME_KEY = `${STORAGE_ROOT}.ui.theme`;
 /** @type {string} 欢迎页「不再显示」标记键：走 raw 通道（不随 UID 隔离）——告知面向使用者本人，换号不该重弹 */
 export const WELCOME_KEY = `${STORAGE_ROOT}.ui.welcomeHidden`;
-/** @type {number} 桌面端运行日志区最多保留的行数；达到上限即触发自动导出轮转 */
+/** @type {number} 行为日志浮窗最多保留的行数；超出时裁剪最早的行 */
 export const LOG_MAX_ROWS = 300;
-/** @type {string} 桌面端运行日志「自动导出」开关存储键：raw 通道设备偏好，true=开启，缺省关闭 */
-export const LOG_AUTO_EXPORT_KEY = `${STORAGE_ROOT}.ui.logAutoExport`;

@@ -1,5 +1,6 @@
 import { NS } from './constants.js';
 import { createLog } from './log.js';
+import { bus, EVT } from './bus.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=STORAGE） */
 const log = createLog('STORAGE');
@@ -33,6 +34,7 @@ function markContextInvalidated() {
   log.info(
     'extension context invalidated: this instance belongs to a reloaded extension; all later storage writes are dropped and reads return empty without per-call errors; press Ctrl+F5 to refresh the page and re-mount.',
   );
+  bus.emit(EVT.STORAGE_CONTEXT_INVALIDATED);
 }
 
 window.addEventListener('message', (event) => {
@@ -80,6 +82,14 @@ export function getNamespace() {
 }
 
 /**
+ * 扩展上下文是否已失效（扩展重载/停用后旧页面置真，不可逆，需刷新页面重建）
+ * @returns {boolean}
+ */
+export function isStorageContextInvalidated() {
+  return contextInvalidated;
+}
+
+/**
  * 向 bridge 发一次存储操作请求并等回执
  * raw=true：无视命名空间，直接操作传入的字面键（旧全局键一次性迁移，以及按浏览器生效的全局 UI 偏好）。
  * @param {'get'|'set'|'remove'} op 操作类型
@@ -112,7 +122,7 @@ function call(op, key, value, raw) {
 }
 
 // === 两块 JSON blob：配置 vs 数据，各占一个存储 key（UID 前缀下即两个键） ===
-//   CONFIG_KEY —— 用户配置（功能开关、详细参数、组闸门、图标位置、网络/事件日志、自动重连）。
+//   CONFIG_KEY —— 用户配置（功能开关、详细参数、组闸门、图标位置、自动重连）。
 //                  面板编辑时才写；「导出设置」就是 getAllConfig()，与 data 完全解耦。
 //   DATA_KEY   —— 运行期频繁写入的持久数据（联盟集结当日计数等）。与配置互不干扰，
 //                  配置导出/清理不会误动它；数据落盘也不会覆盖配置。

@@ -1,4 +1,4 @@
-// 浮动图标的坐标原语：默认位/钳制/宽松兜底 + 读盘（含旧全局键一次性认领）。
+// 浮动图标与面板的坐标原语：默认位/钳制/宽松兜底 + 读盘（含旧全局键一次性认领）。
 // 只依赖图标直径（按视口收敛，iconSize）与存储层，被 index（拖拽/resize）复用。
 import { createLog } from '../log.js';
 import { storage } from '../storage.js';
@@ -26,6 +26,25 @@ export function clampPos(pos) {
   return {
     x: Math.max(0, Math.min(pos.x, window.innerWidth - size)),
     y: Math.max(0, Math.min(pos.y, window.innerHeight - size)),
+  };
+}
+
+/**
+ * 面板拖动位置钳制（桌面 left/top 与手机旧版视觉锚点共用）：整块面板夹在可视视口内并留 margin；面板比视口大时退化为视口居中。
+ * @param {{x:number, y:number}} pos 期望视觉左上角
+ * @param {{w:number, h:number}} size 面板视觉宽高（缩放档已乘 zoom）
+ * @param {{x:number, y:number, w:number, h:number}} viewport 可视视口（含 visualViewport 偏移）
+ * @param {number} margin 边距（px）
+ * @returns {{x:number, y:number}}
+ */
+export function clampPanelPos(pos, size, viewport, margin = 8) {
+  const minX = viewport.x + margin;
+  const minY = viewport.y + margin;
+  const maxX = viewport.x + viewport.w - size.w - margin;
+  const maxY = viewport.y + viewport.h - size.h - margin;
+  return {
+    x: maxX < minX ? viewport.x + (viewport.w - size.w) / 2 : Math.max(minX, Math.min(pos.x, maxX)),
+    y: maxY < minY ? viewport.y + (viewport.h - size.h) / 2 : Math.max(minY, Math.min(pos.y, maxY)),
   };
 }
 

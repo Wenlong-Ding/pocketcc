@@ -1,10 +1,10 @@
-// Shadow DOM 内样式：与游戏样式双向隔离，图标/面板/两级树/卡片全部规则。
-// 从 core/ui.js 原样迁出，唯一依赖是 ICON_SIZE / PANEL_W 两个尺寸常量插值。
-import { ICON_SIZE, PANEL_W, PANEL_H } from './consts.js';
+// Shadow DOM 内样式：与游戏样式双向隔离，图标/面板/TAB/卡片全部规则。
+// 唯一依赖是 ICON_SIZE / PANEL_W 两个尺寸常量插值。
+import { ICON_SIZE, PANEL_W } from './consts.js';
 
 /* 面板窄屏宽度契约（完整版见 extension/docs/ui-width.md）：
    - 基准：360px 视口下面板 344（PANEL_W 被 max-width:100vw-16 收窄）、卡片内容宽 ~290；
-     320px 视口下面板 304、卡片内容 ~250；桌面档内容列 ~710（左两级树占 250）。
+     320px 视口下面板 304、卡片内容 ~250；PC 桌面回到主干 520 单窗口（TAB 88 + 内容列约 368）。
    - 多列行优先 `minmax(0,1fr)` + `clamp(min, Nvw, max)`：固定槽位总宽必须给文字列留余量，
      360 下不允许横向溢出（由 `npm run ui-audit` 的 panel/card 判据把关）。
    - 允许的降级只有两种：①整行换行（flex-wrap / 表头两行）；②显式声明卡内横滑
@@ -67,35 +67,39 @@ export const PANEL_CSS = `
           rgba(255,130,100,.85) 82%, rgba(255,95,65,0) 100%);}
     }
     /* 标题栏（仿窗口顶栏）：名称左，世界态/钻石胶囊与收起 × 右；负外边距铺满面板顶边。
-       固定窗口不可拖动（桌面端固定居中），标题栏文字禁止选中。 */
+       桌面与手机旧版均可按住标题栏拖动面板（按钮等交互控件除外），拖动中光标 grabbing；标题栏文字禁止选中。 */
     .pc-titlebar{display:flex;align-items:center;gap:10px;margin:-14px -14px 10px;padding:9px 12px;
       border-bottom:1px solid rgba(var(--pc-w),.12);background:rgba(var(--pc-w),.035);border-radius:12px 12px 0 0;
-      user-select:none;-webkit-user-select:none;flex:0 0 auto;}
+      user-select:none;-webkit-user-select:none;flex:0 0 auto;cursor:move;touch-action:none;}
     /* 标题栏左上角品牌 LOGO（桌面端菜单窗口）：24px 圆形，与右侧 24px 窗口按钮同高；细描边让深色圆盘在两套主题下都有清晰边缘 */
     .pc-tb-logo{flex:0 0 auto;width:24px;height:24px;display:block;border-radius:50%;-webkit-user-drag:none;
       box-shadow:0 0 0 1px rgba(var(--pc-w),.16);}
-    .pc-tb-title{flex:1 1 auto;min-width:0;font-size:var(--pc-fs-l1);font-weight:600;letter-spacing:.5px;color:var(--pc-title);
+    .pc-tb-title{flex:1 0 auto;min-width:72px;font-size:var(--pc-fs-l1);font-weight:600;letter-spacing:.5px;color:var(--pc-title);
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-    .pc-tb-tools{display:flex;align-items:center;gap:6px;flex:0 0 auto;cursor:default;}
+    /* 工具区允许收缩（标题优先保底 72px）：胶囊按剩余空间截断，主题/收起按钮始终保持 24px 可见 */
+    .pc-tb-tools{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;cursor:default;}
     .pc-tbclose{appearance:none;border:none;background:transparent;color:var(--pc-muted);font:inherit;
-      font-size:var(--pc-fs-l2);width:24px;height:24px;line-height:1;border-radius:6px;cursor:pointer;padding:0;}
+      font-size:var(--pc-fs-l2);width:24px;height:24px;line-height:1;border-radius:6px;cursor:pointer;padding:0;flex:0 0 auto;}
     @media (hover:hover){.pc-tbclose:hover{background:rgba(255,95,95,.22);color:var(--pc-red-strong);}}
     /* 主题切换（标题栏）：图标随「跟随系统/浅色/深色」三态换形，悬停走蓝底（排在 tclose 红底之后覆盖） */
     .pc-tbtheme{display:inline-flex;align-items:center;justify-content:center;}
     .pc-tbtheme svg{width:15px;height:15px;}
     @media (hover:hover){.pc-tbtheme:hover{background:rgba(var(--pc-w),.12);color:var(--pc-title);}}
-    /* 钻石胶囊：当前余额 + 背包钻石道具货值，悬停 title 看拆解 */
-    .pc-gem{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;
+    /* 钻石胶囊：当前余额 + 背包钻石道具货值，悬停 title 看拆解。
+       宽度紧张时可收缩并省略号截断（inline-block 才能让 text-overflow 作用于纯文本）。 */
+    .pc-gem{display:inline-block;flex:0 1 auto;min-width:0;box-sizing:border-box;max-width:100%;padding:3px 10px;border-radius:999px;
       font-size:var(--pc-fs-s1);line-height:1.5;color:var(--pc-gem-fg);cursor:default;white-space:nowrap;
+      overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
       border:1px solid rgba(120,220,255,.30);background:rgba(70,190,220,.12);
       font-variant-numeric:tabular-nums;}
-    /* 世界态胶囊：展示当前 Kind(场景)·Place(地图)，随 world.change 刷新；unknown/off 转警色 */
-    .pc-world{display:inline-flex;align-items:center;gap:6px;margin:0;padding:3px 10px;
-      border-radius:999px;font-size:var(--pc-fs-s1);line-height:1.5;color:var(--pc-world-fg);cursor:default;
+    /* 世界态胶囊：展示当前 Kind(场景)·Place(地图)，随 world.change 刷新；unknown/off 转警色。
+       窄屏时优先截断 Place，Kind 与胶囊整体都可收缩，不再把右侧按钮挤出面板。 */
+    .pc-world{display:inline-flex;align-items:center;gap:6px;margin:0;padding:3px 10px;min-width:0;max-width:100%;box-sizing:border-box;
+      overflow:hidden;border-radius:999px;font-size:var(--pc-fs-s1);line-height:1.5;color:var(--pc-world-fg);cursor:default;
       border:1px solid rgba(120,190,255,.28);background:rgba(70,140,220,.12);}
-    .pc-world .pc-wk{font-weight:600;}
-    .pc-world .pc-wp{opacity:.9;}
-    .pc-world .pc-wdot{opacity:.45;}
+    .pc-world .pc-wk{flex:0 0 auto;font-weight:600;white-space:nowrap;}
+    .pc-world .pc-wp{flex:0 1 auto;min-width:0;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .pc-world .pc-wdot{flex:0 0 auto;opacity:.45;}
     .pc-world.warn{color:var(--pc-warn-fg);border-color:rgba(255,150,90,.42);background:rgba(255,120,60,.14);}
     .pc-panel{
       /* 基准字号随视口宽度流体缩放：≤400px 手机取 12px，≥500px 回到 13px（面板定宽 520 的桌面原字号）。
@@ -138,20 +142,30 @@ export const PANEL_CSS = `
       --pc-warn-fg:#ffd0b8;
       --pc-gold:#f0c352;
       --pc-green-fg:#c8f5da;
-      position:fixed;width:${PANEL_W}px;height:${PANEL_H}px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);
-      display:flex;flex-direction:column;overflow:hidden;border-radius:12px;
+      position:fixed;width:${PANEL_W}px;height:auto;
+      max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+      max-height:calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      max-height:calc(var(--pc-vvh, 100dvh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      -webkit-text-size-adjust:100%;text-size-adjust:100%;
+      display:block;overflow-y:auto;border-radius:12px;
       background:var(--pc-bg);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
       border:1px solid rgba(var(--pc-w),.16);color:var(--pc-fg);
       font-size:var(--pc-fs);line-height:1.6;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
       -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
       box-shadow:0 10px 36px rgba(0,0,0,.55);padding:14px;z-index:2147483646;box-sizing:border-box;
-      /* 固定窗口尺寸（宽+高）：切换功能项只换右栏内容并在内部滚动，面板自身不随内容长高/变宽；
-         视口更矮时由 max-height 封顶，再在右侧设置区/左侧树内部滚动保证底部可达。 */
-      overscroll-behavior:contain;}
+      /* 主干单窗口（宽 520、自动高度）：整体随内容长高，视口矮时由 max-height 封顶并在面板自身滚动；
+         右侧类别 pane 另有 56vh 限高内部滚动，保证长列表不把面板撑出视口。手机旧版定宽 640 由 .pc-legacy 覆盖。 */
+      overscroll-behavior:contain;scrollbar-gutter:stable;}
     .pc-panel[hidden]{display:none;}
-    /* 桌面固定窗口：纯 CSS 视口居中（fixed + 固定尺寸 + max-* 钳制在视口内），不依赖 JS 测量与 hidden 切换；
-       手机旧版 .pc-legacy 仍由 placePanel/clampPanelAnchor 写内联 left/top 锚定图标，不套此规则。 */
-    .pc-panel:not(.pc-legacy){inset:0;margin:auto;}
+    /* 面板定位统一由 index.js 的 placePanel/clampPanelAnchor 写内联 left/top（PC 与手机旧版共用）：
+       初始锚定浮动图标右缘、优先图标上方 12px（放不下改下方），内容高度变化经 ResizeObserver 重锚/钳边；
+       手机旧版标题栏可拖动并读写 panelAnchor 视觉坐标，PC 无标题栏始终随图标。 */
+    .pc-panel.pc-panel-dragging .pc-titlebar{cursor:grabbing;}
+    /* PC 面板自身细滚动条（手机旧版由 .pc-legacy 段与触屏媒体查询隐藏） */
+    .pc-panel:not(.pc-legacy)::-webkit-scrollbar{width:8px;}
+    .pc-panel:not(.pc-legacy)::-webkit-scrollbar-track{background:transparent;}
+    .pc-panel:not(.pc-legacy)::-webkit-scrollbar-thumb{background:rgba(var(--pc-w),.18);border-radius:4px;}
     /* 浅色主题：只重定义 token，全部规则自动跟随。
        叠层通道 --pc-w 切深藏青后，白色半透明边框/悬浮/输入底自动变为深色半透明；
        实底（面板/下拉/浮层/缩略图底）换成浅色纸面，前景与状态色换成深一档的同族色。
@@ -183,16 +197,38 @@ export const PANEL_CSS = `
       --pc-green-fg:#11663a;
     }
     .pc-sub{margin-left:8px;font-size:var(--pc-fs-s2);font-weight:400;opacity:.6;letter-spacing:1.5px;}
-    /* 窗口主体：左侧两级树（一级类别可展开出二级功能项）+ 右侧当前功能项设置区与运行日志；两栏各自滚动，面板高度固定 */
-    .pc-body{display:flex;gap:14px;align-items:stretch;flex:1 1 auto;min-height:0;min-width:0;}
-    /* 左栏纵向两段：上方菜单树独立滚动（长树不顶走底部工具区），下方三格固定贴底不随树滚动 */
-    .pc-side{position:relative;flex:0 0 236px;width:236px;min-width:0;min-height:0;display:flex;flex-direction:column;
-      overflow:hidden;padding:0 10px 0 4px;border-right:1px solid rgba(var(--pc-w),.12);}
-    .pc-tree{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:3px;overflow-y:auto;overflow-x:hidden;
-      overscroll-behavior:contain;scrollbar-gutter:stable;}
-    /* 左下角固定工具区（桌面端）：更新 / 备份 / 退出均点击弹出同款模态确认窗（退出为危险色）；等宽三格，图标在上短标签在下 */
-    .pc-sidefoot{flex:0 0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
-      margin-top:6px;padding:8px 0 2px;border-top:1px solid rgba(var(--pc-w),.12);}
+    /* PC 桌面（主干单窗口）：标题 + 世界/钻石行 + 更新横幅 + 战斗模式条 + 88px 左文字 TAB + 右侧类别 pane。
+       h3 只选面板直接子元素，避免命中系统弹窗里的 .pc-dlgttl。 */
+    .pc-panel > h3{margin:0 0 8px;font-size:14px;font-weight:600;letter-spacing:.5px;color:var(--pc-title);}
+    .pc-headrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;}
+    .pc-headrow .pc-world{flex:0 1 auto;}
+    .pc-mode{display:flex;align-items:center;justify-content:space-between;gap:8px;
+      margin:2px 0 10px;padding:8px 10px;border-radius:8px;cursor:pointer;
+      border:1px solid rgba(255,120,90,.35);background:rgba(255,90,60,.10);}
+    .pc-mode span{font-weight:600;font-size:var(--pc-fs);color:var(--pc-warn-fg);}
+    .pc-mode input{width:16px;height:16px;cursor:pointer;}
+    .pc-tabs{display:flex;gap:12px;align-items:stretch;}
+    .pc-tabbar{flex:0 0 88px;display:flex;flex-direction:column;gap:4px;
+      border-right:1px solid rgba(var(--pc-w),.12);padding-right:10px;}
+    .pc-tab{appearance:none;text-align:left;border:none;background:transparent;color:var(--pc-fg);
+      font:inherit;font-size:var(--pc-fs);padding:8px 10px;border-radius:8px;cursor:pointer;
+      transition:background .15s,color .15s;white-space:nowrap;}
+    @media (hover:hover){.pc-tab:hover{background:rgba(var(--pc-w),.08);}}
+    .pc-tab.active{background:rgba(70,140,255,.24);color:var(--pc-active-fg);font-weight:600;}
+    .pc-tab:disabled{opacity:.4;cursor:not-allowed;}
+    @media (hover:hover){.pc-tab:disabled:hover{background:transparent;}}
+    .pc-tabpanes{flex:1;min-width:0;}
+    .pc-pane{display:block;max-height:56vh;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:2px;}
+    .pc-pane[hidden]{display:none;}
+    /* PC 组卡单列开关行：标签弹性省略、状态值右聚限宽 50%，checkbox 不被长文案挤出卡片。
+       排除 .pc-triolab/.pc-ftri：一行多控件（ctrlrow/tripick）的标签恒收内容宽、控件格等分（规则在下方 .pc-trio 段），
+       否则同组行只要有的被列头包裹层包住、有的直挂 sec-body（如夺宝奇兵场次矩阵），标签就会一边撑宽一边不撑、列宽参差 */
+    .pc-panel:not(.pc-legacy) .pc-sec-body > .pc-row:first-child{margin-top:2px;}
+    .pc-panel:not(.pc-legacy) .pc-sec-body > .pc-row:last-child{margin-bottom:2px;}
+    .pc-panel:not(.pc-legacy) .pc-sec-body > .pc-row > span:first-child:not(.pc-triolab){flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .pc-panel:not(.pc-legacy) .pc-sec-body > .pc-row .pc-fval:not(.pc-ftri){flex:0 0 auto;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    /* 系统动作按钮（更新 / 备份 / 退出）：手机旧版「系统操作」分区使用；等宽三格，图标在上短标签在下 */
+    .pc-sysactions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:2px 0 8px;}
     .pc-sysact{appearance:none;-webkit-appearance:none;display:flex;flex-direction:column;align-items:center;justify-content:center;
       gap:2px;min-width:0;padding:6px 2px 5px;border-radius:8px;cursor:pointer;
       border:1px solid rgba(var(--pc-w),.10);background:rgba(var(--pc-w),.025);color:var(--pc-soft);
@@ -202,84 +238,23 @@ export const PANEL_CSS = `
     @media (hover:hover){.pc-sysact:hover{background:rgba(var(--pc-w),.08);color:var(--pc-title);}}
     .pc-sysact-danger{color:var(--pc-red);border-color:rgba(255,95,65,.35);background:rgba(255,60,48,.06);}
     @media (hover:hover){.pc-sysact-danger:hover{background:rgba(255,60,48,.16);color:var(--pc-red-strong);border-color:rgba(255,95,65,.6);}}
-    .pc-cat{display:flex;flex-direction:column;gap:2px;}
-    /* 一级类别行：箭头 + 图标 + 标签 + 已启用/总数；点击展开/收起其下二级功能项 */
-    .pc-cathead{appearance:none;-webkit-appearance:none;text-align:left;border:none;background:transparent;color:var(--pc-fg);
-      font:inherit;font-size:var(--pc-fs);padding:8px 9px;border-radius:8px;cursor:pointer;
-      display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;transition:background .15s,color .15s;}
-    .pc-catchev{flex:0 0 auto;font-size:var(--pc-fs-s4);opacity:.6;transition:transform .15s;}
-    .pc-cathead[aria-expanded="true"] .pc-catchev{transform:rotate(90deg);}
+    /* 手机旧版 TAB 图标 / 计数（PC 主干 TAB 只显示文字） */
     .pc-ticon{display:inline-flex;flex:0 0 auto;width:15px;height:15px;opacity:.85;}
     .pc-ticon svg{width:100%;height:100%;}
-    .pc-cathead.active .pc-ticon{opacity:1;}
-    .pc-catlabel{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
     .pc-tcount{flex:0 0 auto;font-size:var(--pc-fs-s3);opacity:.55;font-variant-numeric:tabular-nums;}
-    .pc-cathead.active .pc-tcount{opacity:.85;}
-    @media (hover:hover){.pc-cathead:hover{background:rgba(var(--pc-w),.08);}}
-    .pc-cathead.active{background:rgba(var(--pc-w),.05);color:var(--pc-title);}
-    .pc-cathead:disabled{opacity:.4;cursor:not-allowed;}
-    @media (hover:hover){.pc-cathead:disabled:hover{background:transparent;}}
-    /* 二级功能项列表：左侧竖线标示层级缩进；hidden 时整组收起 */
-    .pc-catlist{display:flex;flex-direction:column;gap:3px;margin:0 0 5px 12px;padding-left:10px;
-      border-left:1px solid rgba(var(--pc-w),.14);}
-    .pc-catlist[hidden]{display:none;}
-    .pc-leaf{appearance:none;-webkit-appearance:none;text-align:left;border:none;background:transparent;color:var(--pc-fg);
-      font:inherit;font-size:var(--pc-fs-s1);padding:6px 9px;border-radius:7px;cursor:pointer;
-      display:flex;align-items:center;gap:7px;white-space:nowrap;overflow:hidden;transition:background .15s,color .15s;}
-    .pc-leafdot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:rgba(var(--pc-w),.22);}
-    .pc-leaf.pc-on .pc-leafdot{background:#4fd18b;box-shadow:0 0 5px rgba(79,209,139,.65);}
-    .pc-leaf.pc-nodot .pc-leafdot{visibility:hidden;}
-    .pc-leaflabel{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
-    .pc-leafcount{flex:0 0 auto;font-size:var(--pc-fs-s3);opacity:.55;font-variant-numeric:tabular-nums;}
-    @media (hover:hover){.pc-leaf:hover{background:rgba(var(--pc-w),.08);}}
-    .pc-leaf.active{background:rgba(70,140,255,.24);color:var(--pc-active-fg);font-weight:600;}
-    .pc-leaf.active .pc-leafcount{opacity:.85;}
-    .pc-leaf:disabled{opacity:.4;cursor:not-allowed;}
-    @media (hover:hover){.pc-leaf:disabled:hover{background:transparent;}}
-    .pc-main{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px;}
-    .pc-panes{flex:1 1 auto;min-width:0;min-height:0;display:flex;}
-    .pc-pane{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:2px;}
-    .pc-pane[hidden]{display:none;}
-    /* 右侧底部：任务运行日志区（固定预留区域，内部独立滚动；只出现在桌面新版布局） */
-    .pc-logbox{flex:0 0 clamp(150px,25vh,196px);min-width:0;min-height:0;display:flex;flex-direction:column;
-      border:1px solid rgba(var(--pc-w),.12);border-radius:8px;background:rgba(var(--pc-w),.025);overflow:hidden;}
-    .pc-loghead{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px;
-      border-bottom:1px solid rgba(var(--pc-w),.10);background:rgba(var(--pc-w),.035);}
-    .pc-logtitle{font-size:var(--pc-fs-s1);font-weight:600;color:var(--pc-title);letter-spacing:.5px;}
-    .pc-logacts{display:flex;align-items:center;gap:6px;}
-    .pc-logauto{display:flex;align-items:center;gap:4px;font-size:var(--pc-fs-s3);color:var(--pc-muted);cursor:pointer;user-select:none;}
-    .pc-logauto input{width:14px;height:14px;margin:0;cursor:pointer;accent-color:#4aa3ff;}
-    .pc-logbtn{appearance:none;border:1px solid rgba(var(--pc-w),.2);background:transparent;color:var(--pc-muted);
-      font:inherit;font-size:var(--pc-fs-s3);line-height:1;padding:3px 8px;border-radius:5px;cursor:pointer;}
-    @media (hover:hover){.pc-logbtn:hover{background:rgba(var(--pc-w),.08);color:var(--pc-title);}}
-    .pc-loglist{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
-      padding:6px 10px;display:flex;flex-direction:column;gap:2px;font-size:var(--pc-fs-s2);line-height:1.55;color:var(--pc-muted-2);}
-    .pc-logrow{display:flex;align-items:baseline;gap:7px;min-width:0;flex:0 0 auto;white-space:pre-wrap;overflow-wrap:anywhere;}
-    .pc-logtime{flex:0 0 auto;opacity:.5;font-variant-numeric:tabular-nums;}
-    .pc-logmod{flex:0 0 auto;opacity:.85;color:var(--pc-accent);font-weight:600;}
-    .pc-logmsg{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;}
-    .pc-logrow.lvl-warn .pc-logmsg{color:var(--pc-warn-fg);}
-    .pc-logrow.lvl-error .pc-logmsg{color:var(--pc-red);}
-    .pc-logempty{opacity:.5;padding:2px 0;}
     /* 固定滚动条槽宽度 + 细滚动条：避免内容超高时滚动条出现/消失导致面板横向跳动 */
-    .pc-tree::-webkit-scrollbar,.pc-pane::-webkit-scrollbar,.pc-loglist::-webkit-scrollbar{width:8px;}
-    .pc-tree::-webkit-scrollbar-track,.pc-pane::-webkit-scrollbar-track,.pc-loglist::-webkit-scrollbar-track{background:transparent;}
-    .pc-tree::-webkit-scrollbar-thumb,.pc-pane::-webkit-scrollbar-thumb,.pc-loglist::-webkit-scrollbar-thumb{background:rgba(var(--pc-w),.18);border-radius:4px;}
-    /* 竖屏/窄视口（≤560px）：左树与右设置区并排会把内容列挤窄，改上下堆叠——
-       树在上方限高滚动（层级不变），右侧设置区占余下全部高度 */
+    .pc-pane::-webkit-scrollbar{width:8px;}
+    .pc-pane::-webkit-scrollbar-track{background:transparent;}
+    .pc-pane::-webkit-scrollbar-thumb{background:rgba(var(--pc-w),.18);border-radius:4px;}
+    /* 竖屏/窄视口（≤560px）：空间紧张时隐去英文副标，让「口袋控制中心」不被省略（容器档位稳定后由 data-size 规则接管） */
     @media (max-width:560px){
-      .pc-body{flex-direction:column;gap:8px;}
-      .pc-side{flex:0 0 auto;width:100%;max-height:32vh;padding-right:0;padding-bottom:6px;
-        border-right:none;border-bottom:1px solid rgba(var(--pc-w),.12);}
-      .pc-main{flex:1 1 auto;min-height:0;}
-      /* 窄屏标题栏空间紧张：隐去英文副标，让「口袋控制中心」不被省略 */
       .pc-sub{display:none;}
     }
-    /* 触屏/窄屏隐藏树与内容区的滚动条：常驻浅色滚动条在手机上很扎眼，触屏靠惯性滚动即可；
+    /* 触屏/窄屏隐藏 pane 滚动条：常驻浅色滚动条在手机上很扎眼，触屏靠惯性滚动即可；
        同时撤掉 scrollbar-gutter 的常驻槽位，把 8px 还给内容列。桌面（细指针）保持现状。 */
     @media (pointer:coarse),(max-width:560px){
-      .pc-tree,.pc-pane,.pc-loglist,.pc-panel.pc-legacy{scrollbar-width:none;scrollbar-gutter:auto;}
-      .pc-tree::-webkit-scrollbar,.pc-pane::-webkit-scrollbar,.pc-loglist::-webkit-scrollbar,.pc-panel.pc-legacy::-webkit-scrollbar{display:none;}
+      .pc-pane,.pc-panel.pc-legacy{scrollbar-width:none;scrollbar-gutter:auto;}
+      .pc-pane::-webkit-scrollbar,.pc-panel.pc-legacy::-webkit-scrollbar{display:none;}
     }
     /* 组子项勾选网格：桌面（≥720 视口）两列仿参考界面的勾选矩阵，窄屏一律单列；
        含详细字段的格子（.pc-cellwide）跨整行，避免参数区被切半宽 */
@@ -311,12 +286,23 @@ export const PANEL_CSS = `
     .pc-modecard:has(input:checked) > .pc-sec-head{background:rgba(255,90,60,.22);}
     .pc-modecard .pc-sec-title{color:var(--pc-warn-fg);}
     .pc-en,.pc-gen{width:16px;height:16px;cursor:pointer;flex:0 0 auto;}
-    /* 行内「唤出」按钮（聊天窗口/全局地图/镜头跳转）：手机无快捷键时的浮层开合入口，贴合行高的小号描边按钮 */
-    .pc-sec-open{flex:0 0 auto;height:24px;padding:0 10px;border:1px solid rgba(94,179,232,.45);
+    /* 行内「唤出」按钮 + 快捷键键帽（聊天窗口/全局地图/镜头跳转/运行日志）：浮层开合入口；
+       未启用时按钮置灰不可点，键帽仍展示对应快捷键，便于核对 */
+    .pc-sec-ops{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;}
+    /* 按钮与键帽各自定宽：四张卡片键帽文字宽度不同，定宽后整列左右缘纵向对齐（正文仍走系统比例字体） */
+    .pc-sec-open{flex:0 0 48px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+      width:48px;height:24px;padding:0;border:1px solid rgba(94,179,232,.45);
       border-radius:6px;background:rgba(94,179,232,.16);color:var(--pc-blue-soft);font:inherit;
       font-size:var(--pc-fs-s2);line-height:1;cursor:pointer;white-space:nowrap;}
-    .pc-sec-open:hover{background:rgba(94,179,232,.30);color:var(--pc-active-fg);}
-    .pc-sec-open:active{transform:scale(.96);}
+    .pc-sec-open:not(:disabled):hover{background:rgba(94,179,232,.30);color:var(--pc-active-fg);}
+    .pc-sec-open:not(:disabled):active{transform:scale(.96);}
+    .pc-sec-open:disabled{opacity:.42;cursor:not-allowed;border-color:rgba(var(--pc-w),.16);
+      background:rgba(var(--pc-w),.06);color:var(--pc-muted);}
+    .pc-sec-key{flex:0 0 48px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+      width:48px;padding:1px 0;border:1px solid rgba(var(--pc-w),.16);border-radius:4px;
+      background:rgba(var(--pc-w),.06);color:var(--pc-muted);
+      font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","Courier New",monospace;
+      font-size:var(--pc-fs-s3);font-variant-numeric:tabular-nums;line-height:1.3;text-align:center;white-space:nowrap;}
     /* 当前跑不起来的功能（活动未开 / 场景不适用 / 战斗模式停用）：整卡置灰提示；
        纯视觉，不禁用控件——活动没开也能先启用、先把参数配好，开启后自动生效 */
     .pc-sec.pc-off,.pc-row.pc-off{opacity:.5;}
@@ -399,6 +385,10 @@ export const PANEL_CSS = `
       color:var(--pc-red);font:inherit;font-size:var(--pc-fs-l1);line-height:22px;cursor:pointer;}
     @media (hover:hover){.pc-uli .pc-udel:hover{color:var(--pc-red-strong);}}
     .pc-uli .pc-udisp{flex:1 1 auto;width:auto;min-width:0;}
+    /* 桌面壳：好友行左聚、UID 字段限宽 280（不再被拉满整行）；手机旧版保持行内自适应全宽触控行 */
+    .pc-panel:not(.pc-legacy) .pc-uli > .pc-row{justify-content:flex-start;}
+    .pc-panel:not(.pc-legacy) .pc-uli > .pc-row .pc-udisp,
+    .pc-panel:not(.pc-legacy) .pc-uli > .pc-row input[type=text].pc-uinput{flex:0 1 280px;width:280px;max-width:280px;min-width:92px;}
     /* 领取优先级清单字段（type:'sortlist'，遗迹奖励）：整池奖励摆出、行不可增删只能拖手柄调序。
        行体不拦手势（cursor/touch-action 只在手柄上）：按在名称/序号/空白处仍是面板纵向滚动与正常点击；
        无删除按钮（全员参与），松手才按 DOM 顺序回写（见 mountSortList）。 */
@@ -930,6 +920,11 @@ export const PANEL_CSS = `
     /* 账号级破坏性动作（登出/换号）：危险色区分（红边 + 红字），与常规 .pc-btn 拉开 */
     .pc-btn-danger{border-color:rgba(255,95,65,.85);background:rgba(255,60,48,.16);color:var(--pc-red);}
     @media (hover:hover){.pc-btn-danger:hover{background:rgba(255,60,48,.28);}}
+    /* 主操作按钮（内联二次确认的确认项）：蓝底白字；warn 变体用琥珀色，对应清除包/覆盖设置等破坏性确认 */
+    .pc-btn-primary{border-color:#5f96e8;background:#3f7fd4;color:#fff;font-weight:600;}
+    @media (hover:hover){.pc-btn-primary:hover{background:#4d8ee2;}}
+    .pc-btn-primary[data-variant="warn"]{border-color:#c99a2e;background:#a87c1f;color:#fff;}
+    @media (hover:hover){.pc-btn-primary[data-variant="warn"]:hover{background:#bb8c23;}}
     /* 采集规则字段（type:'minerules'，次元矿洞：每条=矿种下拉 + 等级下拉 + 星级下拉，可动态增删）。
        每条规则单行：盒子 flex:1 撑满整行（三个下拉依次横排），× 删除按钮留在最右与标题行的＋对齐，盒与×靠 row gap 拉开固定间隔。行可增删，交互走面板级事件委托（见 wirePanel）。 */
     .pc-mrule{display:flex;flex-direction:column;gap:6px;width:100%;margin:2px 0 6px;}
@@ -1255,6 +1250,15 @@ export const PANEL_CSS = `
     .pc-upd-btns .pc-btn{margin-top:10px;width:auto;flex:1;padding:6px 0;}
         /* 壳更新是主操作：独占一整行置顶，检查/清除两个次要按钮留在下一行平分宽度 */
     .pc-upd-btns .pc-upd-shell{flex:1 1 100%;}
+    /* 卡内二次确认（更新刷新/清除、设置导入）：不再弹独立对话框，原位展开并在确认区里给出取消/确认 */
+    .pc-inlineconfirm{margin-top:10px;padding:10px 11px;border-radius:10px;
+      border:1px solid rgba(var(--pc-w),.14);background:rgba(var(--pc-w),.03);}
+    .pc-inlineq{margin:0 0 8px;font-size:var(--pc-fs-l2);font-weight:600;color:var(--pc-title);line-height:1.4;}
+    .pc-inlineconfirm .pc-dlgver{margin-bottom:10px;}
+    .pc-inlineconfirm .pc-dlgbanner:last-child{margin-bottom:0;}
+    .pc-inlineconfirm .pc-inlineacts{margin-top:10px;}
+    .pc-inlineconfirm .pc-inlineacts .pc-btn{margin-top:0;}
+    .pc-cfg-confirm[hidden]{display:none;}
     /* 设置备份卡（沿用 .pc-upd-btns 的并排按钮）：说明行弱一点，状态行回显文件名与项数；
        文件名一串不短，word-break 保证窄面板里也能看完；失败态转红（与 .pc-btn-danger 同族色）*/
     .pc-cfg-hint{font-size:var(--pc-fs-s1);line-height:1.5;opacity:.65;}
@@ -1262,10 +1266,11 @@ export const PANEL_CSS = `
     .pc-cfg-status:empty{display:none;}
     .pc-cfg-status[data-cfg-err="1"]{color:var(--pc-red);opacity:1;}
     .pc-cfg-status[data-cfg-ok="1"]{color:var(--pc-green-fg);opacity:1;}
-    /* ── 通用系统弹窗（桌面端更新 / 备份 / 二次确认共用）：原生 dialog 进 top layer，避让面板 overflow 与 backdrop-filter ── */
+    /* ── 通用系统弹窗（桌面端 / 手机旧版更新、备份与退出确认共用）：原生 dialog 进 top layer，避让面板 overflow 与 backdrop-filter ── */
     .pc-dlg{width:min(460px,calc(100vw - 32px));max-width:none;padding:0;margin:auto;border:0;background:transparent;color:inherit;font:inherit;}
     .pc-dlg::backdrop{background:rgba(6,8,12,.58);}
     .pc-dlgbox{box-sizing:border-box;width:100%;max-height:calc(100vh - 40px);display:flex;flex-direction:column;overflow:hidden;
+      max-height:calc(100dvh - 40px);max-height:calc(var(--pc-vvh, 100dvh) - 40px);
       background:var(--pc-surf-pop);border:1px solid rgba(var(--pc-w),.18);border-radius:14px;color:var(--pc-fg);
       box-shadow:0 18px 50px rgba(0,0,0,.62),0 0 0 1px rgba(0,0,0,.22);font-size:var(--pc-fs);line-height:1.6;}
     .pc-dlghead{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:12px 14px;
@@ -1315,7 +1320,7 @@ export const PANEL_CSS = `
     .pc-dlgauto input[type=checkbox]{width:16px;height:16px;margin:0;cursor:pointer;accent-color:#4aa3ff;}
     .pc-dlgver{display:flex;align-items:center;justify-content:center;gap:16px;margin:0 0 12px;padding:12px 14px;
       border:1px solid rgba(var(--pc-w),.12);border-radius:10px;background:rgba(var(--pc-w),.03);}
-    .pc-dlgver-item{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:110px;}
+    .pc-dlgver-item{display:flex;flex:1 1 0;flex-direction:column;align-items:center;gap:1px;min-width:0;}
     .pc-dlgver-item small{font-size:var(--pc-fs-s2);color:var(--pc-muted);}
     .pc-dlgver-item b{font-size:var(--pc-fs-l2);font-weight:600;color:var(--pc-title);font-variant-numeric:tabular-nums;}
     .pc-dlgver-arr{flex:0 0 auto;color:var(--pc-accent);font-size:var(--pc-fs-l3);line-height:1;}
@@ -1341,11 +1346,23 @@ export const PANEL_CSS = `
     .pc-dlgfile-main{flex:1 1 auto;min-width:0;}
     .pc-dlgfile-name{font-weight:600;font-size:var(--pc-fs);color:var(--pc-title);overflow-wrap:anywhere;}
     .pc-dlgfile-meta{margin-top:1px;font-size:var(--pc-fs-s2);color:var(--pc-muted);}
-    /* ── 手机端旧版布局（.pc-legacy）：完全沿用优化前的视觉 —— 自动高度面板 + 类别 TAB + 编号分区卡片 ── */
-    .pc-panel.pc-legacy{display:block;width:640px;height:auto;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);
+    /* 窄屏弹窗：副标让位给标题，版本对照与键值行收窄，按钮区可换行 */
+    @media (max-width:380px){
+      .pc-dlghead{gap:8px;padding:10px 12px;}
+      .pc-dlgsub{display:none;}
+      .pc-dlgbody{padding:12px 12px 4px;}
+      .pc-dlgbody .pc-ulab{flex-basis:72px;}
+      .pc-dlgfoot{padding:10px 12px 12px;}
+      .pc-dlgver{gap:8px;padding:10px 8px;}
+    }
+    /* ── 手机端旧版布局（.pc-legacy）：自动高度面板 + 类别 TAB + 编号分区卡片（系统 pane 与桌面共用动作按钮/日志区/弹窗） ── */
+    .pc-panel.pc-legacy{display:block;width:640px;height:auto;
+      max-width:calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+      max-height:calc(100vh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      max-height:calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      max-height:calc(var(--pc-vvh, 100dvh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:14px;}
     .pc-panel.pc-legacy[hidden]{display:none;}
-    .pc-panel.pc-legacy .pc-titlebar{cursor:default;user-select:auto;-webkit-user-select:auto;touch-action:auto;}
     .pc-panel.pc-legacy .pc-tabs{display:flex;gap:12px;align-items:stretch;}
     .pc-panel.pc-legacy .pc-tabscroll{position:relative;flex:0 0 auto;min-width:128px;}
     .pc-panel.pc-legacy .pc-tabbar{display:flex;flex-direction:column;gap:4px;
@@ -1363,9 +1380,19 @@ export const PANEL_CSS = `
     .pc-panel.pc-legacy .pc-tab:disabled{opacity:.4;cursor:not-allowed;}
     @media (hover:hover){.pc-panel.pc-legacy .pc-tab:disabled:hover{background:transparent;}}
     .pc-panel.pc-legacy .pc-tabpanes{flex:1;min-width:0;}
-    .pc-panel.pc-legacy .pc-pane{display:block;flex:none;max-height:56vh;overflow-y:auto;overscroll-behavior:contain;
+    .pc-panel.pc-legacy .pc-pane{display:block;flex:none;max-height:56vh;max-height:56dvh;overflow-y:auto;overscroll-behavior:contain;
       scrollbar-gutter:stable;padding-right:2px;min-height:0;}
     .pc-panel.pc-legacy .pc-pane[hidden]{display:none;}
+    /* 旧版系统 pane：动作按钮放大为易点三格 */
+    .pc-panel.pc-legacy .pc-sysactions .pc-sysact{min-height:56px;padding:8px 4px;border-radius:10px;font-size:var(--pc-fs-s2);}
+    /* 旧版移动面板按形态兜底触控规格：iPad/模拟器 primary pointer 可能被判为 fine，不能只靠 coarse 媒体查询 */
+    .pc-panel.pc-legacy input[type="text"],.pc-panel.pc-legacy input[type="number"],.pc-panel.pc-legacy input[type="time"],
+    .pc-panel.pc-legacy select,.pc-panel.pc-legacy textarea{font-size:16px;}
+    .pc-panel.pc-legacy button,.pc-panel.pc-legacy input,.pc-panel.pc-legacy select,.pc-panel.pc-legacy textarea,.pc-panel.pc-legacy label{touch-action:manipulation;}
+    .pc-panel.pc-legacy .pc-tab,.pc-panel.pc-legacy .pc-sysact{min-height:44px;}
+    .pc-panel.pc-legacy .pc-btn,.pc-panel.pc-legacy .pc-dlgbtn,.pc-panel.pc-legacy .pc-dadd,.pc-panel.pc-legacy .pc-daddgroup,
+    .pc-panel.pc-legacy .pc-dchip,.pc-panel.pc-legacy .pc-dbtn,.pc-panel.pc-legacy .pc-dback,.pc-panel.pc-legacy .pc-dlgopt,
+    .pc-panel.pc-legacy .pc-sch-mode,.pc-panel.pc-legacy .pc-sch-add,.pc-panel.pc-legacy .pc-lvacts button{min-height:44px;}
     /* 编号分区标题行（旧版 01 基础开关 / 02 功能参数 / 03 系统操作）：序号 + 分区名 + 右注 */
     .pc-secthead{display:flex;align-items:baseline;gap:8px;margin:10px 2px 6px;}
     .pc-pane > .pc-secthead:first-child{margin-top:2px;}
@@ -1397,4 +1424,157 @@ export const PANEL_CSS = `
       .pc-panel.pc-legacy,.pc-panel.pc-legacy .pc-pane{scrollbar-width:none;scrollbar-gutter:auto;}
       .pc-panel.pc-legacy::-webkit-scrollbar,.pc-panel.pc-legacy .pc-pane::-webkit-scrollbar{display:none;}
     }
+    /* ── 容器宽度档位（panel[data-size] 由 ResizeObserver 按面板实际宽度写入）──
+       PC 单窗口（520 设计宽）：xs <340、sm 340–430、md 431–480（顶部横滑 TAB）、lg ≥481（88px 左 TAB）；
+       手机旧版（定宽 640）：xs <340、sm 340–544、md 545–639、lg ≥640。
+       媒体查询保留作首次开面板前的兜底；稳定后以容器宽度为准：同一套 DOM 在窄分屏/横竖屏/放大缩放下自动重排。 */
+    .pc-panel[data-size="xs"] .pc-tb-logo{display:none;}
+    .pc-panel[data-size="xs"] .pc-titlebar,.pc-panel[data-size="sm"] .pc-titlebar{gap:6px;padding:8px 10px;}
+    .pc-panel[data-size="xs"] .pc-tb-tools{gap:4px;}
+    .pc-panel[data-size="xs"] .pc-world,.pc-panel[data-size="xs"] .pc-gem{padding:2px 7px;}
+    .pc-panel[data-size="xs"] .pc-sub,.pc-panel[data-size="sm"] .pc-sub{display:none;}
+    .pc-panel[data-size="xs"] .pc-grid,.pc-panel[data-size="sm"] .pc-grid,.pc-panel[data-size="md"] .pc-grid{grid-template-columns:minmax(0,1fr);}
+    .pc-panel[data-size="lg"] .pc-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .pc-panel[data-size="xs"] .pc-pane,
+    .pc-panel[data-size="sm"] .pc-pane,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-pane,
+    .pc-panel[data-size="xs"].pc-legacy,.pc-panel[data-size="sm"].pc-legacy{scrollbar-width:none;scrollbar-gutter:auto;}
+    .pc-panel[data-size="xs"] .pc-pane::-webkit-scrollbar,
+    .pc-panel[data-size="sm"] .pc-pane::-webkit-scrollbar,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-pane::-webkit-scrollbar,
+    .pc-panel[data-size="xs"].pc-legacy::-webkit-scrollbar,.pc-panel[data-size="sm"].pc-legacy::-webkit-scrollbar,
+    .pc-panel[data-size="xs"].pc-legacy .pc-pane::-webkit-scrollbar,.pc-panel[data-size="sm"].pc-legacy .pc-pane::-webkit-scrollbar{display:none;}
+    /* PC 窄档（xs/sm/md）：TAB 条移到顶部单行横滑，内容 pane 独占整宽；面板自身滚动条隐藏并把槽位还给内容 */
+    .pc-panel:not(.pc-legacy)[data-size="xs"],.pc-panel:not(.pc-legacy)[data-size="sm"],.pc-panel:not(.pc-legacy)[data-size="md"]{scrollbar-width:none;scrollbar-gutter:auto;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"]::-webkit-scrollbar,.pc-panel:not(.pc-legacy)[data-size="sm"]::-webkit-scrollbar,
+    .pc-panel:not(.pc-legacy)[data-size="md"]::-webkit-scrollbar{display:none;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"] .pc-tabs,
+    .pc-panel:not(.pc-legacy)[data-size="sm"] .pc-tabs,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-tabs{flex-direction:column;gap:8px;align-items:stretch;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"] .pc-tabbar,
+    .pc-panel:not(.pc-legacy)[data-size="sm"] .pc-tabbar,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-tabbar{flex:0 0 auto;flex-direction:row;gap:4px;
+      overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none;
+      border-right:none;border-bottom:1px solid rgba(var(--pc-w),.12);padding:0 0 8px;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"] .pc-tabbar::-webkit-scrollbar,
+    .pc-panel:not(.pc-legacy)[data-size="sm"] .pc-tabbar::-webkit-scrollbar,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-tabbar::-webkit-scrollbar{display:none;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"] .pc-tab,
+    .pc-panel:not(.pc-legacy)[data-size="sm"] .pc-tab,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-tab{flex:0 0 auto;white-space:nowrap;padding:6px 10px;}
+    .pc-panel:not(.pc-legacy)[data-size="xs"] .pc-tabpanes,
+    .pc-panel:not(.pc-legacy)[data-size="sm"] .pc-tabpanes,
+    .pc-panel:not(.pc-legacy)[data-size="md"] .pc-tabpanes{flex:1 1 auto;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabs,.pc-panel.pc-legacy[data-size="sm"] .pc-tabs{flex-direction:column;gap:8px;align-items:stretch;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll{flex:0 0 auto;width:100%;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabbar,.pc-panel.pc-legacy[data-size="sm"] .pc-tabbar{flex-direction:row;gap:4px;
+      overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none;
+      border-right:none;border-bottom:1px solid rgba(var(--pc-w),.12);padding:0 0 8px;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabbar::-webkit-scrollbar,.pc-panel.pc-legacy[data-size="sm"] .pc-tabbar::-webkit-scrollbar{display:none;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tab,.pc-panel.pc-legacy[data-size="sm"] .pc-tab{flex:0 0 auto;white-space:nowrap;padding:6px 10px;gap:6px;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tcount,.pc-panel.pc-legacy[data-size="sm"] .pc-tcount{display:none;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll::before,.pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll::after,
+    .pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll::before,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll::after{content:'';position:absolute;top:calc(50% - 4px);
+      width:7px;height:7px;margin-top:-5px;border-top:2px solid var(--pc-accent);border-right:2px solid var(--pc-accent);
+      opacity:0;pointer-events:none;z-index:1;filter:drop-shadow(0 0 3px rgba(6,10,16,.95));}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll::before,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll::before{left:-2px;transform:rotate(-135deg);}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll::after,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll::after{right:-2px;transform:rotate(45deg);}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll.pc-more-l::before,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll.pc-more-l::before,
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabscroll.pc-more-r::after,.pc-panel.pc-legacy[data-size="sm"] .pc-tabscroll.pc-more-r::after{opacity:.95;}
+    .pc-panel.pc-legacy[data-size="xs"] .pc-tabpanes,.pc-panel.pc-legacy[data-size="sm"] .pc-tabpanes{flex:1 1 auto;}
+    /* 横屏矮视口：给内容让出高度，旧版 pane 限高同步收紧 */
+    @media (orientation:landscape) and (max-height:480px){
+      .pc-titlebar{padding-top:6px;padding-bottom:6px;}
+      .pc-panel.pc-legacy .pc-pane{max-height:50dvh;}
+    }
+    /* 触屏输入控件 ≥16px：避免 iOS/WebView 聚焦输入时自动放大页面（放大后布局被推走、按钮跑出屏幕） */
+    @media (pointer:coarse){
+      .pc-panel input[type="text"],.pc-panel input[type="number"],.pc-panel input[type="time"],
+      .pc-panel select,.pc-panel textarea{font-size:16px;}
+      .pc-panel button,.pc-panel input,.pc-panel select,.pc-panel textarea,.pc-panel label{touch-action:manipulation;}
+      /* 主操作与窗格/页签类按钮加大到便于触控的尺寸；标题栏 24px 按钮保持紧凑但已有独立热区 */
+      .pc-tab,.pc-sysact{min-height:44px;}
+      .pc-panel .pc-btn,.pc-panel .pc-dlgbtn,.pc-panel .pc-dadd,.pc-panel .pc-daddgroup,
+      .pc-panel .pc-dchip,.pc-panel .pc-dbtn,.pc-panel .pc-dback,.pc-panel .pc-dlgopt,
+      .pc-panel .pc-sch-mode,.pc-panel .pc-sch-add,.pc-panel .pc-lvacts button{min-height:44px;}
+    }
+    /* ── 运行日志一级类别 / 聊天窗口 / 全局地图（菜单改版）外部宿主与卡片样式 ── */
+    /* 宿主能力态（桌面/Android vs iOS 仅查看） */
+    .pc-panel[data-host="desktop"] .ms-host-ios{display:none!important;}
+    .pc-panel[data-host="ios"] .ms-host-desktop{display:none!important;}
+    .pc-pane > .ms-host-desktop > .pc-secthead:first-child,
+    .pc-pane > .ms-host-ios > .pc-secthead:first-child{margin-top:2px;}
+    .pc-pane > .ms-host-desktop > .pc-secthead + .pc-sec,
+    .pc-pane > .ms-host-ios > .pc-secthead + .pc-sec{margin-top:0;}
+    /* 日志设置：功能列表（日志等级 / 实时上报与端口），默认收起 */
+    .pc-panel .ms-dashcard{border-color:rgba(94,179,232,.28);}
+    .pc-panel .ms-dashcard > .pc-sec-head{background:rgba(94,179,232,.08);}
+    @media (hover:hover){.pc-panel .ms-dashcard > .pc-sec-head:hover{background:rgba(94,179,232,.13);}}
+    .pc-panel .ms-dashcard > .ms-dashbody{padding:8px 10px 10px;}
+    .pc-panel .ms-dash-iosnote{background:rgba(240,195,82,.10);border:1px solid rgba(240,195,82,.28);
+      color:var(--pc-warn-fg);border-radius:8px;padding:8px 10px;font-size:var(--pc-fs-s2);line-height:1.55;margin:0 0 8px;}
+    .pc-panel .ms-dashfnlist{display:flex;flex-direction:column;gap:6px;}
+    .pc-panel .ms-dashfn{display:flex;align-items:center;justify-content:space-between;gap:10px;
+      padding:8px 10px;border:1px solid rgba(var(--pc-w),.10);border-radius:8px;background:rgba(var(--pc-w),.025);min-width:0;}
+    .pc-panel .ms-dashfn.is-disabled{opacity:.5;}
+    .pc-panel .ms-dashfn-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto;}
+    .pc-panel .ms-dashfn-title{font-size:var(--pc-fs-s1);font-weight:600;color:var(--pc-title);line-height:1.35;}
+    .pc-panel .ms-dashfn-hint{font-size:var(--pc-fs-s3);color:var(--pc-muted);line-height:1.4;overflow-wrap:anywhere;}
+    .pc-panel .ms-dashfn-ctrl{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:flex-end;min-width:48px;max-width:100%;}
+    .pc-panel .pc-dashlvl{box-sizing:border-box;max-width:100%;border-radius:6px;border:1px solid rgba(var(--pc-w),.4);
+      background:var(--pc-surf-sel);color:var(--pc-fg);font:inherit;font-size:var(--pc-fs-s1);line-height:1.35;
+      padding:4px 6px;cursor:pointer;}
+    .pc-panel .pc-dashlvl:focus-visible{outline:none;border-color:rgba(150,205,255,.95);box-shadow:0 0 0 2px rgba(90,160,255,.5);}
+    .pc-panel .ms-dashfn-realtime{flex-direction:column;align-items:stretch;gap:6px;}
+    .pc-panel .ms-dashfn-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;}
+    .pc-panel .ms-portrow{display:flex;align-items:center;gap:8px;min-width:0;padding-top:6px;
+      border-top:1px dashed rgba(var(--pc-w),.10);font-size:var(--pc-fs-s2);color:var(--pc-muted);}
+    .pc-panel .ms-portrow > span{flex:1 1 auto;min-width:0;}
+    .pc-panel .ms-portrow.is-disabled{opacity:.55;}
+    .pc-panel .ms-portin{flex:0 0 auto;width:88px;box-sizing:border-box;text-align:right;
+      border-radius:6px;border:1px solid rgba(var(--pc-w),.4);background:var(--pc-surf-sel);color:var(--pc-fg);
+      font:inherit;font-size:var(--pc-fs-s1);line-height:1.35;padding:4px 7px;}
+    .pc-panel .ms-portin:disabled{cursor:not-allowed;opacity:.6;}
+    .pc-panel .ms-portin:focus-visible{outline:none;border-color:rgba(150,205,255,.95);box-shadow:0 0 0 2px rgba(90,160,255,.5);}
+    .pc-panel .ms-dashsec{display:flex;flex-direction:column;gap:6px;min-width:0;}
+    .pc-panel .ms-dashsec + .ms-dashsec{margin-top:10px;padding-top:10px;border-top:1px dashed rgba(var(--pc-w),.14);}
+    .pc-panel .ms-dashsec-title{font-size:var(--pc-fs-s2);font-weight:600;color:var(--pc-title);line-height:1.35;}
+    .pc-panel .ms-dashsec-hint{font-size:var(--pc-fs-s3);color:var(--pc-muted);line-height:1.45;overflow-wrap:anywhere;}
+    .pc-panel .ms-dashbeh{display:flex;flex-direction:column;min-width:0;}
+    .pc-panel .ms-behclear{margin-top:2px;}
+    .pc-panel .ms-behconfirm{padding:9px 10px;border-radius:8px;border:1px solid rgba(255,95,65,.35);
+      background:rgba(255,60,48,.08);display:flex;flex-direction:column;gap:8px;min-width:0;}
+    .pc-panel .ms-behconfirm[hidden]{display:none;}
+    .pc-panel .ms-behconfirm-text{font-size:var(--pc-fs-s2);color:var(--pc-fg);line-height:1.45;overflow-wrap:anywhere;}
+    .pc-panel .ms-behconfirm-acts{display:flex;gap:8px;min-width:0;}
+    .pc-panel .ms-behconfirm-acts .pc-btn{margin-top:0;width:auto;flex:1 1 0;padding:6px 0;}
+    .pc-panel.pc-legacy .ms-dashfn{padding:9px 10px;}
+    .pc-panel.pc-legacy .ms-portin{min-height:40px;padding:4px 8px;}
+    .pc-panel.pc-legacy .pc-dashlvl{min-height:40px;padding:4px 8px;font-size:16px;}
+    .pc-panel .ms-runlogbox{padding:0;}
+    .pc-panel .ms-mapnote{margin-top:8px!important;}
+    .pc-panel .pc-fbtn.is-armed{border-color:rgba(255,95,65,.85);background:rgba(255,60,48,.16);color:var(--pc-red);}
+    /* 聊天窗口：快捷切换栏多选下拉（流内展开，避免被卡片 overflow-x 裁剪） */
+    .pc-panel .ms-mselrow{align-items:flex-start;flex-wrap:wrap;row-gap:4px;}
+    .pc-panel .ms-mselrow > span:first-child{flex:0 0 auto;padding-top:3px;}
+    .pc-panel .ms-mselrow > .pc-msel{flex:0 0 112px;width:112px;max-width:112px;min-width:0;margin-left:auto;}
+    .pc-panel .ms-chatcard .pc-row select.ms-chatsel{flex:0 0 112px;width:112px;min-width:0;max-width:112px;margin-left:auto;}
+    .pc-panel .pc-msel{position:relative;box-sizing:border-box;}
+    .pc-panel .pc-msel-btn{box-sizing:border-box;width:100%;display:flex;align-items:center;gap:4px;padding:3px 6px;
+      border-radius:6px;border:1px solid rgba(var(--pc-w),.4);background:var(--pc-surf-sel);color:var(--pc-fg);
+      font:inherit;line-height:1.35;cursor:pointer;text-align:left;min-width:0;}
+    .pc-panel .pc-msel-btn:focus-visible{outline:none;border-color:rgba(150,205,255,.95);box-shadow:0 0 0 2px rgba(90,160,255,.5);}
+    .pc-panel .pc-msel-sum{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+    .pc-panel .pc-msel-caret{flex:0 0 auto;font-size:var(--pc-fs-s3);opacity:.7;transition:transform .15s;}
+    .pc-panel .pc-msel[data-open="1"] .pc-msel-caret{transform:rotate(180deg);}
+    .pc-panel .pc-msel-panel{margin-top:4px;padding:5px 7px;border:1px solid rgba(var(--pc-w),.22);border-radius:7px;
+      background:var(--pc-surf-sel);display:flex;flex-direction:column;gap:3px;box-shadow:0 4px 12px rgba(0,0,0,.28);}
+    .pc-panel .pc-msel-panel[hidden]{display:none!important;}
+    .pc-panel .pc-msel-opt{display:flex;align-items:center;gap:6px;font-size:var(--pc-fs-s1);line-height:1.45;cursor:pointer;white-space:nowrap;}
+    .pc-panel .pc-msel-opt input[type=checkbox]{width:14px;height:14px;margin:0;cursor:pointer;accent-color:#4aa3ff;flex:0 0 auto;}
+    .pc-panel.pc-legacy .pc-msel-btn,.pc-panel.pc-legacy .pc-msel-opt{font-size:16px;}
+    .pc-panel.pc-legacy .pc-msel-btn{min-height:38px;padding:4px 8px;}
+    .pc-panel.pc-legacy .pc-msel-opt{min-height:34px;}
+    .pc-panel.pc-legacy .pc-msel-opt input[type=checkbox]{width:18px;height:18px;}
+    .pc-panel.pc-legacy .ms-mselrow > span:first-child{padding-top:9px;}
   `;

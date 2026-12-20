@@ -10,7 +10,7 @@
 //   组关 → 子项功能 enabled=false 逐个 pause；组开 → 恢复各子项 intentEnabled（用户意图，组关不丢失）。
 //   组的 enabled 存于 configs[group.id]（存储键由本文件声明），不进 reactor。
 // 布局对应：联盟集结/快捷战斗/自动重连都是 category 下的 feature 卡片（不再多套一层 group，避免重复路径）；
-//   网络日志/事件日志与自动重连/后台保活（两个引擎级开关）在系统设置下平级。新增 feat 须挂进本树，否则不出现在面板。
+//   运行日志收口在系统设置内：卡片放系统日志设置与行为日志清空，独立行为日志浮窗由「唤出」/Ctrl+L 开合；旧网络/事件日志已移除。
 
 /**
  * @typedef {object} MenuNode 菜单节点
@@ -223,19 +223,46 @@ export const MENU = [
       { id: 'chatWindow', kind: 'feature', label: '聊天窗口', showFields: true },
       { id: 'globalMap', kind: 'feature', label: '全局地图', showFields: true },
       { id: 'quickJump', kind: 'feature', label: '镜头跳转', showFields: true },
+      // 运行日志：独立行为日志浮窗（Ctrl+L），卡片提供系统日志设置（等级/实时上报/端口）与行为日志清空
+      { id: 'dashcam', kind: 'feature', label: '运行日志', showFields: true },
       { id: 'reconnect', kind: 'feature', label: '自动重连', showFields: true },
       // 定时刷新：单 feat 两档勾选（每日零点 / 每周一），共用一条 cycle，周一同刻只刷新一次
       { id: 'scheduledRefresh', kind: 'feature', label: '定时刷新', showFields: true },
       { id: 'keepAlive', kind: 'feature', label: '后台保活', showFields: true },
-      { id: 'netLog', kind: 'feature', label: '网络日志' },
-      { id: 'eventLog', kind: 'feature', label: '事件日志' },
-      { id: 'netRecord', kind: 'feature', label: '报文录制', showFields: true },
-      { id: 'logRecord', kind: 'feature', label: '日志上送', showFields: true },
       // 只读信息卡：渲染 core/hotkeys.js 注册表的当前全部绑键（非 feature，不可开关、不进存储）
       { id: 'hotkeyGuide', kind: 'hotkeys', label: '快捷键一览' },
     ],
   },
 ];
+
+/**
+ * 仅依赖本机 dashcam sink、无该能力宿主需整项隐藏的菜单功能 id。
+ * 当前运行日志在系统设置内且 iOS 保留只读入口（实时上报由 UI 禁用），无整项需隐藏；
+ * 保留集合与 menuForHost 纯函数语义供后续新增仅桌面能力入口使用。
+ * @type {Set<string>}
+ */
+const DASHCAM_ONLY_MENU_IDS = new Set();
+
+/**
+ * 按宿主能力裁剪菜单树：返回新数组/新节点，不修改 MENU 常量。
+ * 无本机 dashcam 的宿主（iOS Orion 等移动浏览器扩展）隐藏 DASHCAM_ONLY_MENU_IDS 内的功能；
+ * 当前该集合为空，系统设置内的运行日志卡在所有宿主均保留（iOS 由面板降级为只读日志）。
+ * @param {MenuNode[]} nodes 菜单树
+ * @param {{dashcam?: boolean}} [opts] dashcam=false 时剔除仅依赖本机 dashcam 的功能
+ * @returns {MenuNode[]}
+ */
+export function menuForHost(nodes, opts) {
+  const dashcam = !opts || opts.dashcam !== false;
+  const walk = (list) =>
+    (list || [])
+      .map((node) => {
+        if (!dashcam && node.kind === 'feature' && DASHCAM_ONLY_MENU_IDS.has(node.id)) return null;
+        if (!node.children) return node;
+        return Object.assign({}, node, { children: walk(node.children) });
+      })
+      .filter(Boolean);
+  return walk(nodes);
+}
 
 /**
  * 递归收集一个节点下的全部功能叶子 id（group 收集其子项，feature 收集自身）
@@ -260,7 +287,7 @@ export function allMenuItemIds() {
 
 /**
  * 面板中「渲染了详细字段」的功能 id 集合（feature 卡片 showFields=true）。
- * 未在此集合的面板功能（日常任务各项、快捷战斗、网络/事件日志）= 只出 checkbox、详细参数不展示，
+ * 不在集合内的功能（组子项、未声明详细字段的卡片）= 只出 checkbox、详细参数不展示，
  * registry 据此决定：这些功能的详细参数不读写 local，一律用 descriptor 默认值。
  * @returns {Set<string>} 功能 id 集合
  */

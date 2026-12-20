@@ -1519,10 +1519,16 @@ test('string click：stopPropagation', () => {
 // button 事件级
 const btnEv = () => buttonType.events.find((e) => e.on === 'click');
 function btnStub(label) {
+  const cls = new Set();
   const btn = {
     isConnected: true,
     disabled: false,
     textContent: label,
+    classList: {
+      add: (c) => cls.add(c),
+      remove: (c) => cls.delete(c),
+      contains: (c) => cls.has(c),
+    },
     closest: (sel) => (sel === '.pc-fbtn' ? btn : null),
   };
   return btn;
