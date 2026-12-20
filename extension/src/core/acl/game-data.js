@@ -444,6 +444,30 @@ export const gameData = {
     return Math.max(0, base + Math.max(0, bonus));
   },
   /**
+   * 今日「掉落建筑已领取次数」权威计数（只读）：UserData.getItemDropReceivedNumData()[entityType]。
+   * 登录时全量下发、运行期 10053 增量合并（updateItemDropReceivedNumData：1=全量替换 / 2=逐键合并），
+   * 含手动/跨页/前序领取，按服务器日界重置——是游戏 WorldItemDropPop.getInfoLimit() 算「今日剩余」
+   * 用的同一份数据，比扩展本地边沿记账权威。键为 WorldMapEntityType.*_ITEMDROP_BUILD（芯片祝福 259、新年弹珠 287 等）。
+   * @param {number} entityType 掉落建筑实体类型（WorldMapEntityType.*_ITEMDROP_BUILD）
+   * @returns {number|null} 今日已领取次数（非负整数，缺键按 0）；UserData/方法不可读或类型非法返回 null
+   */
+  itemDropReceivedNum(entityType) {
+    if (entityType == null || String(entityType).trim() === '') return null;
+    var type = Number(entityType);
+    if (!Number.isFinite(type)) return null;
+    var u = userData();
+    if (!u || typeof u.getItemDropReceivedNumData !== 'function') return null;
+    var map;
+    try {
+      map = u.getItemDropReceivedNumData();
+    } catch (e) {
+      return null;
+    }
+    if (!map || typeof map !== 'object') return null;
+    var n = Number(map[type]) || 0;
+    return n > 0 ? Math.floor(n) : 0;
+  },
+  /**
    * 购物车 4204 应答的只读规划投影（配置/限购/货币均归一为标量）。
    * @param {*} singleShopData pbAck.shoppingCarInfo.singleShopData
    * @returns {{items:Array<object>, skipped:Array<object>}|null}
