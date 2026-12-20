@@ -763,6 +763,7 @@ function wireSettings(panel) {
       curUid: cur,
       parsed,
     });
+    setStatus(`已读取 ${items} 项设置，等待确认`);
   };
 
   /** 打开备份文件选择器（卡内导入入口；文件输入在卡内） */
@@ -787,7 +788,7 @@ function wireSettings(panel) {
       pickFile();
       return;
     }
-    const act = el.dataset && el.dataset.cfgact;
+    const act = el.dataset && el.dataset.cfgAct;
     if (act === 'cancel-import') {
       if (!pendingImport) return;
       hideConfirm();
