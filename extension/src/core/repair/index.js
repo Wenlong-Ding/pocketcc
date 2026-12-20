@@ -132,12 +132,7 @@ import {
   CMD_LEGEND_ASK,
   CMD_LEGEND_CURE,
   CMD_LEGEND_SPEED,
-  PUSH_ORDER_QUEUES,
-  PUSH_CROSS_QUEUE_ADD,
   PUSH_AVA_HOSPITAL_CHANGE,
-  PUSH_TM_HOSPITAL_CHANGE,
-  PUSH_MASTER_HOSPITAL_CHANGE,
-  PUSH_LEGEND_HOSPITAL_CHANGE,
 } from './constants.js';
 // 领域模型（P1 拆出，纯判据无副作用；本文件保留同名导出以满足既有单测口径）
 import { classifyUnit } from './model/classify.js';
@@ -2031,12 +2026,7 @@ export {
   ORDER_TYPE_HEAL,
   CFG_GOLD_PER_MIN,
   CFG_HOSPITAL_PRICE,
-  PUSH_ORDER_QUEUES,
-  PUSH_CROSS_QUEUE_ADD,
   PUSH_AVA_HOSPITAL_CHANGE,
-  PUSH_TM_HOSPITAL_CHANGE,
-  PUSH_MASTER_HOSPITAL_CHANGE,
-  PUSH_LEGEND_HOSPITAL_CHANGE,
 };
 
 // 领域模型直出（配置 schema / 场地适配器与纯判据，供面板与单测引用）
@@ -2061,7 +2051,6 @@ export {
   avaEntries,
   sumLeft,
   isThorBand,
-  waitEstKey,
 } from './model/entries.js';
 export { hospitalByArmy };
 export { KIND } from './model/kinds.js';

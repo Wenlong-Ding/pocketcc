@@ -137,12 +137,6 @@ export const CMD_GET_CITY_SKILL_DATA = 1752;
 export const CMD_USE_CITY_SKILL_SELF = 1753;
 
 /**
- * @type {number} GET_MYWORLDCITY_SHIELD（RequestId，V1 JSON）：拉取本人护盾结束时刻。
- * req {}；resp {shieldTime:epoch秒}（缺省/0=无盾）。证据：BagPanel HuDun 分支 916 → t.d.shieldTime。
- */
-export const CMD_GET_MYWORLDCITY_SHIELD = 916;
-
-/**
  * @type {number} PeaceShieldHandler（RequestId，V1 JSON）：开启护盾道具。
  * req {itemId,amount:1,isPurchase:0}（自动防御真机实证）；时长取 ITEM.para2 秒，服务端最终裁决。
  */

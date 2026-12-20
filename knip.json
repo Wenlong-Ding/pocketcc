@@ -1,20 +1,12 @@
 {
   "$schema": "https://unpkg.com/knip@latest/schema.json",
   "entry": [
-    "extension/src/shell.js",
-    "extension/src/remote.entry.js",
-    "extension/src/background.js",
-    "extension/src/popup.js",
-    "extension/src/bridge.js",
-    "extension/src/anti-throttle.js",
-    "extension/src/page-boot.js",
     "dashcam/server.js",
     "dashcam/cli.js",
     "dashcam/migrate-store.js",
     "dashcam/repair-store.js",
     "scripts/**/*.mjs",
-    "tests/**/*.test.js",
-    "esbuild.config.mjs"
+    "tests/**/*.test.js"
   ],
   "project": [
     "extension/src/**/*.{js,mjs}",
@@ -23,19 +15,9 @@
     "tests/**/*.js"
   ],
   "ignore": [
-    "extension/dist/**",
-    "extension/out/**",
-    "warroom/**",
-    "references/**",
-    ".reviewtmp/**",
-    ".replaytmp/**",
-    "dashcam/store/**",
     "extension/src/feats/activity/secret-realm/constants.js",
     "extension/src/feats/activity/cs-hunt/constants.js",
-    "extension/src/feats/activity/cs-hunt/skills.js",
-    "extension/src/feats/cq26/ice-shake/index.js",
-    "extension/src/feats/cq26/wl-beast/index.js",
-    "extension/src/feats/player/radar-task/index.js"
+    "extension/src/feats/activity/cs-hunt/skills.js"
   ],
   "ignoreDependencies": ["@types/chrome", "jscpd"],
   "ignoreExportsUsedInFile": true,
