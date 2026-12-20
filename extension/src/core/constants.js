@@ -1,5 +1,5 @@
 // pocketcc 两个 world（MAIN / ISOLATED）之间 postMessage 协议的命名空间，兼「发布通道」的实例命名收口。
-// NS 两边必须同值，否则 storage 代理静默失效；故集中一处，content.js 与 bridge.js 各自打包内联。
+// NS 两边必须同值，否则 storage 代理静默失效；故集中一处，shell.js 与 bridge.js 各自打包内联。
 //
 // 通道（channel）是**版本号之外的独立维度**：dev / snapshot / release 三套构建的 manifest.key 不同
 // ⇒ 扩展 ID 不同 ⇒ 可以同时装在一个浏览器里。凡是「按扩展实例命名」的符号都必须带通道后缀，

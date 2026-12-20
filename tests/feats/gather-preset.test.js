@@ -81,7 +81,9 @@ const armyRows = {};
 test.mock.method(game, 'get', (name) => {
   if (name === 'PresetMarchController') return { default: { instance: state.ctl } };
   if (name === 'TableManager') {
-    return { TABLE: { getTableDataById: (tn, id) => (tn === 'army' ? armyRows[id] || null : null) } };
+    return {
+      TABLE: { getTableDataById: (tn, id) => (tn === 'army' ? armyRows[id] || null : null) },
+    };
   }
   if (name === 'TableName') return { TableName: { ARMY: 'army' } };
   return null;
@@ -194,7 +196,12 @@ test('gatherPreset.interceptSave：type=1 走旁路不发服务器，type=0 原�
 test('gatherPreset.applyLocal：整表替换采集列表', () => {
   const ctl = freshCtl();
   gatherPreset.inject();
-  const slot = { icon: 2, _Armys: [{ ArmyId: 202, Pos: 1, Num: 9 }], _HeroIds: [11], _extraArmy: [] };
+  const slot = {
+    icon: 2,
+    _Armys: [{ ArmyId: 202, Pos: 1, Num: 9 }],
+    _HeroIds: [11],
+    _extraArmy: [],
+  };
   const ok = gatherPreset.applyLocal([slot, slot, slot]);
   assert.equal(ok, true);
   assert.equal(ctl._gatherPresetMarchData._MarchList.length, 3);
@@ -440,10 +447,7 @@ test('feat：保存体回放阵型两表与补位形状（Pos=30 单元素数组
   const ctl = freshCtl();
   feat.resetForTest();
   feat.setAliveForTest(true);
-  feat.onGatherSaveForTest(
-    1,
-    saveBody({ index: 1, extraArmy: { armyId: 903104, armyNum: 9 } }),
-  );
+  feat.onGatherSaveForTest(1, saveBody({ index: 1, extraArmy: { armyId: 903104, armyNum: 9 } }));
   const d = ctl._gatherPresetMarchData;
   const slot = d._MarchList[1];
   assert.equal(slot.Armys[0].ArmyId, 903103);

@@ -613,7 +613,12 @@ reactor.register({
   pause: pause,
 });
 
-export { tick as tickForTest, onGatherSaveRequest as onGatherSaveForTest, ensureGate as ensureGateForTest, pause as pauseForTest };
+export {
+  tick as tickForTest,
+  onGatherSaveRequest as onGatherSaveForTest,
+  ensureGate as ensureGateForTest,
+  pause as pauseForTest,
+};
 /** 单测专用：发起本地数据回读。 */
 export function loadLocalForTest() {
   loadPromise = loadLocal();
@@ -621,7 +626,15 @@ export function loadLocalForTest() {
 }
 /** 单测专用：模拟激活态（aliveFn 读 ctx.alive()）。 */
 export function setAliveForTest(alive) {
-  ctxRef = { alive: function () { return !!alive; }, setInterval: function () { return -1; }, clearInterval: function () {} };
+  ctxRef = {
+    alive: function () {
+      return !!alive;
+    },
+    setInterval: function () {
+      return -1;
+    },
+    clearInterval: function () {},
+  };
 }
 /** 单测专用：复位内存态。 */
 export function resetForTest() {

@@ -58,14 +58,19 @@
     : ItemCls && ItemCls.prototype;
   out.itemClassFrom = itemHits.length ? 'scene' : ItemCls ? 'getClassByName' : 'none';
   if (proto) {
-    ['UpdateItem', 'UpdateBtnState', 'InitHeroAndArmys', 'onSettingClick', 'onSaveClick', 'onReplaceClick'].forEach(
-      function (m) {
-        out.src[m] = safe('src.' + m, function () {
-          var f = proto[m];
-          return typeof f === 'function' ? String(f).slice(0, 4000) : { t: typeof f };
-        });
-      },
-    );
+    [
+      'UpdateItem',
+      'UpdateBtnState',
+      'InitHeroAndArmys',
+      'onSettingClick',
+      'onSaveClick',
+      'onReplaceClick',
+    ].forEach(function (m) {
+      out.src[m] = safe('src.' + m, function () {
+        var f = proto[m];
+        return typeof f === 'function' ? String(f).slice(0, 4000) : { t: typeof f };
+      });
+    });
     // 字段名清单（找 lock/level 相关字段）
     out.itemFields = Object.keys(itemHits.length ? itemHits[0].comp : {}).filter(function (k) {
       return /lock|level|open|vip|need|tip|set|btn/i.test(k);
@@ -100,7 +105,12 @@
   });
   var tu = null;
   safe('resolve TableUtils', function () {
-    var cands = [TU, TU && TU.default, TU && TU.TableUtils, TU && TU.default && TU.default.TableUtils];
+    var cands = [
+      TU,
+      TU && TU.default,
+      TU && TU.TableUtils,
+      TU && TU.default && TU.default.TableUtils,
+    ];
     for (var i = 0; i < cands.length; i++) {
       if (cands[i] && typeof cands[i].getDataConfigData === 'function') {
         tu = cands[i];

@@ -183,9 +183,7 @@ test('time=0 且 attempts=0：滞后恢复后正常挑战、不判已满', async
 
 test('time=0 且 attempts>0：真正完成，落日戳', async () => {
   respond = (cmd) =>
-    cmd === 1661
-      ? { ok: true, code: 0, data: { time: 1 } }
-      : { ok: true, code: 0, data: '{}' };
+    cmd === 1661 ? { ok: true, code: 0, data: { time: 1 } } : { ok: true, code: 0, data: '{}' };
   await feat.cycleRun();
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   assert.ok((await feat.cycleRun()) > 0);
@@ -337,9 +335,7 @@ test('海军霸主未解锁时回退陆军，读不到开关按放行', async ()
 
 test('刷新后 loadStamp 不恢复日戳，首拍重新查 1661；跨日自动解禁', async () => {
   respond = (cmd) =>
-    cmd === 1661
-      ? { ok: true, code: 0, data: { time: 1 } }
-      : { ok: true, code: 0, data: '{}' };
+    cmd === 1661 ? { ok: true, code: 0, data: { time: 1 } } : { ok: true, code: 0, data: '{}' };
   await feat.cycleRun();
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   await feat.cycleRun();

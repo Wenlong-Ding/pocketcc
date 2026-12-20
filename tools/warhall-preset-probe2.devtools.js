@@ -60,13 +60,16 @@
 
   if (pmInst) {
     // ── 1) 门控方法运行值 ───────────────────────────────────────
-    ['gatherPresetOpenVipLv', 'gatherPresetMarchOpen', 'gatherPresetMarchBattleOpen', 'gahterSwtichOpen'].forEach(
-      function (m) {
-        out.gates[m] = safe(m, function () {
-          return dump(typeof pmInst[m] === 'function' ? pmInst[m]() : pmInst[m], 300);
-        });
-      },
-    );
+    [
+      'gatherPresetOpenVipLv',
+      'gatherPresetMarchOpen',
+      'gatherPresetMarchBattleOpen',
+      'gahterSwtichOpen',
+    ].forEach(function (m) {
+      out.gates[m] = safe(m, function () {
+        return dump(typeof pmInst[m] === 'function' ? pmInst[m]() : pmInst[m], 300);
+      });
+    });
     out.gates.getPresetMarchCount_0 = safe('getPresetMarchCount(0)', function () {
       return dump(pmInst.getPresetMarchCount(0), 300);
     });
@@ -112,7 +115,9 @@
       return dump(pmInst._gatherPresetMarchData, 2500);
     });
     out.cfg._commonDataMapKeys = safe('cfg._commonDataMap', function () {
-      return pmInst._commonDataMap ? Object.keys(pmInst._commonDataMap).slice(0, 40) : pmInst._commonDataMap;
+      return pmInst._commonDataMap
+        ? Object.keys(pmInst._commonDataMap).slice(0, 40)
+        : pmInst._commonDataMap;
     });
 
     // ── 4) 列表读取对照（0 战斗 / 1 采集）───────────────────────
@@ -140,7 +145,8 @@
   // ── 5) 面板组件取证：tabGather 节点 + 祖先链 ───────────────────
   var scene = cc && cc.director && cc.director.getScene && cc.director.getScene();
   out.scene = scene ? scene.name : null;
-  var RE = /^(tabGather|tabBattle|tabNode|tabBar|presetMarchContent|PresetMarchItem|nPresetListItem)$/;
+  var RE =
+    /^(tabGather|tabBattle|tabNode|tabBar|presetMarchContent|PresetMarchItem|nPresetListItem)$/;
   var clsName = function (comp) {
     try {
       if (cc && cc.js && typeof cc.js.getClassName === 'function') {
@@ -163,7 +169,9 @@
       cls: clsName(comp),
       methods: ms
         .filter(function (m) {
-          return /tab|gather|open|unlock|vip|level|refresh|update|show|hide|init|select|click|preset|battle/i.test(m);
+          return /tab|gather|open|unlock|vip|level|refresh|update|show|hide|init|select|click|preset|battle/i.test(
+            m,
+          );
         })
         .slice(0, 80),
       fields: Object.keys(comp)

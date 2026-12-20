@@ -103,9 +103,10 @@
           var t = typeof a;
           if (t === 'function') return 'fn';
           if (a === null) return null;
-          if (t === 'object') return safe('json', function () {
-            return JSON.stringify(a).slice(0, 400);
-          });
+          if (t === 'object')
+            return safe('json', function () {
+              return JSON.stringify(a).slice(0, 400);
+            });
           return String(a).slice(0, 200);
         }),
       };
@@ -135,7 +136,9 @@
   console.log(json);
   try {
     copy(json);
-    console.log('[probe8] 现在去游戏里点一下编队类型图标（不会报 param error），然后运行 __pccIconLog 并贴回。');
+    console.log(
+      '[probe8] 现在去游戏里点一下编队类型图标（不会报 param error），然后运行 __pccIconLog 并贴回。',
+    );
   } catch (e) {
     /* ignore */
   }

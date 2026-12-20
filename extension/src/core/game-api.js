@@ -88,7 +88,7 @@ export { CARD_ID_MONTHLY };
 // ─────────────────────── bits（Int64）/ session（登出）→ core/acl/{bits,session}.js（片2）；世界地图/世界态 → core/acl/world.js（片4，含 battle-preset/avatar） ───────────────────────
 
 /**
- * 调试面（仅供控制台，不入业务路径）：与 core 工具同挂 window.pocketcc（见 content.entry.js），
+ * 调试面（仅供控制台，不入业务路径）：与 core 工具同挂 window.pocketcc（见 remote.entry.js），
  * 逆向时 `pocketcc.gameApi.march.flags()` 看战场判定器是否解析成功、
  * `pocketcc.gameApi.march.resolve(13)` 看基础 marchType 在当前战场漂成哪个值（无需等到活动图里复现）；
  * 看到一条 `probe "X" failed` 告警后用 `pocketcc.gameApi.probeStatus()` 分清三种态（ok=已解析、warned=解析失败并警报过、

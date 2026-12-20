@@ -523,7 +523,7 @@ export const CAPS = {
 
 /**
  * 活动专属能力键自注册：各 feat 的 api.js 自带自登记（模块求值即注册，早于 reactor 安装期校验——
- * content.entry 的 import 顺序保证 feats 先于 boot）。同名键直接覆盖，重复注册幂等。
+ * remote.entry.js 的 import 顺序保证 feats 先于 boot）。同名键直接覆盖，重复注册幂等。
  * @param {Object<string, function():boolean>} caps 能力键 → 只读校验器
  */
 export function registerCaps(caps) {

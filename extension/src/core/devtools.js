@@ -1,4 +1,4 @@
-// 开发态调试面：仅 dev 构建注入（content.entry 里 `if (__DEVTOOLS__) installDevtools()`，release 构建经
+// 开发态调试面：仅 dev 构建注入（remote.entry.js 里 `if (__DEVTOOLS__) installDevtools()`，release 构建经
 // esbuild define __DEVTOOLS__=false 走死代码消除，不进生产包）。这里挂的多是「只读探测 + 显式发包」的控制台
 // 探针，不参与任何生产调用链，也不进 reactor 装配。
 import { game } from './game.js';

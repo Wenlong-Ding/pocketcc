@@ -156,7 +156,10 @@
   var PM = R('PresetMarchController');
   out.preset.hasModule = !!PM;
   var pmInst =
-    PM && ((PM.default && PM.default.instance) || PM.instance || (PM.PresetMarchController && PM.PresetMarchController.instance));
+    PM &&
+    ((PM.default && PM.default.instance) ||
+      PM.instance ||
+      (PM.PresetMarchController && PM.PresetMarchController.instance));
   out.preset.hasInstance = !!pmInst;
   if (pmInst) {
     var pproto = Object.getPrototypeOf(pmInst);
