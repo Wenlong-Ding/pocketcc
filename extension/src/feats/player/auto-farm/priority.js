@@ -248,17 +248,20 @@ export function inferFacility(kind, x, y) {
  * 单类取田（等价于「下田前信息获取」闭环）：遗迹 901 复验、机械 901+1034、普通 906 应答即校验。
  * aboveLow 是「同族内低位下限（矿脉级×10 + 设施级，严格大于）」，由 lowFloorOf 从 curRank 反推；
  * 遗迹田无下限需求（恒 6 级），普通田会把它整除成等级下限。
+ * needTroops 只喂机械田的剩余容量闸（force_capacity − army_size >= 本次实发兵数），其它种类忽略。
  * @param {string} kind 种类编码
  * @param {number} family 资源家族编码
  * @param {Set<string>} taken 本轮已占用/已派点键
  * @param {number} [aboveLow] 低位下限（严格大于）：机械/普通升级探测用，0=不限
+ * @param {number} [needTroops] 本次实发兵数（机械田剩余容量判据）
  * @returns {Promise<object|null>} {kind,x,y,level,facility,family,itemId,marchType,rank}
  */
-async function pickKind(kind, family, taken, aboveLow) {
+async function pickKind(kind, family, taken, aboveLow, needTroops) {
   var c;
   var above = aboveLow | 0;
   if (kind === KIND.RELIC) c = await relic.pick(family, taken, blacklist.has);
-  else if (kind === KIND.TOWER) c = await tower.pick(family, taken, blacklist.has, above);
+  else if (kind === KIND.TOWER)
+    c = await tower.pick(family, taken, blacklist.has, above, needTroops);
   else {
     // 普通田没有设施级，低位 = 等级×10，故整除后就是 pickHigher 要的「等级严格大于」下限
     var oreAbove = Math.floor(above / 10);
@@ -343,12 +346,14 @@ async function pickNormalAny(fams, taken, curRank, budget) {
  * @param {number|number[]} families 本行可选家族（归一化行里的 families）
  * @param {string[]} kinds 允许的种类（allowedKinds 产出，已有序）
  * @param {Set<string>} taken 本轮已占用/已派点键
- * @param {{familyBudget?:number}} [opt] familyBudget = 本拍普通田最多探几个家族
+ * @param {{familyBudget?:number, needTroops?:number}} [opt] familyBudget = 本拍普通田最多探几个家族；
+ *   needTroops = 本次实发兵数（机械田剩余容量闸）
  * @returns {Promise<object|null>} 同 pickKind
  */
 export async function pickBest(families, kinds, taken, opt) {
   var fams = sortFamilies(families);
   var budget = (opt && opt.familyBudget) | 0;
+  var need = (opt && opt.needTroops) | 0;
   for (var i = 0; i < kinds.length; i++) {
     var kind = kinds[i];
     if (kind === KIND.NORMAL) {
@@ -358,7 +363,7 @@ export async function pickBest(families, kinds, taken, opt) {
     }
     var fam = bestFamilyFor(kind, fams, taken, -1);
     if (!fam) continue; // 池/活表里该种类这些族都没货，不必发派前探针
-    var v = await pickKind(kind, fam, taken, 0);
+    var v = await pickKind(kind, fam, taken, 0, need);
     if (v) return v;
   }
   return null;
@@ -387,7 +392,8 @@ export function wantsNormalProbe(cur) {
  * @param {number|number[]} families 本行可选家族
  * @param {string[]} kinds 允许的种类（allowedKinds 产出）
  * @param {Set<string>} taken 本轮已占用/已派点键
- * @param {{normalProbe?:boolean, familyBudget?:number}} [opt] normalProbe=false → 不允许发 906（由调用方的行级/拍级节流决定）
+ * @param {{normalProbe?:boolean, familyBudget?:number, needTroops?:number}} [opt] normalProbe=false → 不允许发 906（由调用方的行级/拍级节流决定）；
+ *   needTroops = 撤田重派将实发的兵数（机械田剩余容量闸）
  * @returns {Promise<object|null>} 更优候选（同 pickKind）；无更优回 null
  */
 export async function findUpgrade(cur, families, kinds, taken, opt) {
@@ -396,6 +402,7 @@ export async function findUpgrade(cur, families, kinds, taken, opt) {
   var curRank = rankOf(cur);
   var noProbe = !!(opt && opt.normalProbe === false);
   var budget = (opt && opt.familyBudget) | 0;
+  var need = (opt && opt.needTroops) | 0;
   for (var i = 0; i < kinds.length; i++) {
     var kind = kinds[i];
     // fams 已按 FAMILY_RANK 降序，fams[0] 是本行能碰到的最高家族：连它的天花板都压不过，零发包跳过整类
@@ -409,7 +416,7 @@ export async function findUpgrade(cur, families, kinds, taken, opt) {
     var fam = bestFamilyFor(kind, fams, taken, curRank);
     if (!fam) continue; // 本地打分都压不过，别发探针
     // 机械田带同族低位下限（与 peek 的口径同源：矿脉级×10 + 设施级）：跨种类/跨到更高优先家族时下限自动归 0
-    var c = await pickKind(kind, fam, taken, lowFloorOf(kind, fam, curRank));
+    var c = await pickKind(kind, fam, taken, lowFloorOf(kind, fam, curRank), need);
     if (c && c.rank > curRank) return c;
   }
   return null;

@@ -15,8 +15,11 @@
  *
  * 下田前信息获取（本模块的 verify 闭环）：
  *   901 定点确认该点仍是「本盟已建成、家族匹配」的资源塔（pointType24 & b.st=3 & b.aid=本盟 & bid 家族），
- *   再用 1034 GET_TOWERINFO{id} 取 army_size，配 MAP_BUILDING[bid].force_capacity 判满
- *   （army_size >= force_capacity 即已采满、与游戏 NWorldTowerPopup 同口径）→ 满塔跳过换下一候选（不拉黑）。
+ *   再用 1034 GET_TOWERINFO{id} 取 army_size，配 MAP_BUILDING[bid].force_capacity 判剩余容量
+ *   （force_capacity − army_size < 本次实发兵数 即装不下 → 跳过换下一候选、不拉黑）。
+ *   旧口径只拦「已采满」（army_size >= force_capacity），余量不足仍发 902 必被拒 code=3/100488
+ *   （实证 2026-12-20 uid 14179309129759 连拒 4 次：army 2428/2409/2449、实发 125/127）；
+ *   竞品 searchTower 同为余量口径（force_capacity − army_size >= 10），gatherTower 派兵上限即剩余容量。
  *   剩余存活时间 = ts + MAP_BUILDING[bid].duration − serverTime（零额外发包，901 没有 btime）。
  *
  * 机械田有两级（本模块只存两级、不排优先级，排序口径在 priority.js）：
@@ -49,6 +52,10 @@ const MECH_MAX_AGE_SEC = 10 * 3600;
 const MECH_MIN_REMAIN_SEC = 10 * 60;
 /** @type {number} 单轮存在性探针上限（候选过多时限流，超出的下轮再试） */
 const MECH_PROBE_CAP = 6;
+/**
+ * @type {number} 未给出本次实发兵数时的兜底最小剩余容量（竞品 searchTower 口径 force_capacity − army_size >= 10）
+ */
+const MECH_MIN_SPARE = 10;
 /**
  * @type {number} 全量重拉最小间隔（毫秒，漏推自愈）：活表靠 10452 增量维持，而推送可能整批漏达
  * （MV3 休眠/网络抖动/切场景），条目又被 10h 老化——长时间挂机后只减不增会清空。
@@ -344,7 +351,7 @@ function lifespanSec(family, level) {
 }
 
 /**
- * 资源塔驻军容量上限（force_capacity）：满判据 = force_capacity − army_size ≤ 0。
+ * 资源塔驻军容量上限（force_capacity）：与 1034 army_size 配合判剩余容量（见 hasSpareCapacity）。
  * @param {number} bid 塔 bid（901 的 b.bid）
  * @returns {number}
  */
@@ -355,6 +362,22 @@ function forceCapacity(bid) {
   var cap = r ? Number(r.force_capacity) || 0 : 0;
   capCache[bid] = cap;
   return cap;
+}
+
+/**
+ * 机械田剩余容量是否够本次派兵：force_capacity − army_size >= 本次实发兵数。
+ * 真机实证 army_size + 实发兵数 > force_capacity 时 902 必被拒（code=3/data=100488「行军失败！」），
+ * 装得下即受理；旧判据只拦 army_size >= force_capacity，余量不足的塔仍会被选中。
+ * 容量或驻军未知（cap<=0 / army<0）不拦，由 902 结果兜底；need 缺省时按 MECH_MIN_SPARE 兜底。
+ * @param {number} army 当前驻军 army_size（1034 应答）
+ * @param {number} cap 塔驻军容量上限 force_capacity
+ * @param {number} [need] 本次实发兵数（行军载荷 armyListNew 各项 armyNum 之和）
+ * @returns {boolean} true=装得下可下
+ */
+export function hasSpareCapacity(army, cap, need) {
+  if (!(cap > 0) || !(army >= 0)) return true;
+  var n = need > 0 ? need | 0 : MECH_MIN_SPARE;
+  return cap - army >= n;
 }
 
 /**
@@ -484,7 +507,7 @@ function peek(family, taken, isBlocked) {
 
 /**
  * 取一个可下的机械田：本地按 (矿脉级,设施级) 打分排序 → 逐个定点 901 确认仍在 → 1034 过容量闸并顺手回填矿脉级。
- * 探到已毁即移出活表并拉黑、换下一候选；满塔跳过不拉黑（可能有队返采腾出空间）。
+ * 探到已毁即移出活表并拉黑、换下一候选；剩余容量不足（装不下本次实发兵数）跳过不拉黑（驻军会随时间/他队变动腾出空间）。
  *
  * aboveLow（升级抢田专用）：只返「同族低位值 矿脉级×10+设施级 严格高于 aboveLow」的塔，且这类候选**不消耗 901 额度**。
  * 必须与 peek 的口径同源（两者都走 lowValue）：若 peek 放行而 pick 拿回一栋低位并不更高的塔，就白跑一轮 901+1034。
@@ -493,13 +516,15 @@ function peek(family, taken, isBlocked) {
  * @param {Set<string>} taken 本轮已占用/已派点键
  * @param {function(string):boolean} isBlocked 坐标黑名单判定
  * @param {number} [aboveLow] 低位下限（严格大于；0/缺省 = 不限：缺位派兵与跨种类升级都走这条）
+ * @param {number} [needTroops] 本次实发兵数（armyListNew 的 armyNum 之和）；缺省按 MECH_MIN_SPARE 兜底
  * @returns {Promise<{x:number,y:number,level:number,facility:number,family:number}|null>} level=矿脉级（未探到时为设施级兜底）
  */
-async function pick(family, taken, isBlocked, aboveLow) {
+async function pick(family, taken, isBlocked, aboveLow, needTroops) {
   await refreshIfDue();
   if (!aliveFn()) return null;
   var scored = score(family, taken, isBlocked);
   var above = aboveLow | 0;
+  var need = needTroops > 0 ? needTroops | 0 : 0; // 0=未给，判据内按 MECH_MIN_SPARE 兜底
   var probed = 0;
   for (var i = 0; i < scored.length; i++) {
     var c = scored[i].c;
@@ -516,20 +541,28 @@ async function pick(family, taken, isBlocked, aboveLow) {
       continue;
     }
     var cap = forceCapacity(pr.bid);
-    // 1034 该发的两种理由：要判满（cap 可查），或本塔还没探到过矿脉级（cap 查不到也得取一次，取到就长期免探）
+    // 1034 该发的两种理由：要判剩余容量（cap 可查），或本塔还没探到过矿脉级（cap 查不到也得取一次，取到就长期免探）
     if (pr.id && (cap > 0 || !(c.ore | 0))) {
       var info = await towerInfo(pr.id);
       if (!aliveFn()) return null;
-      if (cap > 0 && info.army >= 0 && info.army >= cap) {
-        log.debug('tower full, skip. x=%d y=%d army=%d cap=%d', c.x, c.y, info.army, cap);
-        continue;
-      }
       if (info.itemId) {
         var meta = resourceMeta(info.itemId);
         if (meta && meta.level) {
           c.ore = meta.level | 0; // 矿脉级回填活表（一塔只需 1034 一次）：peek/pick 下拍就能按真实两维排
           dirty = true;
         }
+      }
+      if (!hasSpareCapacity(info.army, cap, need)) {
+        log.debug(
+          'tower spare insufficient, skip. x=%d y=%d army=%d cap=%d spare=%d need=%d',
+          c.x,
+          c.y,
+          info.army,
+          cap,
+          cap - info.army,
+          need || MECH_MIN_SPARE,
+        );
+        continue;
       }
     }
     if (dirty) persist(); // 前面剔过已毁条目或回填过矿脉级：命中前先落盘，免刷新页把旧快照读回来
