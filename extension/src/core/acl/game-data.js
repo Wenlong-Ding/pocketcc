@@ -2205,7 +2205,7 @@ export const gameData = {
    * 返回新造的标量对象而非游戏对象图：把「只能同帧读」的池化约束变成结构性保证，
    *   避免调用方顺手 await 或把它存进模块态后读到被池复用后的错值（与 feat 侧 readSnapshot 同一口径）。
    * **不得作 feat 判据**（缓存可能是上一窗口的陈旧值），仅供面板展示兜底与离线对照。
-   * @returns {{state:number,selfOn:number,userNumber:number,stateEndTime:number,lootNum:number,allLootNum:number,baseRewardGet:number,shareHave:number}|null}
+   * @returns {{state:number,selfOn:number,userNumber:number,stateEndTime:number,lootNum:number,allLootNum:number,baseRewardGet:number,shareHave:number,rewardGrade:number,refreshNum:number}|null}
    */
   cq26TrainMainData() {
     var p = this._cq26Transport();
@@ -2227,6 +2227,8 @@ export const gameData = {
       //   shareHave 是本人**剩余**可翻卡次数（实测每日 3）。
       baseRewardGet: Number(sl && sl.baseRewardGet) || 0,
       shareHave: Number(sl && sl.shareRewardHaveNum) || 0,
+      rewardGrade: Number(ct && ct.rewardGrade) || 0,
+      refreshNum: Number(ct && ct.selfRewardRefreshNum) || 0,
     };
   },
 
