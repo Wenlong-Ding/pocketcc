@@ -255,12 +255,12 @@ export class AttackFlow {
   }
 
   /**
-   * 面板展示的「今日已攻打」：N / 上限。纯展示函数，未读回时显示占位符。
+   * 面板展示的「今日」攻打进度：已打 N/上限。纯展示函数，未读回时显示占位符。
    * @returns {string}
    */
   formatToday() {
-    if (!this.dailyStateLoaded) return '-';
-    return (this.dailyState.count | 0) + ' / ' + DAILY_LIMIT;
+    if (!this.dailyStateLoaded) return '—';
+    return '已打 ' + (this.dailyState.count | 0) + '/' + DAILY_LIMIT;
   }
 
   // ── 窗口排表 ──────────────────────────────────────────────────────

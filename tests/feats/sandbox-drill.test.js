@@ -296,12 +296,12 @@ test('完整五次循环：日戳只由服务器 time=0 落定', async () => {
 test('面板显示今日剩余并落盘；刷新回读后首拍即可见', async () => {
   const spec = reactor.list().find((s) => s.id === 'sandboxDrill');
   const field = spec.fields.find((f) => f.key === '_sandboxInfo');
-  assert.equal(field.get({}), '待查询');
+  assert.equal(field.get({}), '—');
   await feat.cycleRun();
   assert.equal(field.get({}), '4/5');
   assert.equal(stamps.get('sandboxDrill.remain').remain, 4);
   feat.resetForTest();
-  assert.equal(field.get({}), '待查询');
+  assert.equal(field.get({}), '—');
   await feat.loadStampForTest();
   assert.equal(field.get({}), '4/5');
 });

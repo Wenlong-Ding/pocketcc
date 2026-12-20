@@ -88,7 +88,7 @@ test('9952 成功后同时更新游戏已领状态、扩展面板并收敛三档
   assert.deepEqual(synced, [1, 3, 5]);
   assert.deepEqual(syncData, [{ attackCount: 1 }, { attackCount: 3 }, { attackCount: 5 }]);
   assert.deepEqual(userData.worldBossV2ClaimedAttackCountRewardIds, [1, 3, 5]);
-  assert.equal(flow.formatRewardToday(), '3 / 3');
+  assert.equal(flow.formatRewardToday(), '已领 3/3');
   assert.deepEqual(flow.pendingTiers(), []);
 
   await flow.claimAttackRewards();
@@ -112,7 +112,7 @@ test('code=3 已领拒绝也同步游戏宝箱状态并停止重发', async () =
   assert.deepEqual(synced, [1]);
   assert.deepEqual(syncData, [{ attackCount: 1 }]);
   assert.deepEqual(userData.worldBossV2ClaimedAttackCountRewardIds, [1]);
-  assert.equal(flow.formatRewardToday(), '1 / 3');
+  assert.equal(flow.formatRewardToday(), '已领 1/3');
   assert.deepEqual(flow.pendingTiers(), []);
 
   await flow.claimAttackRewards();
@@ -156,7 +156,7 @@ test('原生状态投影失败时保留本地镜像兜底，不重复领取', as
   await flow.claimAttackRewards();
   assert.deepEqual(flow.sowClaimedIds, [1]);
   assert.deepEqual(userData.worldBossV2ClaimedAttackCountRewardIds, []);
-  assert.equal(flow.formatRewardToday(), '1 / 3');
+  assert.equal(flow.formatRewardToday(), '已领 1/3');
 
   await flow.claimAttackRewards();
   assert.equal(sends.length, 1);

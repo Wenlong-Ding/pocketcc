@@ -160,49 +160,83 @@ reactor.register({
   offInCombat: true,
   defaults: { enabled: false, rules: [] },
   fields: [
-    // ── 当前状态（置顶只读行：纯读两引擎快照，零额外请求；值随 UI_REFRESH/开面板就地重算）──
+    // ── 状态区（纯读两引擎快照，零额外请求；值随 UI_REFRESH/开面板就地重算；每项数据独立一行）──
     {
       key: '_probeQuota',
       type: 'text',
-      label: '探测',
-      section: '当前状态',
+      label: '今日探测',
+      status: true,
       get: function () {
         var s = statusOf(mining);
         if (!s) return '—';
         if (!aliveFn()) return '未启动';
         if (!s.hasSnap) return s.running ? '扫描中…' : '待首轮 7428 应答';
-        return s.refreshUsed + (s.refreshMax > 0 ? '/' + s.refreshMax : '');
+        return '已用 ' + s.refreshUsed + (s.refreshMax > 0 ? '/' + s.refreshMax : '');
       },
     },
     {
       key: '_mineQuota',
       type: 'text',
-      label: '矿点',
-      section: '当前状态',
+      label: '今日矿点挖掘',
+      status: true,
       get: function () {
         var s = statusOf(mining);
         if (!s) return '—';
         if (!aliveFn()) return '未启动';
         if (!s.hasSnap) return s.running ? '扫描中…' : '待首轮 7428 应答';
-        // 挖=今日占领/占领上限；领=全通道待领份数，分母与挖同口径（用户定稿）
-        var den = s.occMax > 0 ? '/' + s.occMax : '';
-        return '挖 ' + s.occUsed + den + ' - 领 ' + s.pending + den;
+        return '已挖 ' + s.occUsed + (s.occMax > 0 ? '/' + s.occMax : '');
+      },
+    },
+    {
+      key: '_minePending',
+      type: 'text',
+      label: '待领矿点',
+      status: true,
+      get: function () {
+        var s = statusOf(mining);
+        if (!s) return '—';
+        if (!aliveFn()) return '未启动';
+        if (!s.hasSnap) return s.running ? '扫描中…' : '待首轮 7428 应答';
+        return s.pending + ' 处';
       },
     },
     {
       key: '_stealQuota',
       type: 'text',
-      label: '裂隙',
-      section: '当前状态',
+      label: '今日裂隙盗采',
+      status: true,
       get: function () {
         var s = statusOf(steal);
         if (!s) return '—';
         if (!aliveFn()) return '未启动';
         if (!s.hasSnap) return s.running ? '读池中…' : '待首轮 7415 应答';
-        var rf = ' - 刷 ' + s.refreshLeft + (s.refreshMax > 0 ? '/' + s.refreshMax : '');
-        return (
-          '偷 ' + s.stealDone + '/' + s.stealMax + ' - 封 ' + s.packDone + '/' + s.packMax + rf
-        );
+        return '已偷 ' + s.stealDone + '/' + s.stealMax;
+      },
+    },
+    {
+      key: '_stealPack',
+      type: 'text',
+      label: '今日裂隙封印',
+      status: true,
+      get: function () {
+        var s = statusOf(steal);
+        if (!s) return '—';
+        if (!aliveFn()) return '未启动';
+        if (!s.hasSnap) return s.running ? '读池中…' : '待首轮 7415 应答';
+        return '已封 ' + s.packDone + '/' + s.packMax;
+      },
+    },
+    {
+      key: '_stealRefresh',
+      type: 'text',
+      label: '今日裂隙刷新',
+      status: true,
+      get: function () {
+        var s = statusOf(steal);
+        if (!s) return '—';
+        if (!aliveFn()) return '未启动';
+        if (!s.hasSnap) return s.running ? '读池中…' : '待首轮 7415 应答';
+        return '剩余 ' + s.refreshLeft + (s.refreshMax > 0 ? '/' + s.refreshMax : '');
       },
     },
     {

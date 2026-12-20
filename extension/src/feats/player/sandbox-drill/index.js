@@ -447,10 +447,11 @@ reactor.register({
       key: '_sandboxInfo',
       type: 'text',
       label: '今日剩余',
+      status: true,
       get: function () {
         var now = gameData.serverTime();
         var known = remain >= 0 && remainResetTs > 0 && (!now || now < remainResetTs);
-        return known ? remain + '/' + dailyCap() : '待查询';
+        return known ? remain + '/' + dailyCap() : '—';
       },
     },
     {

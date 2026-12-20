@@ -144,7 +144,7 @@ async function run(ctx) {
 /**
  * 向 reactor 注册本功能说明书：地图限定 base/world（Home/NWorldMap）；不设 offInCombat（那会连领奖一起暂停），
  * 攻打改由 attackOnce 内部判战斗态、领奖链全天独立。
- * 面板带三形态预设选择器（各 0-8，0=不攻打该形态）+ 今日已攻打计数（攻打链）+ 次数奖励（领奖链）；
+ * 面板带三形态预设选择器（各 0-8，0=不攻打该形态）+ 今日只读行（攻打链已打 + 领奖链奖励）；
  * 窗口/定额/间隔为各引擎内置常量（attack.js DAILY_LIMIT/WARMUP_DELAY/TICK_INTERVAL、reward.js CLAIM_POLL_INTERVAL）。
  */
 reactor.register({
@@ -171,17 +171,19 @@ reactor.register({
       mk('oceanPreset', '海军形态'),
       mk('airPreset', '空军形态'),
       {
-        key: 'todayCount',
-        label: '今日已打',
+        key: '_todayAttack',
+        label: '今日攻打',
         type: 'text',
+        status: true,
         get: function () {
           return attack.formatToday();
         },
       },
       {
-        key: 'todayReward',
-        label: '次数奖励',
+        key: '_todayReward',
+        label: '今日奖励',
         type: 'text',
+        status: true,
         get: function () {
           return reward.formatRewardToday();
         },

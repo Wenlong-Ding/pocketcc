@@ -375,18 +375,18 @@ export class RewardFlow {
   }
 
   /**
-   * 面板展示的「次数奖励」：已领 / 总档位（纯本地读 UserData∪镜像，不发请求）；档位表不可用显占位符。
+   * 面板展示的「今日」次数奖励进度：已领/总档位（纯本地读 UserData∪镜像，不发请求）；档位表不可用显占位符。
    * @returns {string}
    */
   formatRewardToday() {
     var tiers = this.rewardTiers();
-    if (!tiers) return '-';
+    if (!tiers) return '—';
     var claimed = this.claimedIdsNow();
     var n = 0;
     for (var i = 0; i < tiers.length; i++) {
       if (claimed.indexOf(tiers[i]) !== -1) n++;
     }
-    return n + ' / ' + tiers.length;
+    return '已领 ' + n + '/' + tiers.length;
   }
 
   /**
