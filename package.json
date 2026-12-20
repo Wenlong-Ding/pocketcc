@@ -29,6 +29,7 @@
     "ui-snapshot": "node scripts/ui-snapshot.mjs --check",
     "ui-snapshot:baseline": "node scripts/ui-snapshot.mjs",
     "ui-audit": "node scripts/ui-audit.mjs",
+    "ui-audit:check": "node scripts/ui-audit.mjs --check",
     "knip": "knip",
     "knip:fix": "knip --fix",
     "test": "node --test",

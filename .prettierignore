@@ -8,6 +8,8 @@ warroom/
 mobile/android/
 references/
 .tools/
+artifacts/
+tools/.tmp-*
 report_sample.json
 package-lock.json
 *.log
