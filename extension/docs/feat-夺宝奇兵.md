@@ -943,7 +943,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **实现**（`index.js` 装配 + `ship.js` 流程 + `ship-model.js` 纯函数）：
 
-- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。「玩法状态」区只读展示夺宝次数与飞船材料；飞船材料显示**今日已送材料个数**（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
+- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。顶部状态区只读两行：`夺宝次数` 与 `今日飞船材料`（值 `已送 N 个`）；飞船材料按**今日已送材料个数**记账（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
 - 调和拍（独立 createCycle）：每 5min 一拍；21454 红点推送、配置/页面恢复可提前唤醒。每拍 7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
 - 建造闸（2026-12-15 用户口径：有材料就发，检测降到 5min）：`canMarch`（客户端仅周一至周四开放运输）&& 背包材料 > 0 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输。成功发车后 5min 内不再发（防红点/领奖唤醒时提前补发）；刷新页面会重置该内存冷却，但在途 856 闸仍防重复。
 - 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms。

@@ -28,7 +28,7 @@
 | [core/storage.md](core/storage.md)             | `src/core/storage.js`       | UID 隔离存储抽象：双 blob + slot + raw 通道 + 每 blob 串行队列 + 上下文失效降级             |
 | [core/ui.md](core/ui.md)                       | `src/core/acl/ui.js`        | 原生 UI 开关/回退：OpenUI/CloseUI 主路 + 组件 `close()` 逐层回退兜底（Esc 关窗/回退）       |
 
-> 跨模块 UI 约定：[ui-width.md](ui-width.md) —— 面板窄屏宽度契约（320/360 基准、比例定宽、`npm run ui-audit`）；[daily-status.md](daily-status.md) —— 面板「今日」状态行标准格式（单行 `text`、分项固定顺序 0 照写、权威计数优先、PC 宽度预算）。
+> 跨模块 UI 约定：[ui-width.md](ui-width.md) —— 面板窄屏宽度契约（320/360 基准、比例定宽、`npm run ui-audit`）；[daily-status.md](daily-status.md) —— 展开面板状态区规范（顶部状态块每项独立一行、无「状态/设置」小标题、今日数据日界清零持久化、未读回 `—`/0 照写、PC 与 320/360 宽度预算）。
 
 （规划中：core/player.md——后续同类 API 改动时补。）
 
