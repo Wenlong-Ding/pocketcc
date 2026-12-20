@@ -345,7 +345,7 @@ reactor.register({
         var done = redBag.claimedCount();
         var limit = redBag.dailyLimit();
         if (done == null) return '—';
-        if (limit <= 0) return '今日 ' + done + ' 次';
+        if (limit <= 0) return done + ' 次';
         return dailyText(done, limit);
       },
     },

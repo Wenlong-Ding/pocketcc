@@ -48,7 +48,7 @@
  * 合规：全程只读游戏数据（经 game-api ACL）+ 直发 5684/5685，不调任何游戏 Update/回写、不 OpenUI。
  *   日常任务形态：面板出启用开关 + 一行只读当日进度（inlineStatus）。
  *   当日次数口径（定稿）：动作类计脚本——5685 应答逐行 code=0（真领到）累加，core/daily-stats 日账跨页持久，
- *   无分母文案「今日 N 次」（N=领到的收益行数，非发包次数）。
+ *   无分母文案「N 次」（N=领到的收益行数，非发包次数）。
  *   不行军不参战，offInCombat:false。生命周期由 reactor 托管，pause 后 alive()=false 自然停摆。
  */
 import { CODE_NOT_SENT, rejectText } from '../../../core/util.js';

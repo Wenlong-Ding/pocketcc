@@ -1177,7 +1177,7 @@ function pause() {
  * 日常活动形态——面板出启用开关 + 一行只读当日进度（inlineStatus）：
  * 当日次数口径（定稿）：额度类读权威——分子=逐道具 max(danceRec 权威, 镜像) 求和（claimedCount，含手动）。
  * 无分母：游戏限额是逐道具口径（daily_limit 逐条独立），全局求和会编造总上限（用户否决 80 口径），
- * 故一律显示「今日 N 次」。
+ * 故一律显示「N 次」。
  */
 reactor.register({
   id: 'maskDance',

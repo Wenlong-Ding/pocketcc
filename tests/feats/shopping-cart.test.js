@@ -478,7 +478,7 @@ test('4203 回执跨午夜：不落旧结论，下一拍重查', async () => {
 
 // ---------- 面板 ----------
 
-test('面板文案：已完成 x/y 口径，欠账与不代兑分别披露', async () => {
+test('面板文案：已完成 x/y 口径，不代兑单独披露（等余额不写进状态串）', async () => {
   cartFeat.resetForTest();
   assert.equal(cartFeat.statusText(), '等待检测');
   server = { items: [rose(), item()], skipped: [] };
@@ -491,13 +491,13 @@ test('面板文案：已完成 x/y 口径，欠账与不代兑分别披露', asy
     skipped: [{ shopType: 13, productId: '9', reason: 'alliance-discount-unavailable' }],
   };
   assert.equal(await cartFeat.cycleRun(), 15 * MIN);
-  assert.equal(cartFeat.statusText(), '已完成 1/2，1 项等余额（1 项不代兑）');
+  assert.equal(cartFeat.statusText(), '已完成 1/2（1 项不代兑）');
 });
 
-test('面板文案：全项了结显示今日已完成', async () => {
+test('面板文案：全项了结显示全部完成', async () => {
   server = { items: [rose({ purchasedBuyNum: 1 })], skipped: [] };
   assert.equal(await cartFeat.cycleRun(), 24 * 3600 * 1000);
-  assert.equal(cartFeat.statusText(), '今日已完成');
+  assert.equal(cartFeat.statusText(), '全部完成');
 });
 
 test('面板集成：功能已注册、挂入玩家基础设置且默认关闭、配置仍只有 enabled', () => {

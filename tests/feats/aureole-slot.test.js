@@ -239,7 +239,7 @@ test('⑤ 孪生支路：cap 只读 para6（不读 type_para1）；para6 缺位=
   );
 });
 
-test('⑥ 状态行：只显「今日 N 次」，两套皮求和，两者皆无显 —', () => {
+test('⑥ 状态行：只显「N 次」，两套皮求和，两者皆无显 —', () => {
   const unloaded = { loaded: () => false, get: () => 0 };
   assert.equal(
     slotTodayCount(
@@ -269,8 +269,8 @@ test('⑥ 状态行：只显「今日 N 次」，两套皮求和，两者皆无�
     1,
   );
 
-  // 面板形态：无分母走 dailyText 的「今日 N 次」，且状态行必须是 fields 首位（inlineStatus 取第一条 text）
-  assert.equal(dailyText(3), '今日 3 次');
+  // 面板形态：无分母走 dailyText 的「N 次」，且状态行必须是 fields 首位（inlineStatus 取第一条 text）
+  assert.equal(dailyText(3), '3 次');
   const spec = reactor.list().find((s) => s.id === 'aureoleSlot');
   assert.ok(spec, 'feat 已向 reactor 注册');
   assert.equal(spec.label, '摇摇机');
