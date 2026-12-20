@@ -908,6 +908,8 @@ export class PickupEngine {
                 continue; // 无空槽且无更强替换 → 跳过
               }
               await this.#awaitCmdSlot(CMD_RESOURCE_GET_BUFF);
+              // 等槽期间可能已离点：发前复检（同 #pipe 口径），失效不发
+              if (!env.alive() || !this.#tileGate(tileKey, ts)) break;
               const ret = await env.secret.sendSecret(CMD_RESOURCE_GET_BUFF, {
                 rId: b.dropId,
                 pos: pos,
@@ -1181,7 +1183,8 @@ export class PickupEngine {
 
   /**
    * GET 流水线：逐条**发出即继续**（不串行 await），条间间隔由 #awaitCmdSlot 按 cmd 下限兼顾（含跨批次首条，
-   * 避开次通道 cdTime 静默丢包）；每条发出前复检点位闸门，失效（离点/陈旧/判死）即中止本批。
+   * 避开次通道 cdTime 静默丢包）；每条发出前复检点位闸门（等完 cmd 槽后再复检一次——等待期间可能离点），
+   * 失效（离点/陈旧/判死）即中止本批。
    * 未上线（NOT_SENT/超时）的任务批内有界重试（tuning.getRetryRounds 轮，每轮重发前复检闸门），
    * 全批 settle 后回成功条数（给调用方算总量闸门）。
    * @param {object[]} tasks #dedupPriority 加过工的任务列表
@@ -1205,6 +1208,8 @@ export class PickupEngine {
         if (!this.#tileGate(batch[i].tileKey, ts)) break;
         const t = batch[i];
         await this.#awaitCmdSlot(t.cmd);
+        // 等 cmd 槽期间可能已离点（如同拍 pilot evade 8521 起步 → marchState=1）：发前复检，失效即中止
+        if (!env.alive() || !env.realmActive() || !this.#tileGate(t.tileKey, ts)) break;
         this.#markSent(t);
         flown.push(t);
         jobs.push(self.#sendOne(t));

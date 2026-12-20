@@ -1,7 +1,8 @@
 // 拾取引擎「次通道频控」专项回归（1206 场 20:19/20:20 异能井卡住）：
 //   ① 跨批次按 cmd 发送下限：新批首条距上批末条不足 getGapMs 时等满再发（cdTime 静默丢包的根因）；
 //   ② NOT_SENT 批内有界重试（getRetryRounds）：未上线任务退避后重发，重发前复检 #tileGate；
-//   ③ 「队长领完」口径收紧：只认零候选（本轮无可发任务）才报 markTileDone；整批失败不算领完（留在领取相位重试）。
+//   ③ 「队长领完」口径收紧：只认零候选（本轮无可发任务）才报 markTileDone；整批失败不算领完（留在领取相位重试）；
+//   ④ 等 cmd 槽期间离点：发前复检 #tileGate（1220 场 8527 撞 158 根因——等槽前过闸、等槽后未复检）。
 // 手法：假 env/ctx 直驱公开入口（同 secret-realm-pickup-c3.test.js 范式），断言「发了什么包、何时发」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +10,7 @@ import assert from 'node:assert/strict';
 import { PickupEngine } from '../../extension/src/feats/activity/secret-realm/pickup.js';
 import {
   CMD_RESOURCE_GET,
+  CMD_RESOURCE_GET_BUFF,
   PAB_RESOURCE,
   TABLE_RSS_STATION,
   CODE_NOT_SENT,
@@ -72,7 +74,7 @@ function makeHarness(over = {}) {
   };
   const engine = new PickupEngine(env);
   engine.start({ on: { push: () => {}, resp: () => {}, req: () => {} } });
-  return { engine, sent, done, logs };
+  return { engine, sent, done, logs, base };
 }
 
 /** 资源点载荷（bagInfo 逐条 specId→item 映射，互不重复才能同批多候选；pfx 跨批唯一，避开 dropId 乐观记账去重）。 */
@@ -161,4 +163,58 @@ test('T4 零候选（货已被我/队友领走，本轮无可发任务）才回�
   const gets = h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET);
   assert.equal(gets.length, 0, '零候选不发 GET');
   assert.deepEqual(h.done, ['10,20'], '零候选 → 队长领完，pilot 起队员窗口');
+});
+
+test('T5 等 cmd 槽期间离点：发前复检 #tileGate，第二条 8527 不发；回点后只补未发那条', async () => {
+  const h = makeHarness({
+    stationRows: { 1001: { item: 41001 }, 1002: { item: 41002 } },
+  });
+  h.engine.onEventRes(resBody([1001, 1002]));
+  // 去抖后首条 8527 即发；此刻第二条正在等 cmd 槽（getGapMs）
+  for (let i = 0; i < 80 && h.sent.length === 0; i++) await sleep(10);
+  assert.equal(h.sent.length, 1, '首条 8527 已发');
+  h.base.marchState = 1; // 模拟等待期间 pilot evade 8521 起步（marchState→MARCHING）
+  await sleep(tuning.getGapMs + 150);
+  let gets = h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET);
+  assert.equal(gets.length, 1, '离点后第二条不得发出（等槽后复检闸门）');
+  // 回点在位再推同一载荷：首条已记账去重，被中止的第二条补发（复检中止未污染乐观记账）
+  h.base.marchState = 2;
+  h.engine.onEventRes(resBody([1001, 1002]));
+  await sleep(tuning.pickupDebounceMs + 250);
+  gets = h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET);
+  assert.equal(gets.length, 2, '回点在位后补发被中止的那一条');
+  assert.equal(gets[1].data.rId, 'dR1', '补发的是第二条（首条不重发）');
+});
+
+test('T6 8538 等 cmd 槽期间离点：发前复检不发', async () => {
+  const oldGap = tuning.getGapMs;
+  const h = makeHarness({
+    stationRows: {
+      2001: { item: 51001, effect_buff: 1, buff_para: 10 },
+      2002: { item: 51002, effect_buff: 2, buff_para: 10 },
+    },
+  });
+  const buffBody = (dropId, specId) => ({
+    x: 10,
+    y: 20,
+    bagInfo: [],
+    buffInfo: [{ dropId: dropId, specId: specId, uid: null }],
+    bagGetNum: 0,
+    buffGetNum: 0,
+  });
+  try {
+    tuning.getGapMs = 700; // 拉宽 8538 槽位下限，让第二条在等槽期间跨过离点时刻
+    h.engine.onEventRes(buffBody('bA', 2001));
+    for (let i = 0; i < 80 && h.sent.length === 0; i++) await sleep(10);
+    assert.equal(h.sent.length, 1, '首条 8538 已发');
+    h.engine.onEventRes(buffBody('bB', 2002));
+    // 第二条去抖窗已过、正在 #awaitCmdSlot 等待（~700ms）时离点
+    await sleep(tuning.pickupDebounceMs + 60);
+    h.base.marchState = 1;
+    await sleep(900);
+    const buffs = h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET_BUFF);
+    assert.equal(buffs.length, 1, '离点后第二条 8538 不得发出');
+  } finally {
+    tuning.getGapMs = oldGap;
+  }
 });
