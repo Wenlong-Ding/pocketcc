@@ -39,6 +39,21 @@ background.js(SW) = 唯一出网口：dashcam fetch 转发 + 升级状态机
 - `remote.entry.js` 是远程体的唯一装配点：import 顺序即加载顺序（net → feat → boot），并把 bus/game/storage/reactor 等挂到 `window.pocketcc` 调试面。壳（`shell.js`）只做取包/exec/降级，不承载玩法与面板。
 - 游戏 bundle 内部符号知识（模块注册名、类属性链、枚举成员名、配置表名）**一律收口 `core/game-api.js`（ACL 防腐层）**，业务层只依赖能力 API（l10n/nav/gameData/gameConf/bits/session），不得在 feat 里直接 `game.get` 或裸写符号链。
 
+## 三端适配架构规范（PC / Android / iOS）
+
+任何涉及 UI、交互、宿主能力、运行日志采集与查看、存储桥或构建/升级的改动，必须同时评估 **PC 扩展 / Android App / iOS 扩展宿主（Orion 等，未来原生壳按新宿主接入）** 三端，禁止只改单端或用桌面默认行为代表其它端：
+
+| 端 | 宿主身份与判据 | 界面与触控 | 能力差异 |
+| --- | --- | --- | --- |
+| PC 扩展（Chrome / Edge） | `hostKind()==='ext'`，非移动触控 | 新版固定窗口（520 单窗口 + 6 类文字 TAB）；快捷键/右键/原生 `<select>`；系统设置内联更新/备份卡 + 运行日志卡（系统日志设置 + 行为日志清空），`Ctrl+L` 独立行为日志浮窗（三端恒可用） | 有本机 dashcam：系统日志走 Console + dashcam（无面板诊断视图）；行为日志独立分块落盘，浮窗查看与面板手动清空 |
+| Android App | `hostKind()==='android'`（`__pccNative`） | legacy 面板 + `core/mobile-touch.js`；系统 pane 内联更新/备份/运行日志卡 + 系统动作栏；行为日志浮窗由卡片「唤出」（`Ctrl+L` 需键盘） | 保留 dashcam 录制/上送；行为日志独立分块落盘，浮窗查看与面板手动清空 |
+| iOS（Orion 等移动触控扩展宿主） | `hostKind()==='ext'` + `isTouchMobileExtHost()`；不伪造 `__pccNative` | legacy 面板 + 同一份 `core/mobile-touch.js`；系统设置「运行日志」卡的系统日志区只读降级 | 无本机 dashcam：实时上报/端口禁用且 `registry` 阻止采集；行为日志仍独立落盘、浮窗（卡片唤出/`Ctrl+L`）与面板清空恒可用；不提供系统日志诊断视图与导出 |
+
+- **判据收口**：宿主身份（`hostKind`）与触屏/形态/能力判据（`isTouchMobileDevice` / `isMobileTouchExtHost` / `dashcamAvailable` / `isLegacyUIHost`）统一放 `core/host.js`；feat、面板与业务模块不得散落裸 UA 判断或伪造宿主身份。
+- **共享优先**：跨端纯逻辑下沉共享模块（如移动触控 `core/mobile-touch.js`、日志等级 `core/log-level.js`、行为日志 `core/behavior-log.js`），Android 壳专有行为留在 `mobile/js/mobile-ui.js`；iOS 扩展宿主复用远程体与共享层，不为它新增 manifest content script / MAIN world 依赖。
+- **能力按端显式降级**：新增依赖本机服务/原生桥的能力时，在 `host.js` 声明能力判据并让菜单、启动层、查看入口一致降级；桌面与 Android 既有能力不得回退。
+- **验证**：改动必须补/跑三端相关单测（如 `tests/core/ui/mobile-host.test.js`、`mobile-ext-host.test.js`）和 `npm run ui-audit -- --check`（320/360 等断点）；不能用「桌面通过」代替三端验证。
+
 ## 新增 feat 清单（按序执行）
 
 1. 建文件 `extension/src/feats/<分组>/<玩法>.js`（分组：daily/activity/battle/chat/map/hotkey）。

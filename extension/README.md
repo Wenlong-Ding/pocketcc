@@ -39,12 +39,15 @@
 - **全局地图** — Shadow DOM 浮层：分区扫描全图点位、按归属/等级/护盾筛选、色块底图，支持跳转/取点，几何与扫描数据落盘（`Ctrl+M` 开合；触屏无键盘时用面板「系统设置」行内「唤出」按钮）。
 - **聊天窗口** — 半透明浮层：世界/联盟等多频道收发的独立视图，私聊/跨服侧栏可拖分隔条调宽、点分隔条中点按钮收起/展开；支持 @点名（私聊隐藏）、消息时间戳开关（默认关）、引用、坐标跳转、撤回、玩家信息卡；只读游戏态、经 `pocketcc.chat` 收发，不改写游戏任何状态（`Ctrl+K` 开合；触屏用行内「唤出」按钮）。
 - **游戏内快捷键** — `Tab` 飞回基地、`H` 基地↔大世界、`B` 背包、`Esc` 关闭当前弹窗、`1-8`+`G` 在战斗面板选预设并出征；`F8` 切日常/战斗模式。全局输入层单监听统一分派（打字自动让位、修饰键放行、按场景门控）。
-- **报文录制（黑匣子）** — 默认关闭，开启时仅 tap 缓冲 + 定时批量落盘，绝不阻断游戏真实收发；落盘由本仓库的 [`dashcam/`](../dashcam/README.md) 承接（见[架构](#架构)）。
-- **日志上送** — 与报文录制平行的独立开关（不同存储键/不同端点）：`core/log.js` 单点 tee 到 `core/log-collect.js`，缓冲+连续同文案折叠后批量 POST 到 dashcam `/log`；长期常开设计，热路径仅一次判空+push（序列化/网络全部延迟到 flush），录制器自身日志走 quiet 豁免防自录回声。
+- **运行日志（系统日志 × 行为日志独立双子系统）** — 两套概念解耦，共用面板「系统设置 → 运行日志」卡片与独立 `Ctrl+L` 浮窗入口：
+  - **系统日志**（`core/log.js`）面向研发/AI 排查：四级（`debug` / `info` / `warn` / `error`，默认 `debug`，`core/log-level.js` 单一真相），只输出到浏览器 Console 与本地 dashcam（日志上送 + 报文录制由卡头「实时上报」开关统一驱动，端口默认 7391）；面板不提供系统日志诊断视图、自动/手动导出与清空。
+  - **行为日志**（`core/behavior-log.js` + `core/behavior-log-model.js`）面向玩家核对：业务代码显式 emit 中文短句与结构化字段（`ok` / `fail` / `notice`、当日 `once` 终态去重），不解析系统日志，不受系统日志等级与实时上报开关影响。内存保留最近 300 条并实时通知浮窗；持久化经现有 `storage.slot` 通道分块落本机（64 条 / 24KB / 500ms 封块，先块后 meta；总量超 1MB / 256 块 / 7 天 TTL 回收最旧块；最多 4 个待写块，溢出丢最旧并计数；存储不可用时静默降级为纯内存），刷新后恢复最近 300 条与当日 `once` 终态，并在 `pagehide` / `visibilitychange:hidden` 尽力刷盘。面板提供「清空行为日志」行内确认（同时清内存、`once` 状态与全部分块）。
+  - **行为日志浮窗**：系统设置运行日志卡标题行带「唤出」与 `Ctrl+L` 说明，三端恒可用（不随系统日志开关或本机 dashcam 能力门控）；独立 Shadow DOM 浮窗只展示行为日志（标题、条数、关闭、拖拽/缩放并记忆几何、关闭后焦点归还；最多 300 行，超出裁剪最早行、连续同文案折叠），卡内不放系统日志诊断视图。
+- **报文录制 / 系统日志上送（dashcam）** — 合并为运行日志卡头启用 checkbox（系统日志实时上报，默认关闭，端口默认 7391，仅 `127.0.0.1` 1–65535），`core/net-collect.js` 仅 tap 缓冲 + 定时批量落盘（落盘由 [`dashcam/`](../dashcam/README.md) 承接），`core/log-collect.js` 缓冲 + 连续同文案折叠后批量 POST；绝不阻断游戏真实收发，录制器自身 quiet 日志不外泄。系统日志仅走 Console 与该链路，行为日志不经过它。
 - **设置备份** — 导出/导入配置 blob（不含运行数据），导入逐键并入、写完重读盘并全量重推，即时生效不必刷新页面。判据在 `core/settings-io.js`，口径见[使用 · 设置备份](#设置备份导出--导入)。
 - **战斗模式总开关** — 面板上的全局开关（或热键 `F8`）：开启时派行军类的功能主动挂起，纯发包类与会话看门狗继续跑；浮动图标同步切换日常/战斗双态并带呼吸光晕。
 - **在线自动升级** — 本地壳季度级换一次，日常只把新远程体传 OSS：后台每 4h 检查、下正文、校验（SHA-256 + ECDSA P-256 验签）后只落缓存，面板/角标/欢迎页脚提示「刷新页面即生效」；OSS 挂了照旧跑包内基线，零中断。
-- **菜单树驱动面板** — 桌面端为 Shadow DOM 固定窗口（1000×700，固定居中显示、不可拖动，切换功能项不改窗口尺寸也不回锚右下角），**手机端（安卓 App / 触屏 / 窄视口）完全保持旧版样式**（自动高度、顶部横滑类别 TAB、编号分区卡片、不可拖动），桌面端与手机端都支持**深色 / 浅色 / 跟随系统**三种主题（标题栏按钮循环切换，按设备记忆；浅色只换颜色 token，布局同一套）：桌面端右键页面任意处（或点浮动图标）在屏幕中央呼出面板；左侧为**两级树**（一级类别：**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置** 六个，可展开出二级功能项，带图标、「已启用/总数」小计与启用状态灯），左栏底部固定**工具区三格**（**更新 / 备份 / 退出** 均点击弹出同窗模态确认弹窗，退出为危险色，不随树滚动），右侧为当前功能项的设置布局（组卡片带主闸门开关，关则级联停用子项，子项为勾选网格，当日次数内联到行尾；功能卡片带启用开关与详细字段，默认展开），右侧底部固定预留**运行日志**区（经中文翻译层实时展示任务运行日志，不露出英文模板或代码标识符，可清空）。层级定义在 `core/menu.js`，字段/存储/默认值仍在各功能 descriptor；一键型日常与快捷战斗只出 checkbox 不需详细参数，改动即存档即生效。
+- **面板与菜单** — 两壳共用 6 个类别 TAB（**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置**，与 `core/menu.js` 的 `CATEGORIES` 1:1，与 `feats/` 目录层级对齐）。桌面端为 Shadow DOM 固定窗口（`PANEL_W=520`，默认居中，标题栏可按住拖动并钳制在视口内，切 TAB 位置/尺寸不变）：h3 标题 + 世界/钻石状态行 + 顶部战斗模式条 + 88px 左侧竖排文字 TAB + 右侧当前类别 pane；组卡片走单列行、功能卡片带启用开关与详细字段（默认折叠）。**手机端（Android App / iOS Orion 等）保留 legacy 骨架**（640 定宽、顶部/左侧类别 TAB、组卡网格、编号分区卡片，共享同一套叶子卡片与触控层），两壳都支持深色/浅色/跟随系统主题。**系统设置** pane 顺序：聊天窗口 / 全局地图 / 镜头跳转 / 运行日志卡（默认折叠，卡头带启用 checkbox、「唤出」与快捷键说明，内含「系统日志」区〔等级/实时上报/端口〕与「行为日志」区〔清空行为日志行内确认〕；浮窗仅展示行为日志，不重复系统设置控件）→ 自动重连 / 定时刷新 / 后台保活 / 快捷键一览 → 软件更新卡 → 设置备份卡 → 登出（legacy 另有「系统操作」三格动作栏）。软件更新与设置备份改为**卡内联确认**（刷新/清除/导入覆盖与跨账号提醒都在卡内行内确认，不再弹独立对话框）；仅**退出/换号**保留危险色确认弹窗（两壳共用 `#pc-sysdlg`，不再走原生 confirm）。层级定义在 `core/menu.js`，字段/存储/默认值仍在各功能 descriptor。
 
 ## 架构
 
@@ -83,13 +86,27 @@ MAIN core/net-collect.js  ──postMessage──▶  bridge.js  ──chrome.ru
    (缓冲 NDJSON)                            (ISOLATED)                      (service worker)                (按会话定稿落盘 .ndjson)
 ```
 
-日志上送链路（同一通道、不同 op/端点，两个开关互不依赖）：
+日志上送链路（同一通道、不同 op/端点，与报文录制由同一「实时上报」开关驱动）：
 
 ```
 MAIN core/log.js sink tee ──▶ core/log-collect.js（缓冲+折叠）──postMessage(op=dashcam-log-flush)──▶ bridge ──▶ background ──▶ dashcam /log（按天直写，超保险丝滚 -NN 段）
 ```
 
-两个开关都关时 dashcam 无需运行，扩展完全独立可用。
+开关关闭时 dashcam 无需运行，扩展完全独立可用。
+
+移动触控扩展宿主（iOS Orion 等，判定见 `core/host.js` 的 `isTouchMobileExtHost()`）仍是 `ext` 宿主，不伪造 `__pccNative`：面板走 legacy 形态，并在 `mountUI()` 安装与 Android 共用的触控层 `core/mobile-touch.js`（缩放、图标尺寸、自绘 `<select>`），不引入 `__pccMobileBack`、长按原生菜单等 Android 壳专有能力。该宿主没有本机 dashcam：系统设置「运行日志」卡的系统日志区只读降级（卡头实时上报开关与端口输入禁用并显示说明，`registry.js` 阻止启动 dashcam 采集），但行为日志仍独立保存、可清空，浮窗「唤出」与 `Ctrl+L` 三端恒可用；桌面扩展与 Android 的实时上报行与端口也不随卡头勾选置灰/禁用。
+
+### 三端适配规范（PC / Android / iOS）
+
+涉及 UI、交互、宿主能力、日志采集与查看或构建/升级的改动必须同时评估三端；宿主身份、界面形态与能力判据统一收口 `core/host.js`，跨端纯逻辑下沉共享模块（如 `core/mobile-touch.js`、`core/log-level.js`、`core/behavior-log.js`），禁止散落裸 UA 判断：
+
+| 端              | 宿主判据                                        | 界面/触控                                                                      | 能力差异                                                                                                                                                                                    |
+| --------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PC 扩展         | `hostKind()==='ext'` 且非移动触控               | 桌面新版固定窗口；快捷键/右键/原生 `<select>`                                  | 本机 dashcam：系统日志走 Console + dashcam（无面板诊断视图）；行为日志分块落盘、浮窗查看、面板手动清空（三端一致）                                                                          |
+| Android App     | `hostKind()==='android'`（`__pccNative`）       | legacy 面板 + 共享 `core/mobile-touch.js`；壳桥行为在 `mobile/js/mobile-ui.js` | 保留 dashcam 录制/上送；行为日志分块落盘、浮窗查看、面板手动清空（三端一致）                                                                                                                |
+| iOS（Orion 等） | `hostKind()==='ext'` + `isTouchMobileExtHost()` | legacy 面板 + 同一份 `core/mobile-touch.js`；不依赖 Android 壳桥               | 无本机 dashcam：系统设置运行日志卡系统日志区只读降级（卡头实时上报/端口禁用，registry 阻止采集）；行为日志仍独立落盘、浮窗（`Ctrl+L`/唤出）与清空恒可用；实时上报行不随勾选置灰 |
+
+新增能力须按端显式声明能力判据并在菜单、启动、导出层一致降级，同步补三端单测与 `ui-audit` 验证，不能用桌面通过代替三端适配。
 
 ### 目录结构
 
@@ -156,10 +173,13 @@ extension/
    │  │  ├─ update.js        升级通道判据单一真相（版本/清单/地址/就绪选择/下载决策/验签/提示口径），纯函数无 I/O；`BASELINE_URL` 声明处
    │  │  ├─ update-keys.js   验签公钥常量（SPKI base64 + 签名算法口径）：公开、随壳分发；私钥只在发布端
    │  │  ├─ update-client.js MAIN 侧只读镜像：向 bridge 取快照、订阅状态广播，供面板/角标/欢迎页脚消费
-   │  │  ├─ log.js           统一日志 [POCKETCC://MODULE] + sink tee 口
+   │  │  ├─ log.js           统一日志 [POCKETCC://MODULE] + 唯一 sink tee 口（Console 与 dashcam）
+   │  │  ├─ log-level.js     系统日志等级四档单一真相（首字母/归一化/等级过滤）
    │  │  ├─ log-collect.js   日志上送器（window.pocketcc.logCollect）：缓冲 + 折叠 + 批量 POST dashcam /log
+   │  │  ├─ behavior-log.js  行为日志子系统（显式中文短句事件、内存最近 300 条、分块落盘/恢复/清空/降级）
+   │  │  ├─ behavior-log-model.js 行为日志纯模型（归一化/NDJSON/元数据回收/尾块选取）
    │  │  └─ util.js          跨 feat 纯函数叶子（sleep/createWaker/parseData/todayStr/safeStringify/serverTimeSec…）
-   │  └─ ui/                 表现层：Shadow DOM 浮动图标 + 面板（桌面固定窗口两级树/手机旧版 TAB；标题栏/勾选网格/深浅主题；12 文件 + field-types/ 27）
+   │  └─ ui/                 表现层：Shadow DOM 浮动图标 + 面板（PC 固定窗口文字 TAB / 旧版编号分区；标题栏/勾选网格/深浅主题）+ 独立浮窗（聊天/地图/运行日志等；12 文件 + field-types/ 27）
    │     ├─ index.js         mountUI 编排（图标/面板/热态）
    │     ├─ panel.js         菜单树→卡片/pane 渲染、世界态与钻石读数、升级横幅；wire.js 绑事件
    │     ├─ fields.js        descriptor.fields[] → 面板行纯构建器（具体类型渲染已迁 field-types/）
@@ -168,28 +188,32 @@ extension/
    │     │                   presetpool/rallygrid/queueskills/button/checkbox/note）+ index 注册表 + ctx/row-drag/uid-core 共享核
    │     ├─ welcome.js       启动署名告知页（非模态，不参与任何准入判定）
    │     └─ consts/dom/icon-pos/icon-svg/panel-css  零依赖叶子原语
-   └─ feats/                 功能模块：目录层级对齐面板六类别，54 个 reactor 注册点 = 52 个 index.js（含 system/chat）+ system/map 簇的两个独立入口
-      ├─ player/            玩家设置（20）：daily-supply / ad-diamond / auto-coin-collect / armory-material /
-      │                     secret-weapon-drop / one-click-claim / daily-deal / birthday-bless / potion-craft /
-      │                     player-like / source-of-war / truck-intercept / auto-farm / auto-hunt / fear-star-rally /
-      │                     radar-task / mine-cave / beast-breed / city-skill / quick-repair
-      │                     （quick-repair 实现归玩家侧，菜单挂在「战斗设置」类别——目录按实现归属，菜单按使用场景）
+   └─ feats/                 功能模块：目录层级对齐面板六类别，71 个 feat 注册点 = 69 个 index.js + system/map 簇的两个独立入口
+      ├─ player/            玩家设置（29）：daily-supply / monthly-card / ad-diamond / bounty-quest / auto-coin-collect /
+      │                     secret-weapon-drop / one-click-claim / daily-deal / limited-time-offer / shopping-cart /
+      │                     vip-daily-gift / decoration-free-gift / birthday-bless / hero-recruit / mail-auto-read /
+      │                     sandbox-drill / armory-material / potion-craft / player-like / source-of-war /
+      │                     truck-intercept / auto-farm / auto-hunt / fear-star-rally / radar-task / mine-cave /
+      │                     beast-breed / city-skill / gather-preset（采集编队解锁，隐藏默认项）
       ├─ alliance/          联盟设置（8）：alliance-help / alliance-gift / alliance-science / alliance-behemoth /
       │                     alliance-defender / alliance-rally / alliance-boss（联盟机甲）/ relic-reward
-      ├─ activity/          活动设置（9）：sea-treasure / mecha-treasure / domain-treasure / mask-dance /
-      │                     titan-blessing / floatcar / launch-silo / secret-realm（异能秘境）/ cs-hunt（夺宝奇兵）
+      ├─ activity/          活动设置（14）：sea-treasure / mecha-treasure / domain-treasure / mask-dance /
+      │                     super-value-gift / red-bag / aureole-slot / city-award / bargain-shop / titan-blessing /
+      │                     floatcar / launch-silo / secret-realm（异能秘境）/ cs-hunt（夺宝奇兵）
       ├─ cq26/              CQ26印石赛季（11）：excav（战区宝藏）/ wl-chest（遗失之箱）/ energy-convoy（能量补充车队）/
       │                     ice-shake（急速解冻）/ train（雪原列车）/ shop（霜之密所抢购）/ wl-mine（荒芜冰原矿区）/
       │                     mammoth（猛犸突袭）/ wl-beast（冰原巨熊）/ ark-energy（保卫能量）/ feast（巨兽盛宴）
-      ├─ battle/            战斗设置（3）：quick-attack（快捷战斗）/ imperial-decree（奉旨出征）/ auto-defense（自动防御）
-      └─ system/            系统设置（3 个簇目录，簇内可含多个 feat 入口）
+      ├─ battle/            战斗设置（5）：quick-attack（快捷战斗）/ imperial-decree（奉旨出征）/ auto-defense（自动防御）/
+      │                     quick-repair（快速修理）/ war-dock（战备坞）
+      └─ system/            系统设置（4 个簇目录，簇内可含多个 feat 入口）
          ├─ chat/           聊天窗口：index / chat-overlay / channels / classify / constants / context / history / jump / normalize / send
          ├─ map/            全局地图与镜头跳转：global-map + quick-jump 两个 feat 入口（+ jump-overlay / map-meta / map-overlay / render / scanner / store / terrain）
-         └─ hotkey/         游戏内快捷键行为：fly-home / scene-toggle / open-bag / close-popup / battle-panel / aux-docs
-                            （无 index.js：逐文件 bind() 自激活）
+         ├─ hotkey/         游戏内快捷键行为：fly-home / scene-toggle / open-bag / close-popup / battle-panel / aux-docs
+         │                  （无 index.js：逐文件 bind() 自激活）
+         └─ scheduled-refresh/ 定时刷新：index
 ```
 
-feat 目录的固定形态是**目录 + `index.js` + `constants.js`**（42 个 feat 只有这两个文件）：`index.js` 是装配层（唯一 `reactor.register`，spec + 面板 descriptor + env 注入），`constants.js` 只收「服务器↔客户端契约号 + 内置调参」。复杂玩法在其上按「只读扫描 / 写动作 / 纯判据 / 引擎 / 共享叶子」分层（如 `cq26/wl-mine/` 的 survey+act+legs+items+march-loop、`player/mine-cave/` 的 mining+steal-pack+match），活动专属的游戏符号收在 `api.js`（`alliance-defender` / `auto-coin-collect` / `secret-weapon-drop`）。
+feat 目录的固定形态是**目录 + `index.js` + `constants.js`**（40 个 feat 只有这两个文件）：`index.js` 是装配层（唯一 `reactor.register`，spec + 面板 descriptor + env 注入），`constants.js` 只收「服务器↔客户端契约号 + 内置调参」。复杂玩法在其上按「只读扫描 / 写动作 / 纯判据 / 引擎 / 共享叶子」分层（如 `cq26/wl-mine/` 的 survey+act+legs+items+march-loop、`player/mine-cave/` 的 mining+steal-pack+match），活动专属的游戏符号收在 `api.js`（`alliance-defender` / `auto-coin-collect` / `secret-weapon-drop`）。
 
 ## 构建与安装
 
@@ -210,11 +234,12 @@ npm run build     # 或 npm run watch（壳侧 + 远程体各入口并行监听�
 ### UI 窄屏审计（字段布局改动必跑）
 
 ```bash
-npm run ui-snapshot   # 结构基线：全部字段类型的 render HTML 逐字一致
-npm run ui-audit      # 窄屏布局：生成审计页并在 http://127.0.0.1:8141/ 提供服务
+npm run ui-snapshot          # 结构基线：全部字段类型的 render HTML 逐字一致
+npm run ui-audit             # 窄屏布局：生成审计页并在 http://127.0.0.1:8141/ 提供服务
+npm run ui-audit -- --check  # 无头 Chrome 自动跑审计并作 CI 闸门（FAIL 退码 1；可用 CHROME_PATH 指定浏览器）
 ```
 
-`ui-audit` 把 `tests/fixtures/ui-snapshots` 的全部夹具塞进真实面板骨架，按 320/360/430/1000 四档视口量横向溢出与硬截断；判据与定宽规则见 [docs/ui-width.md](docs/ui-width.md)。改了字段 render 或面板 CSS 后，至少过 320、360 两档 0 FAIL。
+`ui-audit` 把 `tests/fixtures/ui-snapshots` 的全部夹具塞进桌面/旧版两套真实面板骨架（共享标题栏 + 完整工具区），按 320/360/430/1000 四档视口 + 边界探针（含 560/561、719/720 等）+ 横屏矮视口（640×360、568×320）量横向溢出、标题栏按钮可见性、硬截断与容器档位布局；判据与定宽规则见 [docs/ui-width.md](docs/ui-width.md)。改了字段 render 或面板 CSS 后，至少过 `--check` 0 FAIL。
 
 ### 开发调试与升级通道
 
@@ -537,22 +562,22 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 
 ## 使用
 
-- 游戏页右下角浮动图标（可拖拽，位置记忆），桌面端点开或右键页面任意处呼出固定尺寸窗口式面板（固定居中显示、不可拖动，切功能项后位置/尺寸不变；手机端保持旧版样式）：桌面左侧为可展开的两级树（一级类别 → 二级功能项），右侧为当前功能项的设置布局，六个类别与 `core/menu.js` 的 `CATEGORIES` 1:1，也与 `feats/` 目录层级对齐：
+- 游戏页右下角浮动图标（可拖拽，位置记忆），桌面端点开或右键页面任意处呼出固定尺寸窗口式面板（520 宽，默认居中显示，可按住标题栏拖动且自动钳制在视口内，切 TAB 后位置/尺寸不变；手机端保持旧版样式，标题栏同样可拖动）：两壳共用 6 个类别（**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置**，与 `core/menu.js` 的 `CATEGORIES` 1:1，也与 `feats/` 目录层级对齐）；桌面为 h3 标题 + 世界/钻石状态行 + 顶部战斗模式条 + 88px 左侧竖排文字 TAB + 右侧当前类别 pane（组卡单列行）；手机旧版为顶部/左侧类别 TAB + 编号分区卡片（组卡网格 + 系统操作栏）：
   - **玩家设置** — 「基础设置」组（每日补给 / 广告领钻石 / 自动收取金币 / 军火库生产 / 秘密武器空投 / 一键领取 / 每日特惠 / 生日祝福，只出勾选，组内子项把当日次数内联到开关行）；机械制药、玩家点赞、战争之源、卡车争夺、自动下田、自动打野、惧星集结、雷达任务、次元矿洞、异能兽培育、城市技能各自为独立卡片（可展开详细参数）。
   - **联盟设置** — 「基础设置」组（联盟帮助 / 联盟礼物 / 联盟科技 / 联盟守卫 / 联盟保卫战，只出勾选）；联盟集结、联盟机甲、遗迹奖励为独立卡片。
   - **活动设置** — 「基础设置」组（海上夺宝 / 重装母舰 / 领域寻宝 / 假面舞会，只出勾选）；泰坦祝福、花车空投、占领发射井、异能秘境、夺宝奇兵为独立卡片。
   - **CQ26印石** — 「基础设置」组（战区宝藏 / 遗失之箱 / 能量补充车队 / 急速解冻，只出勾选）；雪原列车、霜之密所抢购、荒芜冰原矿区、猛犸突袭、冰原巨熊、保卫能量、巨兽盛宴为独立功能项。**整个类别受活动闸门 `cq26Open` 管**：赛季未开启（含符号投影不可得）时该类别及其二级项置灰不可点，不误导玩家「开了却没跑」。
   - **战斗设置** — 快捷战斗（触屏快捷条显隐三态 + 按钮布局拖拽 + 城皮切换字段）、奉旨出征、自动防御、快速修理。
-  - **系统设置** — 聊天窗口、全局地图、镜头跳转、自动重连、后台保活、网络日志、事件日志、报文录制、日志上送，以及只读的「快捷键一览」。聊天窗口/全局地图/镜头跳转三行的标题行带「唤出」按钮：点一下直接开对应浮层并收起面板（手机无快捷键时的入口）。桌面端左栏底部固定**工具区三格**：**更新**（弹出模态确认窗：版本与来源/已就绪版本/最近检查 + 立即刷新/检查更新/清除已下载包，立即刷新与清包先切同窗二次确认）、**备份**（弹出模态确认窗：导出 / 导入，导入选文件后先核对覆盖范围与跨账号提醒，见下文）与红色**退出**（弹出同款危险色确认弹窗，确认后退出当前账号、停全部自动化）；手机旧版仍在系统页签「03 系统操作」分区里放这三张卡（退出与备份导入仍走原生确认框）。
+  - **系统设置** — 运行日志、聊天窗口、全局地图、镜头跳转、自动重连、定时刷新、后台保活、快捷键一览。四张浮层功能卡（聊天窗口/全局地图/镜头跳转/运行日志）标题行带「唤出」按钮与对应快捷键说明（`Ctrl+K`/`Ctrl+M`/`Ctrl+G`/`Ctrl+L`）：点一下直接开对应浮层并收起面板（手机无快捷键时的入口）；聊天窗口/全局地图/镜头跳转未启用时按钮置灰不可点、对应快捷键不响应且不消费事件，取消勾选会关闭已打开的对应浮层；行为日志浮窗（`Ctrl+L`/唤出）独立于系统日志开关与 dashcam 能力，三端恒可用。PC 系统 pane 顺序为运行日志卡（默认折叠，卡头启用 checkbox 为系统日志实时上报开关：内含「系统日志」区〔等级四档默认 `debug`、实时上报与端口；实时上报行与端口不随勾选置灰/禁用，iOS 无 dashcam 保持禁用降级〕与「行为日志」区〔说明文案与「清空行为日志」按钮，点击切行内确认后清内存/once/已落盘分块；iOS 仍可用〕）→ 快捷键一览 → 软件更新卡 → 设置备份卡 → 危险色「登出 / 换号」按钮；旧版在「系统操作」分区保留更新/备份/退出三格动作栏，并内联同两张系统卡。软件更新与设置备份**不再弹独立对话框**：更新卡展示版本状态并可检查更新/清除已下载包/立即刷新，刷新与清除在卡内切行内确认；备份卡提供导出/导入入口，导入选文件后在卡内核对文件名、覆盖范围与跨账号提醒，取消/确认均在卡内完成；仅**退出/换号**弹危险色确认窗（两壳共用 `#pc-sysdlg`，不再走原生 confirm）。系统日志只走浏览器 Console 与 dashcam，不提供面板内诊断视图；行为日志由独立浮窗展示（300 行上限、连续同文案折叠、拖拽缩放几何记忆），与系统日志互不影响。
 - 组开关是主闸门：关掉整组即停用全部子项，重新打开恢复各子项之前的勾选（意图存 `intentEnabled`，不丢失）；子项仍可单独勾选。改动即存即生效。新功能默认关闭（不未经同意发游戏包），只有会话层的自动重连与后台保活默认开启。
 - 只出 checkbox 的功能（各组日常项）不展示详细参数，也就不把这些参数写入 local，一律用 descriptor 默认值（只持久化启用/意图两个开关态）；展示字段的功能（快捷战斗、联盟集结、次元矿洞、自动重连等）才全量持久化。
 - 面板「战斗设置」中的「战斗模式」为全局开关（或热键 `F8` 直接切换日常/战斗）：开启后派行军类功能挂起、图标转红热态；关闭即恢复并补扫一轮。
-- 快捷键一览见面板「系统设置」（读 `core/hotkeys.js` 注册表实时渲染），或直接记：`Tab` 飞回基地 / `H` 基地↔大世界 / `B` 背包 / `Esc` 关弹窗回退 / `1-8`+`G` 战斗面板选预设并出征 / `Shift+1-8` 快捷三连攻击 / `F8` 战斗模式 / `Ctrl+K` 聊天浮层 / `Ctrl+M` 全局地图浮层 / `Ctrl+G` 镜头跳转浮层。
-- 配置存于扩展自己的 `chrome.storage.local`，**每个 UID 下固定两个键**：`pocketcc.config`（用户配置 blob：功能开关/参数/组闸门/图标位置/日志开关）与 `pocketcc.data`（运行期数据 blob：联盟集结当日计数、矿洞预算账本等，写入频繁）。两者互不干扰，「设置备份」只读前者、也只写前者。键统一 `pocketcc.` 前缀；**游戏自身的 LocalStorage 键（登录态等）原样不动**。
+- 快捷键一览见面板「系统设置」（读 `core/hotkeys.js` 注册表实时渲染），或直接记：`Tab` 飞回基地 / `H` 基地↔大世界 / `B` 背包 / `Esc` 关弹窗回退 / `1-8`+`G` 战斗面板选预设并出征 / `Shift+1-8` 快捷三连攻击 / `F8` 战斗模式 / `Ctrl+K` 聊天浮层 / `Ctrl+M` 全局地图浮层 / `Ctrl+G` 镜头跳转浮层 / `Ctrl+L` 行为日志浮窗（前四项浮层中的聊天/地图/跳转仅对已启用功能响应，行为日志浮窗三端恒可用，不随系统日志开关变化）。
+- 配置存于扩展自己的 `chrome.storage.local`，**每个 UID 下固定两个配置键**：`pocketcc.config`（用户配置 blob：功能开关/参数/组闸门/图标位置/日志开关）与 `pocketcc.data`（运行期数据 blob：联盟集结当日计数、矿洞预算账本等，写入频繁）。两者互不干扰，「设置备份」只读前者、也只写前者。行为日志的元数据与分块同样走 UID 命名空间下的 `storage.slot`（`pocketcc.behaviorLog.meta` / `pocketcc.behaviorLog.c.<seq>`），不进配置备份。键统一 `pocketcc.` 前缀；**游戏自身的 LocalStorage 键（登录态等）原样不动**。
 
 ### 设置备份（导出 / 导入）
 
-面板左下角工具区的「备份」格（手机旧版在「系统设置」页签的「03 系统操作」分区），桌面端点击弹出模态确认窗（`#pc-sysdlg`，原生 `dialog` 进 top layer，同 huntlist 等级区间弹层先例）：导出 / 导入入口卡片 + 状态行；导入选文件后同窗切到确认态，展示文件名、备份时间、项数、同名覆盖提示与跨账号提醒，取消 / Esc / 点遮罩均不落盘。两个动作都在**远程体侧**完成，不动壳文件：导出用页面内 `<a download>`（`chrome.downloads` 要在壳侧加权限与消息通道），也不用系统保存框（那会让玩家改名，而文件名可预期正是这个功能要给的保证）。
+系统设置 pane 的「设置备份」卡（手机旧版同名卡片，位于「系统操作」分区之前；卡内提供导出 / 导入入口与状态行）：不再弹出独立对话框；导入选文件后在卡内切到行内确认视图，展示文件名、备份时间、项数、同名覆盖提示与跨账号提醒，取消/确认均在卡内完成且取消不落盘。两个动作都在**远程体侧**完成，不动壳文件：桌面导出用页面内 `<a download>`（`chrome.downloads` 要在壳侧加权限与消息通道），Android 走原生桥 `saveTextFile`，也不用系统保存框（那会让玩家改名，而文件名可预期正是这个功能要给的保证）。
 
 - **只导设置，不导数据**：正文就是配置 blob `pocketcc.config` 的全部内容——功能开关与详细参数、菜单组闸门、图标位置、各浮窗几何。运行数据不带：`pocketcc.data` 与 `storage.slot` 下的分片（当日计数、矿洞账本、地图扫描缓存…）是引擎从服务器镜像出来的事实，搬去另一台机器只会以陈旧值参与决策。
 - **文件名** `pocketcc-<UID>-YYYYMMDD-HHMMSS.json`（本地时刻）：大端写使「按名称排序」就是「按时间排序」，UID 进名字是为了多账号备份混在一个文件夹里也分得开。不用 Unix 时间戳（`1795745428000` 得换算才认得哪天）。
