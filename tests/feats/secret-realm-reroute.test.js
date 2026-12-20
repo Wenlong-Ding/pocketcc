@@ -237,3 +237,123 @@ test('R2 ②回攻商店分支：被打出停在商店且 BOSS open → 先回 B
     rig.eng.stop();
   }
 });
+
+test('P0-1 幽灵行军自愈：marchState 卡 MARCHING 且无在途单持续超时 → 绕闸发一笔探测 8521 并 warn 留痕', async (t) => {
+  const prev = C.tuning.driveMarchTimeoutMs;
+  C.tuning.driveMarchTimeoutMs = 10000;
+  try {
+    const rig = await boot(t, {
+      base: { marchState: 1 },
+      tiles: [tile(50, 50, C.PAB_TENT, []), tile(55, 50, C.PAB_RESOURCE, [], 0, 8)],
+    });
+    try {
+      await rig.wake();
+      assert.equal(marches(rig.sent).length, 0, '未超时前不绕闸发车');
+      assert.ok(!rig.logs.some((s) => s.includes('reason=ghost_march_probe')), '未超时不探测');
+      await rig.step(C.tuning.driveScanMs);
+      assert.equal(marches(rig.sent).length, 0, '未满 driveMarchTimeoutMs 仍不探测');
+      assert.equal(
+        rig.eng.debugState().phase.ghostMarchSinceAgoMs,
+        C.tuning.driveScanMs,
+        '停挂计时按真实拍推进',
+      );
+      await rig.step(C.tuning.driveScanMs);
+      const ghostLogs = rig.logs.filter((s) => s.includes('reason=ghost_march_probe'));
+      assert.equal(ghostLogs.length, 1, '超时后 warn 留痕恰一次');
+      assert.ok(ghostLogs[0].includes('suspected ghost march'));
+      assert.equal(marches(rig.sent).length, 1, '绕过 not-moored 闸发一笔探测 8521');
+    } finally {
+      rig.eng.stop();
+    }
+  } finally {
+    C.tuning.driveMarchTimeoutMs = prev;
+  }
+});
+
+test('P0-1 幽灵行军自愈：停挂期间 marchState 恢复 ARRIVED → 计时清零、不发探测包', async (t) => {
+  const prev = C.tuning.driveMarchTimeoutMs;
+  C.tuning.driveMarchTimeoutMs = 10000;
+  try {
+    const rig = await boot(t, {
+      base: { marchState: 1 },
+      tiles: [tile(50, 50, C.PAB_TENT, []), tile(55, 50, C.PAB_RESOURCE, [], 0, 8)],
+    });
+    try {
+      await rig.wake();
+      await rig.step(C.tuning.driveScanMs);
+      assert.ok(rig.eng.debugState().phase.ghostMarchSinceAgoMs > 0, '停挂计时已起');
+      rig.base.marchState = 2;
+      await rig.step(C.tuning.driveScanMs);
+      assert.ok(
+        !rig.logs.some((s) => s.includes('reason=ghost_march_probe')),
+        '状态恢复后不得补发探测包',
+      );
+      assert.equal(
+        rig.eng.debugState().phase.ghostMarchSinceAgoMs,
+        0,
+        '恢复泊靠当拍清幽灵行军计时',
+      );
+    } finally {
+      rig.eng.stop();
+    }
+  } finally {
+    C.tuning.driveMarchTimeoutMs = prev;
+  }
+});
+
+test('P0-2 陈旧 WORK 清理：evade 新单/超时都清 WORK 字段，不留空点 res_ceiling 误报', async (t) => {
+  const prev = C.tuning.driveMarchTimeoutMs;
+  C.tuning.driveMarchTimeoutMs = 100000;
+  try {
+    const tiles = [
+      tile(50, 50, C.PAB_TENT, [{ uid: '111' }]),
+      tile(55, 50, C.PAB_RESOURCE, [], 0, 8),
+      tile(60, 50, C.PAB_TENT, []),
+    ];
+    const rig = await boot(t, { tiles });
+    try {
+      await rig.wake();
+      assert.equal(marches(rig.sent).length, 1, '首拍派一笔采井车');
+      assert.deepEqual(marches(rig.sent)[0].data, { x: 55, y: 50 });
+      // 到点进 WORK（173 井 → empty 相位）
+      rig.base.startPoint = { x: 55, y: 50 };
+      rig.base.pointType = C.PAB_RESOURCE;
+      rig.base.marchState = 2;
+      await rig.wake();
+      assert.equal(rig.eng.debugState().phase.workMode, 'empty', '到井进入 empty 驻留');
+      // 井点被敌方 UID 占据 + 21534 威胁 → 当拍 evade 新单
+      tiles[1] = tile(55, 50, C.PAB_RESOURCE, [{ uid: '222' }], 0, 8);
+      rig.eng.onTilePush({ data: { pointInfos: [tiles[1]] } });
+      rig.eng.onWarnPush({ data: { num: 1 } });
+      await rig.wake();
+      const ms = marches(rig.sent);
+      assert.equal(ms.length, 2, '威胁拍派一笔 evade');
+      assert.equal(rig.eng.debugState().phase.warn.reason, 'warn_foe_uid');
+      assert.ok(rig.eng.debugState().phase.hot >= 1, '被警告点记入热账本');
+      const ph1 = rig.eng.debugState().phase;
+      assert.ok(ph1.toKind.startsWith('evade|'), 'evade 进入在途相位');
+      assert.equal(ph1.workMode, '', '新 8521 发出即清陈旧 WORK（不残留 empty 相位）');
+      assert.equal(ph1.workDeadlineLeftMs, 0, '陈旧工作截止同步清零');
+      // 服务器停在 MARCHING 不回位 → 超过（测试缩短后的）行军超时
+      rig.base.marchState = 1;
+      C.tuning.driveMarchTimeoutMs = 9000;
+      await rig.step(10000);
+      assert.ok(
+        rig.logs.some((s) => s.includes('reason=march_timeout')),
+        '在途超时出口留痕',
+      );
+      const ph2 = rig.eng.debugState().phase;
+      assert.equal(ph2.toKind, '', '超时后 TO 相位清空');
+      assert.equal(ph2.workMode, '', '超时后 WORK 相位仍为空');
+      assert.equal(ph2.marchTimeouts, 1);
+      assert.ok(
+        !rig.logs.some((s) => s.includes('reason=res_ceiling')),
+        '不得出现陈旧 WORK 造成的空点 res_ceiling 误报',
+      );
+    } finally {
+      rig.eng.stop();
+    }
+  } finally {
+    C.tuning.driveMarchTimeoutMs = prev;
+  }
+});

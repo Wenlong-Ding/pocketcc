@@ -172,7 +172,7 @@ export class BossEngine {
   #areaOk = {};
   /** @type {Object<string,number>} 目标坐标拉黑到期时刻（Date.now）：仅 enigma_realm163 写入 */
   #targetBlack = {};
-  /** @type {Object<string,1>} 已提示过首见拒绝的键（攻打 `x,y|bossId`、141 `plane141|…`、挪台 `reloc|x,y`；同键之后降 debug，防刷屏） */
+  /** @type {Object<string,1>} 首见/同态去重键（攻打 `x,y|bossId`、区域全拦 `no-area|…`、order 闸 `solo-lock|…`/`left-first|…`、挪台 `reloc|x,y`；同键之后降 debug，防刷屏） */
   #toldReject = {};
   /** @type {Object<string,1>} 已用过一次重试的 bossId（攻打档 162 只给一次机会） */
   #marchRetried = {};
@@ -269,11 +269,16 @@ export class BossEngine {
       return;
     }
     if (!base || !base.startPoint) return; // 现场未落地（realm141 的本地近似）→ 不发
+    const notArrived = Number(base.marchState) !== arrived;
     if (
       g.edge(
         'not-arrived',
-        Number(base.marchState) !== arrived,
-        'marchState=' + base.marchState + ' != ARRIVED(' + arrived + ')',
+        notArrived,
+        'marchState=' +
+          base.marchState +
+          (notArrived ? ' != ARRIVED(' : ' == ARRIVED(') +
+          arrived +
+          ')',
       )
     )
       return;
@@ -444,6 +449,8 @@ export class BossEngine {
   /**
    * 从 21535 落地态里挑一个可打目标（state===21 + 战斗窗口未过 + 石头账本未榨干（见 #stoneExhausted）+
    * 未被拉黑 + 过区域闸 + 过小BOSS 攻打闸（面板 boss.smallBossMode））。每条候选带一个 `d` = 到**当前所停平台**的欧氏格距（就近档用，见文件头 §③）。
+   *   区域闸在 order 闸（solo/left-first）**之前**执行（P1-2）：错区目标不得留在候选集里撑真 leftOpen / 抢排序位；
+   *   被区域闸拦下的记入 `#blockedNow` 供挪台档消费，全被拦时日志去重并抬高 `#sleep` 退避。
    * @param {object} b 面板 boss 配置 {order,maxRounds,smallBossMode,progress}
    * @returns {{bossId:number,x:number,y:number,kind:number,d:number,platEsr:number|null}|null}
    */
@@ -505,6 +512,24 @@ export class BossEngine {
       });
     }
     if (!cand.length) return null;
+    // 区域闸前置：先剔除本平台够不着的 BOSS，再进 order 闸——否则错区目标会把 leftOpen 撑真、
+    //   饿死本区左上目标（21:23 实录），排序后还会占住首位把本区可打目标全部挡在循环后面。
+    const platEsr = this.#platformEsr();
+    const areaBlocked = [];
+    for (let i = cand.length - 1; i >= 0; i--) {
+      const t = cand[i];
+      if (this.#areaGate(t, platEsr)) {
+        t.platEsr = platEsr;
+      } else {
+        this.#blockedNow.push({ bossId: t.bossId, kind: t.kind });
+        areaBlocked.push(t);
+        cand.splice(i, 1);
+      }
+    }
+    if (!cand.length) {
+      this.#noteNoArea(platEsr, areaBlocked);
+      return null;
+    }
     // 「只打一只」：锁定就近的一只（本拍可打候选里的最小 d，一局锁一次）；锁定那只在**一刀未成行**前
     //   就从候选里消失（被别人清掉/账本满/墓碑）→ 释放锁，按本拍就近重选；成行过后不再释放（只打一只的语义收口）。
     if (mode === 1) {
@@ -540,11 +565,15 @@ export class BossEngine {
       // 锁定过滤：非锁定位置的小BOSS 全部剔除（与 util.soloPickOk 同式；大BOSS pick=0 不受限）。
       for (let i = cand.length - 1; i >= 0; i--) {
         if (!soloPickOk(mode, lock, cand[i].pick)) {
-          env.log.debug(
-            'boss attack: boss %s skipped (solo pick locked to %s).',
-            cand[i].bossId,
-            lock,
-          );
+          const sk = 'solo-lock|' + cand[i].bossId + '|' + lock;
+          if (!this.#toldReject[sk]) {
+            this.#toldReject[sk] = 1;
+            env.log.debug(
+              'boss attack: boss %s skipped (solo pick locked to %s).',
+              cand[i].bossId,
+              lock,
+            );
+          }
           cand.splice(i, 1);
         }
       }
@@ -558,33 +587,55 @@ export class BossEngine {
       });
       for (let i = cand.length - 1; i >= 0; i--) {
         if (!leftFirstOk(mode, cand[i].pick, progress.leftHits, leftOpen)) {
-          env.log.debug('boss attack: boss %s skipped (left-first order gate).', cand[i].bossId);
+          const lk = 'left-first|' + cand[i].bossId + '|' + (Number(progress.leftHits) || 0);
+          if (!this.#toldReject[lk]) {
+            this.#toldReject[lk] = 1;
+            env.log.debug('boss attack: boss %s skipped (left-first order gate).', cand[i].bossId);
+          }
           cand.splice(i, 1);
         }
       }
       if (!cand.length) return null;
     }
     cand.sort(this.#orderCmp(b && b.order === 'boss' ? 'boss' : 'guard'));
-    const platEsr = this.#platformEsr();
-    for (let i = 0; i < cand.length; i++) {
-      const t = cand[i];
-      if (this.#areaGate(t, platEsr)) {
-        t.platEsr = platEsr;
-        return t;
-      }
-      this.#blockedNow.push({ bossId: t.bossId, kind: t.kind });
-    }
-    env.log.debug(
-      'boss attack: no target passes area gate (platEsr=%s, candidates=%s [bossId@tiles-from-current-platform]).',
-      String(platEsr),
-      cand
-        .slice(0, 6)
+    return cand[0];
+  }
+
+  /**
+   * 候选全被区域闸拦下时的日志与退避（P1-2）：同一候选集合只报一次 debug（`#toldReject` 去重），
+   *   并抬高本拍睡眠到 `tuning.bossAreaBlockedScanMs`，防 2s 兜底拍在错区态上空转刷屏；
+   *   21535/21521/21529 推送都会 kick，状态一变即醒。
+   * @param {number|null} platEsr 当前平台 esrId
+   * @param {Array} blocked 被区域闸拦下的候选（含 bossId/d）
+   */
+  #noteNoArea(platEsr, blocked) {
+    const key =
+      'no-area|' +
+      String(platEsr) +
+      '|' +
+      blocked
         .map(function (x) {
-          return x.bossId + '@' + (Number.isFinite(x.d) ? x.d.toFixed(1) : '?');
+          return x.bossId;
         })
-        .join('/'),
-    );
-    return null;
+        .sort(function (a, b) {
+          return a - b;
+        })
+        .join(',');
+    if (!this.#toldReject[key]) {
+      this.#toldReject[key] = 1;
+      this.#env.log.debug(
+        'boss attack: no target passes area gate (platEsr=%s, candidates=%s [bossId@tiles-from-current-platform]).',
+        String(platEsr),
+        blocked
+          .slice(0, 6)
+          .map(function (x) {
+            return x.bossId + '@' + (Number.isFinite(x.d) ? x.d.toFixed(1) : '?');
+          })
+          .join('/'),
+      );
+    }
+    const backoff = Number(tuning.bossAreaBlockedScanMs) || tuning.bossScanMs;
+    this.#sleep = Math.max(Number(this.#sleep) || 0, backoff);
   }
 
   /**

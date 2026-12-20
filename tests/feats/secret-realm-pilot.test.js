@@ -607,3 +607,84 @@ test('pickHopTile：pt 为字符串时经 Number 兑底仍可命中候选（防�
   const got = pickHopTile(tiles, { cur, curKey: '100,100', requireFreeSlot: true });
   assert.deepEqual({ x: got.x, y: got.y, pt: got.pt }, { x: 110, y: 100, pt: 173 });
 });
+
+test('P1-1 热区回避 pickResource：有冷候选时剔除 isHot 点，全热 fail-open 选最优', () => {
+  const points = [
+    { x: 2, y: 0, pointType: PAB_RESOURCE, m: { iNum: 10, state: 0, teams: [], esrId: 1 } },
+    { x: 5, y: 0, pointType: PAB_RESOURCE, m: { iNum: 3, state: 0, teams: [], esrId: 1 } },
+  ];
+  const base = { startPoint: { x: 0, y: 0 } };
+  const cold = pickResource(points, {
+    ...base,
+    isHot: (x, y) => x === 2 && y === 0,
+  });
+  assert.deepEqual({ x: cold.x, y: cold.y }, { x: 5, y: 0 }, '热井产量再高也让位给冷候选');
+  const allHot = pickResource(points, { ...base, isHot: () => true });
+  assert.deepEqual({ x: allHot.x, y: allHot.y }, { x: 2, y: 0 }, '全热 fail-open 仍选打分最优');
+});
+
+test('P1-1 热区回避 pickBeast：冷候选优先，全热 fail-open 选最优品质', () => {
+  const points = [
+    { x: 2, y: 0, pointType: PAB_MONSTER, m: { esrId: 1, state: 0, teams: [], callTId: null } },
+    { x: 5, y: 0, pointType: PAB_MONSTER, m: { esrId: 1, state: 0, teams: [], callTId: null } },
+  ];
+  const ctx = {
+    startPoint: { x: 0, y: 0 },
+    qualityFor: (x, y) => (x === 2 && y === 0 ? 5 : 4),
+    isHot: (x, y) => x === 2 && y === 0,
+  };
+  const cold = pickBeast(points, ctx);
+  assert.deepEqual({ x: cold.x, y: cold.y, q: cold.quality }, { x: 5, y: 0, q: 4 });
+  const allHot = pickBeast(points, { ...ctx, isHot: () => true });
+  assert.deepEqual({ x: allHot.x, y: allHot.y, q: allHot.quality }, { x: 2, y: 0, q: 5 });
+});
+
+test('P1-1 热区回避 pickHopTile：逃袭/跳板都先冷后热，全热 fail-open 且不破「严格前进」', () => {
+  const cur = { x: 100, y: 100 };
+  const fleeTiles = [
+    { k: '105,100', x: 105, y: 100, pt: 173, state: 0 },
+    { k: '110,100', x: 110, y: 100, pt: 173, state: 0 },
+  ];
+  const flee = pickHopTile(fleeTiles, {
+    cur,
+    curKey: '100,100',
+    isHot: (k) => k === '105,100',
+  });
+  assert.deepEqual({ x: flee.x, y: flee.y }, { x: 110, y: 100 }, '逃袭冷点优先于更近的热点');
+  const fleeHot = pickHopTile(fleeTiles, {
+    cur,
+    curKey: '100,100',
+    isHot: () => true,
+  });
+  assert.deepEqual({ x: fleeHot.x, y: fleeHot.y }, { x: 105, y: 100 }, '全热 fail-open 选最近');
+
+  const goal = { x: 200, y: 100 };
+  const hopTiles = [
+    { k: '150,100', x: 150, y: 100, pt: 173, state: 0 },
+    { k: '120,100', x: 120, y: 100, pt: 173, state: 0 },
+  ];
+  const hop = pickHopTile(hopTiles, {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: (k) => k === '150,100',
+  });
+  assert.deepEqual({ x: hop.x, y: hop.y }, { x: 120, y: 100 }, '跳板冷点优先于更逼近的热点');
+  const hopHot = pickHopTile(hopTiles, {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: () => true,
+  });
+  assert.deepEqual({ x: hopHot.x, y: hopHot.y }, { x: 150, y: 100 }, '全热 fail-open 选最逼近');
+  const noProgress = pickHopTile([{ k: '90,100', x: 90, y: 100, pt: 174, state: 0 }], {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: () => true,
+  });
+  assert.equal(noProgress, null, '全热 fail-open 仍受严格前进闸约束');
+});

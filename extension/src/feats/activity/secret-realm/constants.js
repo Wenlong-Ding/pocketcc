@@ -812,6 +812,12 @@ export const REJ_NOT_ARRIVED = 'enigma_realm158';
 export const REJ_TAKEN_BY_OTHER = 'enigma_realm161';
 /** @type {string} 异常操作，请再次尝试（服务器抖动的形态；8546 被拒 13 次、重试即过 → **不拉黑**） */
 export const REJ_RETRY = 'enigma_realm162';
+/**
+ * 当前队伍满血，无需治疗（8534 在队伍实际已满血时被拒）。
+ * 良性业务拒绝：**不拉黑道具**（下次掉血还要用），只把陈旧快照作废并短窗跳过重发。
+ * @type {string}
+ */
+export const REJ_HEAL_FULL = 'enigma_realm166';
 /** @type {string} 当前已在该位置，无需行军（正常语义 → 静默处理，**不拉黑**） */
 export const REJ_ALREADY_THERE = 'enigma_realm157';
 /** @type {string} 目标点不能行军 → 该点当日拉黑 */
@@ -1008,8 +1014,19 @@ export const tuning = {
    *   拿陈旧快照决定给哪支军队用道具属于「拿旧数据发写请求」（与拾取的 staleMaxMs 同理）。
    */
   healStaleMs: 6000,
+  /**
+   * 治疗：8534 撞 `enigma_realm166`（队伍满血）后的**短跳过窗**（毫秒）。
+   *   良性拒绝不拉黑道具；窗内不再发 8534（防陈旧快照在 healGapMs 节拍上反复重发被拒道具），
+   *   窗过自然恢复，期间靠 8584 / 21521 新料源刷新伤情。
+   */
+  healFullSkipMs: 5000,
   /** BOSS：状态机重扫间隔（毫秒）。21535/21521 都是 kick 唤醒源，本值只作推送漏拍的兜底 */
   bossScanMs: 2000,
+  /**
+   * BOSS：候选全被区域闸拦下（无本平台可打目标）时的退避拍（毫秒）。
+   *   防 2s 兜底拍在错区态上空转；21535/21521/21529 推送都会 kick，状态一变即醒。
+   */
+  bossAreaBlockedScanMs: 10000,
   /** BOSS：一次 8521 发出后等待 21521 刷新的**确认超时**（毫秒）；小BOSS 一轮 4.3s、大BOSS 一轮 8s */
   marchConfirmMs: 8000,
   /**

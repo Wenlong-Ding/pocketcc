@@ -1104,7 +1104,8 @@ export class PickupEngine {
 
   /**
    * 每条 GET 前的点位复检（按陈旧明细继续发会撞 158「小队尚未抵达」）：
-   *   ① 载荷年龄 ≤ tuning.staleMaxMs；② 该点位未被 158 判死（在 TTL 内）；
+   *   ① 载荷年龄 ≤ tuning.staleMaxMs；② 该点位未被 158 判死（在 TTL 内，
+   *      但队伍已实际到位（③+④ 成立）即解除判死——我方脱战/折返后重新落点，旧 158 不得再拦）；
    *   ③ 队伍在点上：roomBaseInfo.marchState ∈ {ARRIVED, GATHERING}（服务器 158 的客户端近似）；
    *   ④ 坐标级在位：roomBaseInfo.startPoint（缺时退 targetPoint）== 本批 tileKey。
    *      以 21521 载荷为准：ARRIVED 时 sp==tp、MARCHING 时 sp=旧点 tp=目的地；
@@ -1126,13 +1127,6 @@ export class PickupEngine {
       );
       return false;
     }
-    if (tileKey) {
-      const exp = this.#tileDead.get(tileKey);
-      if (exp != null) {
-        if (now < exp) return false;
-        this.#tileDead.delete(tileKey);
-      }
-    }
     const S = env.secret.getNMarchState();
     const pab = env.secret.getPabController();
     const base = pab && pab.roomBaseInfo;
@@ -1146,15 +1140,30 @@ export class PickupEngine {
         return false;
       }
     }
+    let onTile = true;
     if (tileKey && base) {
       const pt = base.startPoint || base.targetPoint;
       const px = Number(pt && pt.x);
       const py = Number(pt && pt.y);
       if (Number.isFinite(px) && Number.isFinite(py) && tileKey !== px + ',' + py) {
         env.log.debug('pickup gate: team at (%d,%d) != tile %s, batch aborted.', px, py, tileKey);
-        return false;
+        onTile = false;
       }
     }
+    if (tileKey) {
+      const exp = this.#tileDead.get(tileKey);
+      if (exp != null) {
+        if (now >= exp) {
+          this.#tileDead.delete(tileKey);
+        } else if (onTile) {
+          this.#tileDead.delete(tileKey);
+          env.log.info('pickup: arrived tile %s, cleared not-arrived pause.', tileKey);
+        } else {
+          return false;
+        }
+      }
+    }
+    if (!onTile) return false;
     return true;
   }
 

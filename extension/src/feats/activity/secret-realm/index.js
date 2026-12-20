@@ -944,12 +944,12 @@ function run(ctx) {
     modCfg.drive.petLevel,
   );
   // 跑前录制提醒（只读提醒，不改任何面板默认值与日志等级定义）：本 feat 的决策依据几乎全在 debug，
-  //   而日志上送/报文录制两个开关缺省都是关——忘开任一 = 这场试验没有离线证据。
+  //   而默认日志等级为 info 且实时上报缺省关闭——忘调任一 = 这场试验没有离线证据。
   //   中文面板名经 %s 代入，属数据不是模板（见 core/log.js 英文例外条款）。
   log.info(
-    'rec reminder: set panel「%s」minLvl=debug and enable「%s」before this match.',
-    '日志上送',
-    '报文录制',
+    'rec reminder: set「%s」=debug and enable「%s」before this match.',
+    '日志等级',
+    '实时上报',
   );
 }
 
@@ -1094,7 +1094,7 @@ reactor.register({
         { value: 'leader', label: '队长模式' },
         { value: 'member', label: '队员模式' },
       ],
-      hint: '队长模式=没队伍时自动建队，并只给清单中勾选的队员审批；队员模式=只申请清单中勾选队长创建的队伍。',
+      hint: '队长模式=没队伍时自动建队，并只给清单中勾选的队员审批；队员模式=只申请清单中勾选队长创建的队伍。清单为空时队长模式照样自己开车（不审批任何人），队员模式不发包。',
     },
     {
       key: 'teamUids',
@@ -1104,7 +1104,7 @@ reactor.register({
       itemCheck: true,
       itemLabel: '玩家',
       max: 10,
-      hint: '同一份清单随模式切换含义：队长模式只审批勾选队员；队员模式只申请勾选队长的队伍。未勾选不会审批或申请。',
+      hint: '同一份清单随模式切换含义：队长模式只审批勾选队员；队员模式只申请勾选队长的队伍。未勾选不会审批或申请。队长模式清单为空=自己开车，自动建队/派兵/出发但不审批任何人。',
     },
     {
       key: 'teamAutoMarch',

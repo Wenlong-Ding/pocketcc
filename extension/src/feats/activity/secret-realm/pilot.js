@@ -450,6 +450,8 @@ export class PilotEngine {
   #exploreSpin = 0;
   /** @type {number} 通道在途闸（`isSecretSending(8521)`）连续为真的起始时刻 */
   #inflightStuckSince = 0;
+  /** @type {number} 服务器 marchState 卡在 MARCHING(1) 且本端无在途单（#toKind 空）的起始时刻（0=未卡） */
+  #ghostMarchSince = 0;
   /** @type {boolean} 21534 存活威胁位 */
   #threat = false;
   /** @type {number} 本次威胁窗最新的 21534 攻击计数（num 增长 = 又挨了一轮，可穿透 evade 节流） */
@@ -2482,6 +2484,8 @@ export class PilotEngine {
     const now = Date.now();
     let best = null;
     let bestD = Infinity;
+    let hotBest = null;
+    let hotD = Infinity;
     this.#tiles.forEach(function (t) {
       if (t.pt !== PAB_RESOURCE && t.pt !== PAB_MONSTER) return;
       if (t.k === curKey || self.#dayBlack.has(t.k)) return;
@@ -2489,16 +2493,22 @@ export class PilotEngine {
       const ma = self.#marched.get(t.k);
       if (cu != null && (cu === -1 || cu > now)) return;
       if (ma != null && ma > now) return;
-      const hot = t.teams > 0 || (self.#viewMarch.size && self.#viewMarch.has(t.k));
-      if (!hot) return;
+      const occupied = t.teams > 0 || (self.#viewMarch.size && self.#viewMarch.has(t.k));
+      if (!occupied) return;
       const d = dist(t.x, t.y, cur.x, cur.y);
       if (!(d > 0)) return;
-      if (d < bestD) {
+      // 热区回避（P1-1）：冷候选优先，全热 fail-open（仍取最近热区点，不停摆）
+      if (self.#warnHot(t.k)) {
+        if (d < hotD) {
+          hotD = d;
+          hotBest = { x: t.x, y: t.y };
+        }
+      } else if (d < bestD) {
         bestD = d;
         best = { x: t.x, y: t.y };
       }
     });
-    return best;
+    return best || hotBest;
   }
 
   /**
@@ -2526,10 +2536,14 @@ export class PilotEngine {
     //   关键相位（lead60/fight）同区 176 平台恒 state=22 → 硬筛不会把机会筛空；anyBest 兜底仅留给
     //   「判区失效」的改版退路。
     //   174 兜底删除：两场实录全程 0 块，属无证据路径。
-    let readyBest = null; // 硬筛集（state==22）内的最优
+    let readyBest = null; // 硬筛集（state==22）内的最优（冷）
     let readyScore = -Infinity;
-    let anyBest = null; // 兜底集（不看 state）的最优
+    let anyBest = null; // 兜底集（不看 state）的最优（冷）
     let anyScore = -Infinity;
+    let hotReadyBest = null; // 热区回落集（全热 fail-open）
+    let hotReadyScore = -Infinity;
+    let hotAnyBest = null;
+    let hotAnyScore = -Infinity;
     this.#tiles.forEach(function (t) {
       if (t.pt !== PAB_BOSS_PLANE) return;
       if (self.#dayBlack.has(t.k)) return;
@@ -2549,16 +2563,28 @@ export class PilotEngine {
       if (esr && t.esrId && t.esrId !== esr) return;
       const d = dist(t.x, t.y, boss.x, boss.y);
       const score = pol >= 2 ? d : -d; // 0/1=近优先，2=远优先（竞品方向位）
-      if (t.state === ST_PLANE_MARCH && score > readyScore) {
-        readyScore = score;
-        readyBest = t;
-      }
-      if (score > anyScore) {
-        anyScore = score;
-        anyBest = t;
+      // 热区回避（P1-1）：冷候选优先（硬筛>兜底），全热 fail-open 回落热区（硬筛>兜底）
+      if (self.#warnHot(t.k)) {
+        if (t.state === ST_PLANE_MARCH && score > hotReadyScore) {
+          hotReadyScore = score;
+          hotReadyBest = t;
+        }
+        if (score > hotAnyScore) {
+          hotAnyScore = score;
+          hotAnyBest = t;
+        }
+      } else {
+        if (t.state === ST_PLANE_MARCH && score > readyScore) {
+          readyScore = score;
+          readyBest = t;
+        }
+        if (score > anyScore) {
+          anyScore = score;
+          anyBest = t;
+        }
       }
     });
-    return readyBest || anyBest;
+    return readyBest || anyBest || hotReadyBest || hotAnyBest;
   }
 
   /**
@@ -2604,14 +2630,18 @@ export class PilotEngine {
   #explorePoint(cur) {
     const step = Number(tuning.driveExploreStep) || 0;
     if (!(step > 0)) return null;
-    for (let i = 0; i < 8; i++) {
-      const sec = (this.#exploreSpin + i) % 8;
-      const x = Math.round(cur.x + Math.cos((sec * Math.PI) / 4) * step);
-      const y = Math.round(cur.y + Math.sin((sec * Math.PI) / 4) * step);
-      if (x < 1 || x > 1023 || y < 1 || y > 1023) continue;
-      const k = tileKey(x, y);
-      if (!k || this.#tiles.has(k) || this.#dayBlack.has(k)) continue;
-      return { x: x, y: y };
+    // 热区回避（P1-1）：pass0 先跳过热区空格；全热/冷扇区无空格时 pass1 回落（fail-open 不停摆）
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < 8; i++) {
+        const sec = (this.#exploreSpin + i) % 8;
+        const x = Math.round(cur.x + Math.cos((sec * Math.PI) / 4) * step);
+        const y = Math.round(cur.y + Math.sin((sec * Math.PI) / 4) * step);
+        if (x < 1 || x > 1023 || y < 1 || y > 1023) continue;
+        const k = tileKey(x, y);
+        if (!k || this.#tiles.has(k) || this.#dayBlack.has(k)) continue;
+        if (pass === 0 && this.#warnHot(k)) continue;
+        return { x: x, y: y };
+      }
     }
     return null;
   }
@@ -2732,6 +2762,9 @@ export class PilotEngine {
     this.#toXY = tileKey(cand.x, cand.y);
     this.#toBoss = bossTarget ? tileKey(bossTarget.x, bossTarget.y) : '';
     this.#toAt = Date.now();
+    // 新单发出：陈旧 WORK 驻留字段不得在到达/超时后复活（到达会重新 #enterWork）；幽灵行军计时清零
+    this.#clearWork();
+    this.#ghostMarchSince = 0;
     // 派过车的点 60s 内不再选：治「到点没拿到→下一拍又选同一点」
     this.#marched.set(this.#toXY, this.#toAt + tuning.driveMarchedTtlMs);
     if (kind === 'shop') this.#shopLastAt = this.#toAt;
@@ -3556,6 +3589,7 @@ export class PilotEngine {
               const r = typeof env.scoutQuality === 'function' ? env.scoutQuality(x, y) : null;
               return Number.isFinite(r) ? Number(r) : null;
             },
+            isHot: (x, y) => this.#warnHot(tileKey(x, y)),
             marches: this.#viewMarchList,
             marchPolicy: Number(tuning.driveMarchPolicy) || 0,
           });
@@ -3616,6 +3650,8 @@ export class PilotEngine {
             nearestNoSausageShop: this.#nearestNoSausageShop(snap.cur),
             // 对我已采完账（问题19）：pickup 回灌「没我得采」的井不再选（与 consumed 防重派不同，此闸防白跑）
             isExhausted: (x, y) => this.#exhausted.has(tileKey(x, y)),
+            // 热区回避（P1-1）：刚被独立战斗证据警告过的井优先避开（全热由选点纯函数 fail-open）
+            isHot: (x, y) => this.#warnHot(tileKey(x, y)),
             // 快照新鲜度惩罚（1115 问题2）：瓦片上次更新越旧扣分越多，优先近期视口井；
             //   逐瓦片读 #tiles.at（10018 push 可刷单瓦片，比整刀共享的 #viewPointsAt 更有区分度）
             nowMs: now,
@@ -3924,14 +3960,10 @@ export class PilotEngine {
       //   HOLD 驻留（硬刚档常态）不进 WORK、workPt=0，用 #holdPt 锁存兼顾。
       if (isBossish(this.#workPt) || isBossish(this.#holdPt)) this.#returnPending = true;
       this.#clearTo();
-      this.#workMode = '';
-      this.#workDeadline = 0;
-      this.#workUntil = 0;
-      this.#captainDone = false;
-      this.#mateUntil = 0;
+      this.#clearWork();
       this.#workPt = 0;
       this.#holdPt = 0;
-      this.#shopGiveUp = false;
+      this.#ghostMarchSince = 0;
       this.#cooldownUntil = 0;
     }
     this.#reviveSeen = reviveNum;
@@ -4256,13 +4288,8 @@ export class PilotEngine {
           this.#toKind,
         );
         this.#clearTo();
-        this.#workMode = '';
-        this.#workUntil = 0;
-        this.#workDeadline = 0;
-        this.#captainDone = false;
-        this.#mateUntil = 0;
+        this.#clearWork();
         this.#workPt = 0;
-        this.#shopGiveUp = false;
         this.#heartbeat(now);
         return 0;
       }
@@ -4275,6 +4302,9 @@ export class PilotEngine {
         );
         this.#consume(this.#toXY);
         this.#clearTo();
+        // 陈旧 WORK 字段一并清：在途期间被跳过的旧驻留态不得在超时后复活（曾致空点 res_ceiling 误报）
+        this.#clearWork();
+        this.#workPt = 0;
         this.#heartbeat(now);
         return tuning.driveScanMs;
       }
@@ -4320,12 +4350,7 @@ export class PilotEngine {
         if (stay) this.#cooldownUntil = now + stay;
       }
       this.#toXY = '';
-      this.#workMode = '';
-      this.#workDeadline = 0;
-      this.#workUntil = 0;
-      this.#captainDone = false;
-      this.#mateUntil = 0;
-      this.#shopGiveUp = false;
+      this.#clearWork();
       // BOSS 相关点（176/177/178）驻留满**不记消费**：攻打未完时走人等于把平台弃在战斗中，
       //   且它们不靠消费账防重派（下一拍由 #bossWindow 决定去留，窗口散了自然落下去巡航）。
       let bossPoint = false;
@@ -4352,6 +4377,32 @@ export class PilotEngine {
     if (!moored) {
       this.#lastBranch = 'not-moored';
       this.#gateState('notarrived', true, 'marchState=' + base.marchState);
+      // P0-1 幽灵行军自愈：服务器 marchState 卡在 MARCHING(1) 而本端无在途单（#toKind 空）——前一笔 8521
+      //   被拒/应答丢失后服务器状态没翻回，后续所有派发都被 not-moored 闸拦死。持续 driveMarchTimeoutMs 后
+      //   绕过闸发一笔探测 8521 把状态机踢回；期间状态恢复则计时自然清零。
+      const msNow = Number(base.marchState);
+      const marching = S && S.MARCHING != null ? Number(S.MARCHING) : 1;
+      if (msNow === marching && !this.#toKind && tuning.driveMarchTimeoutMs > 0) {
+        if (!this.#ghostMarchSince) this.#ghostMarchSince = now;
+        const stuck = now - this.#ghostMarchSince;
+        if (stuck >= tuning.driveMarchTimeoutMs) {
+          env.log.warn(
+            'pilot: marchState=%d stuck %ds without an in-flight order (suspected ghost march), bypass gate and send one probe packet to self-heal. reason=ghost_march_probe',
+            msNow,
+            Math.round(stuck / 1000),
+          );
+          this.#ghostMarchSince = 0;
+          // 探测包目标走窄筛唯一选点路（快照不可用时只剩探索落点）——只为踢回状态机，不挑丰景
+          const probe =
+            this.#objective('resource', undefined, { snap: { cur: cur, curKey: curKey } }) ||
+            this.#explorePoint(cur);
+          this.#dispatch('cruise', probe, true);
+          this.#heartbeat(now);
+          return this.#sleepAfterDispatch();
+        }
+      } else {
+        this.#ghostMarchSince = 0;
+      }
       // B5 冷启动死区：未泊靠时每拍在上方早退，走不到 #autoLeader 的 #awaitView——若此时 #tiles 为空
       //   （开局尚无任何 push），就会「无候选→hold→直到手动发车喂进 push」长期趴窝。护栏：仅 #tiles 空且未
       //   viewOff 时以自身为中心主动补一刃 901（#awaitView 自带新鲜闸与 driveViewOffAfter 降级），填充 #tiles。
@@ -4360,6 +4411,7 @@ export class PilotEngine {
       return tuning.driveScanMs;
     }
     this.#gateState('notarrived', false, '');
+    this.#ghostMarchSince = 0;
     if (this.#captureBusy()) {
       this.#lastBranch = 'capture';
       this.#note(
@@ -4572,6 +4624,10 @@ export class PilotEngine {
       isBlack: function (k) {
         return self.#dayBlack.has(k);
       },
+      // 热区回避（P1-1）：刚被攻击过的落点优先避开（全热由 pickHopTile fail-open）
+      isHot: function (k) {
+        return self.#warnHot(k);
+      },
     });
   }
 
@@ -4598,6 +4654,10 @@ export class PilotEngine {
       noMonster: !(Number((this.#env.cfg().drive || {}).petLevel) > 0),
       isBlack: function (k) {
         return self.#dayBlack.has(k);
+      },
+      // 热区回避（P1-1）：刚被攻击过的跳板优先避开（全热由 pickHopTile fail-open）
+      isHot: function (k) {
+        return self.#warnHot(k);
       },
     });
   }
@@ -4681,6 +4741,7 @@ export class PilotEngine {
     this.#idleSince = 0;
     this.#exploreSpin = 0;
     this.#inflightStuckSince = 0;
+    this.#ghostMarchSince = 0;
     // 威胁伴生位显式配对复位：防旧威胁窗的扎营位残留使新场首次威胁不再避让
     this.#threat = false;
     this.#threatEvaded = false;
@@ -4717,12 +4778,7 @@ export class PilotEngine {
     // TO/WORK 相位：旧场在途/驻留对新场无意义，一并清（#workPt 由 #enterWork 重新锁存）
     this.#clearTo();
     this.#marchTimeouts = 0;
-    this.#workMode = '';
-    this.#workUntil = 0;
-    this.#workDeadline = 0;
-    this.#captainDone = false;
-    this.#mateUntil = 0;
-    this.#shopGiveUp = false;
+    this.#clearWork();
     this.#told = {};
   }
 
@@ -4733,6 +4789,19 @@ export class PilotEngine {
     this.#toXY = '';
     this.#toBoss = '';
     this.#toAt = 0;
+  }
+
+  /**
+   * 清除 WORK 相位字段（发车/超时/改道/换场共用：陈旧驻留不得在后续拍复活）。
+   *   不含 #workPt——它是 BOSS 域败后回攻补记的粘滞点型锁存（见 #enterWork 注释），由各调用点自行处置。
+   */
+  #clearWork() {
+    this.#workMode = '';
+    this.#workUntil = 0;
+    this.#workDeadline = 0;
+    this.#captainDone = false;
+    this.#mateUntil = 0;
+    this.#shopGiveUp = false;
   }
 
   /**
@@ -5155,6 +5224,7 @@ export class PilotEngine {
           ? Math.max(0, this.#shopLastAt + (Number(tuning.driveShopIntervalMs) || 0) - now)
           : 0,
         inflightStuckSinceAgoMs: this.#inflightStuckSince ? now - this.#inflightStuckSince : 0,
+        ghostMarchSinceAgoMs: this.#ghostMarchSince ? now - this.#ghostMarchSince : 0,
         // 四-4：本场行军超时兜底计数（观察次通道抖动是否集中引发 no-resp）
         marchTimeouts: this.#marchTimeouts,
         marchIn: this.#viewMarch.size,

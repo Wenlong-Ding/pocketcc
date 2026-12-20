@@ -41,6 +41,8 @@
  * 拒绝码处置（sendSecret 已把 `pbAckV2.header.d` 归一成 Ret.reason，feat 侧不摸 raw）：
  *   - enigma_realm162「异常操作，请再次尝试」= 服务器抖动形态（重试即过）
  *     → 该 itemId 允许**一次**重试，不拉黑；
+ *   - enigma_realm166「当前队伍满血，无需治疗」= 良性拒绝（快照陈旧/刚被别的治疗补满）
+ *     → **不拉黑道具**：作废快照并短窗跳过 8534（tuning.healFullSkipMs），窗过自然恢复；
  *   - 其它任何拒绝（道具不可用/服务器限制）→ 该 itemId 会话内拉黑：游戏侧只有 `getItemNumById>0` 才给按钮，
  *     「有货却被拒」不是靠重试能解的，逐拍重发只会刷同一批失败包（与拾取侧「被拒目标拉黑」同范式）。
  *
@@ -55,6 +57,7 @@ import {
   ITEM_BANDAGE,
   ITEM_MEDKIT,
   REJ_RETRY,
+  REJ_HEAL_FULL,
   CODE_NOT_SENT,
   tuning,
 } from './constants.js';
@@ -136,6 +139,10 @@ export class HealEngine {
   #rejected = {};
   /** @type {Object<string,1>} 已用过一次重试的道具 id（162 只给一次机会） */
   #retried = {};
+  /** @type {Object<string,1>} 已就「队伍满血拒绝(166)」打过 info 的道具 id（同类后续降 debug，防刷屏） */
+  #toldFull = {};
+  /** @type {number} 166 满血拒绝后的短跳过窗截止（毫秒）：窗内不再发 8534，防陈旧快照反复重发被拒道具 */
+  #fullSkipUntil = 0;
   /** @type {Object<string,1>} 已就「背包里没有该道具」打过 info 的 id（换一次余量才重新提示一次，防刷屏） */
   #toldEmpty = {};
   /** @type {GateStateLog} 静默睡过出口的门控边沿日志（不参与判定） */
@@ -365,6 +372,10 @@ export class HealEngine {
    * @returns {boolean} true=这次真发出了一个治疗包
    */
   #healOne() {
+    if (Date.now() < this.#fullSkipUntil) {
+      this.#idleWhy = 'full-hp rejection skip window';
+      return false;
+    }
     const army = this.#pickWounded();
     if (!army) {
       this.#idleWhy =
@@ -391,7 +402,8 @@ export class HealEngine {
 
   /**
    * 发一件治疗道具（`8534 {info:{itemId,itemCount:1}, marchId}`；marchId 是 8584 应答里的 Int64 对象本体）。
-   * 失败分三档：未真正发出（不拉黑、下拍重试）/ enigma_realm162 抖动（给**一次**重试）/ 其余一律本会话拉黑该道具。
+   * 失败分四档：未真正发出（不拉黑、下拍重试）/ enigma_realm162 抖动（给**一次**重试）/
+   *   enigma_realm166 队伍满血（良性：不拉黑，作废快照并短窗跳过）/ 其余一律本会话拉黑该道具。
    * @param {object} army 军队快照条目 {idx,armyPower,maxArmyPower,marchId}
    * @param {number} itemId 道具 id
    */
@@ -419,6 +431,29 @@ export class HealEngine {
           this.#sendUse(army, itemId);
           return;
         }
+        if (rej === REJ_HEAL_FULL) {
+          // 良性拒绝：队伍实际已满血（快照陈旧）→ 不拉黑道具，作废快照并短窗跳过 8534 重发
+          const skip = Number(tuning.healFullSkipMs) || 0;
+          this.#fullSkipUntil = Date.now() + skip;
+          this.#snap = null;
+          if (!this.#toldFull[itemId]) {
+            this.#toldFull[itemId] = 1;
+            env.log.info(
+              'heal: item %d rejected (%s), team already full hp, skip %dms without blacklist.',
+              itemId,
+              rej,
+              skip,
+            );
+          } else {
+            env.log.debug(
+              'heal: item %d rejected (%s) again, team full hp, skip %dms.',
+              itemId,
+              rej,
+              skip,
+            );
+          }
+          return;
+        }
         this.#rejected[itemId] = 1;
         env.log.info(
           'heal: item %d rejected (%s), dropped this session.',
@@ -440,6 +475,8 @@ export class HealEngine {
     this.#usedAt = 0;
     this.#rejected = {};
     this.#retried = {};
+    this.#toldFull = {};
+    this.#fullSkipUntil = 0;
     this.#toldEmpty = {};
     this.#gates.reset();
     this.#idleWhy = '';

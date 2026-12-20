@@ -16,6 +16,7 @@ import {
   PUSH_RESOURCE_CHANGE,
   PAB_DROP,
   PAB_RESOURCE,
+  REJ_NOT_ARRIVED,
   TABLE_RSS_STATION,
   tuning,
 } from '../../extension/src/feats/activity/secret-realm/constants.js';
@@ -28,6 +29,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 function makeHarness(over = {}) {
   const sent = [];
+  const logs = [];
+  const fmt = (...a) => {
+    let i = 1;
+    return String(a[0]).replace(/%[sd]/g, () => String(a[i++]));
+  };
   const state = {
     items: over.items || {},
     bossList: over.bossList || [],
@@ -54,7 +60,11 @@ function makeHarness(over = {}) {
         table === TABLE_RSS_STATION ? stationRows[String(id)] || null : null,
       text: (k) => k,
     },
-    log: { info() {}, debug() {}, warn() {} },
+    log: {
+      info: (...a) => logs.push(fmt(...a)),
+      debug: (...a) => logs.push(fmt(...a)),
+      warn: (...a) => logs.push(fmt(...a)),
+    },
     secret: {
       getPabController: () => ({
         roomBaseInfo: state.base,
@@ -82,7 +92,7 @@ function makeHarness(over = {}) {
   };
   const engine = new PickupEngine(env);
   engine.start(ctx);
-  return { engine, sent, subs, state };
+  return { engine, env, sent, logs, subs, state };
 }
 
 test('§9.2（订正）竞品约束1已移除：晶块背包 13000 超旧保底 12000 仍默认采，香肠照拾（未登记行=默认采）', async () => {
@@ -213,5 +223,57 @@ test('§9.3 到点自愈：21529 到 173 → 延迟复核后自补一发 8526；
     sent.filter((s) => s.cmd === CMD_RESOURCE_INFO).length,
     1,
     'selfFetchTtlMs 静默窗内不重发',
+  );
+});
+
+test('§9.3 自我恢复：158 判死点位后，队伍实际到点即解除暂停（self-8526 + 后续 8527 放行）', async () => {
+  const h = makeHarness({
+    items: {},
+    base: { pointType: PAB_RESOURCE },
+    stationRows: { 1001: { item: 41010 } },
+  });
+  const orig = h.env.secret.sendSecret;
+  let rejectFirst = true;
+  h.env.secret.sendSecret = (cmd, data) => {
+    if (cmd !== CMD_RESOURCE_GET) return orig(cmd, data);
+    h.sent.push({ cmd, data });
+    if (rejectFirst) {
+      rejectFirst = false;
+      return Promise.resolve({ ok: false, code: 161, reason: REJ_NOT_ARRIVED });
+    }
+    return Promise.resolve({ ok: true, code: 0 });
+  };
+  const body = {
+    x: 10,
+    y: 20,
+    bagInfo: [{ dropId: 'dA', specId: 1001, uid: null }],
+    buffInfo: [],
+    bagGetNum: 0,
+    buffGetNum: 0,
+  };
+  h.subs.get(PUSH_RESOURCE_CHANGE)({ data: body, status: 0 });
+  await sleep(tuning.pickupDebounceMs + 900);
+  assert.equal(h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET).length, 1, '首轮应发 1 发 8527');
+  assert.ok(
+    h.logs.some((s) => s.includes('rejected not-arrived') && s.includes(REJ_NOT_ARRIVED)),
+    '158 应记 info 并判死点位',
+  );
+  // 判死窗内到点：队伍实际站在 (10,20) 上 → #tileGate 解除暂停，self-8526 放行
+  h.subs.get(PUSH_TEAM_ARRIVE)({});
+  await sleep(tuning.pickupDebounceMs * 2 + 100);
+  const infos = h.sent.filter((s) => s.cmd === CMD_RESOURCE_INFO);
+  assert.equal(infos.length, 1, '到点应解除 158 判死并补拉 8526');
+  assert.deepEqual(infos[0].data, { x: 10, y: 20 });
+  assert.ok(
+    h.logs.some((s) => s.includes('cleared not-arrived pause')),
+    '解除暂停应留 info 痕',
+  );
+  // 解除后同点位再推同一条目：8527 放行（未被 158 判死拦住）
+  h.subs.get(PUSH_RESOURCE_CHANGE)({ data: body, status: 0 });
+  await sleep(tuning.pickupDebounceMs + 900);
+  assert.equal(
+    h.sent.filter((s) => s.cmd === CMD_RESOURCE_GET).length,
+    2,
+    '判死解除后同点位 8527 应重新放行',
   );
 });

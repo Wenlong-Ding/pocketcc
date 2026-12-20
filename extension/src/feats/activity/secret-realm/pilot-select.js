@@ -91,6 +91,7 @@ export function resourceCost(p, ctx) {
  *   firstUnrewardedBoss?:{x:number,y:number}|null, nearestNoSausageShop?:{x:number,y:number}|null,
  *   hopMaxDist?:number, preferStrong?:boolean, roundTier?:(esrId:number)=>number,
  *   isExhausted?:(x:number,y:number)=>boolean,
+ *   isHot?:(x:number,y:number)=>boolean,
  *   nowMs?:number, tileAt?:(x:number,y:number)=>number, staleScorePerSec?:number
  * }} ctx
  * @returns {{x:number,y:number,pointType:number,m:object,score:number}|null} 最佳井，无则 null
@@ -143,23 +144,28 @@ export function pickResource(points, ctx) {
     });
   }
   if (!cands.length) return null;
-  let goal = cands[0];
-  for (const c of cands) if (c.score > goal.score) goal = c;
+  // 热区回避（P1-1）：刚被独立战斗证据警告过的点（isHot）在存在冷候选时整体剔除；
+  //   全候选皆热 → fail-open 用全量（宁可回热区也不停摆，热账本 TTL 过后自然冷却）。
+  const isHot = ctx.isHot || null;
+  const cold = isHot ? cands.filter((c) => !isHot(c.x, c.y)) : cands;
+  const pool = cold.length ? cold : cands;
+  let goal = pool[0];
+  for (const c of pool) if (c.score > goal.score) goal = c;
   // 强区优先（需求 2）：preferStrong 且候选里存在「更高档位（tier=maxTier>0=强异能区）」时，goal 收敛到该最高档位打分最优的；
   //   只微区开放时全候选同档 → goal 等价打分最优（无误牵引）。移动仍由 resolveHop 逐跳逼近。
   if (preferStrong) {
     let maxTier = 0;
-    for (const c of cands) if (c.tier > maxTier) maxTier = c.tier;
+    for (const c of pool) if (c.tier > maxTier) maxTier = c.tier;
     if (maxTier > 0) {
       let sg = null;
-      for (const c of cands) {
+      for (const c of pool) {
         if (c.tier !== maxTier) continue;
         if (!sg || c.score > sg.score) sg = c;
       }
       if (sg) goal = sg;
     }
   }
-  return resolveHop(cands, goal, hopMaxDist);
+  return resolveHop(pool, goal, hopMaxDist);
 }
 
 /**
@@ -204,7 +210,8 @@ export function resolveHop(cands, goal, hopMaxDist) {
  * @param {{
  *   startPoint:{x:number,y:number}, minQuality?:number, maxDist?:number,
  *   isRoundOpen:(esrId:number)=>boolean, myTeamIdNum?:number|null,
- *   qualityFor:(x:number,y:number)=>number|null, marches?:Array, marchPolicy?:number
+ *   qualityFor:(x:number,y:number)=>number|null, marches?:Array, marchPolicy?:number,
+ *   isHot?:(x:number,y:number)=>boolean
  * }} ctx
  * @returns {{x:number,y:number,pointType:number,m:object,quality:number}|null}
  */
@@ -214,7 +221,13 @@ export function pickBeast(points, ctx) {
   const policy = ctx.marchPolicy || 0;
   const isRoundOpen = ctx.isRoundOpen || (() => true);
   const qualityFor = ctx.qualityFor || (() => null);
+  const isHot = ctx.isHot || null;
   let best = null;
+  let bestQ = -Infinity;
+  let bestD = Infinity;
+  let hotBest = null;
+  let hotQ = -Infinity;
+  let hotD = Infinity;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     if (!p || Number(p.pointType) !== PAB_MONSTER) continue; // 类型：172（非 163；Number 兜字符串 pointType）
@@ -229,17 +242,20 @@ export function pickBeast(points, ctx) {
     if (!(quality >= minQuality)) continue;
     const dd = dist(p.x, p.y, (ctx.startPoint || {}).x, (ctx.startPoint || {}).y);
     if (!(dd > 0 && dd <= maxDist)) continue;
-    // 排序：quality desc, dist asc
-    if (
-      !best ||
-      quality > best.quality ||
-      (quality === best.quality &&
-        dd < dist(best.x, best.y, (ctx.startPoint || {}).x, (ctx.startPoint || {}).y))
-    ) {
+    // 排序：quality desc, dist asc。热区回避：冷候选优先，全热 fail-open（回退热区最优）。
+    if (isHot && isHot(p.x, p.y)) {
+      if (quality > hotQ || (quality === hotQ && dd < hotD)) {
+        hotQ = quality;
+        hotD = dd;
+        hotBest = { x: p.x, y: p.y, pointType: p.pointType, m, quality };
+      }
+    } else if (quality > bestQ || (quality === bestQ && dd < bestD)) {
+      bestQ = quality;
+      bestD = dd;
       best = { x: p.x, y: p.y, pointType: p.pointType, m, quality };
     }
   }
-  return best;
+  return best || hotBest;
 }
 
 // ─────────── 阶段网关（§4，竞品 exitStage/shopStage/beastStage）───────────
@@ -329,7 +345,7 @@ export function pickShop(shops, ctx) {
  *   安全过滤沿用：排除当前点 / 当日拉黑 / 正被 PVP(state 11/12) / 已交战；requireFreeSlot 时再排除**任何驻军**；
  *   noMonster（面板「不打野」总闸关）时再排除 172——踏上即自动 PVE，不能当「只走过去」的落脚位（问题4/5/8/10/12）。
  * @param {Array<{k:string,x:number,y:number,pt:number,state:number,isFight?:boolean,teams?:number}>} tiles 候选点数组
- * @param {{cur:{x:number,y:number},curKey:string,goal?:{x:number,y:number}|null,hopMaxD?:number,isBlack?:(k:string)=>boolean,requireFreeSlot?:boolean,noMonster?:boolean}} ctx
+ * @param {{cur:{x:number,y:number},curKey:string,goal?:{x:number,y:number}|null,hopMaxD?:number,isBlack?:(k:string)=>boolean,isHot?:(k:string)=>boolean,requireFreeSlot?:boolean,noMonster?:boolean}} ctx
  * @returns {{x:number,y:number,pt:number}|null}
  */
 export function pickHopTile(tiles, ctx) {
@@ -338,6 +354,7 @@ export function pickHopTile(tiles, ctx) {
   const curKey = ctx.curKey;
   const goal = ctx.goal || null;
   const isBlack = ctx.isBlack || null;
+  const isHot = ctx.isHot || null;
   const requireFreeSlot = ctx.requireFreeSlot === true;
   const hmax = Number.isFinite(ctx.hopMaxD) && ctx.hopMaxD > 0 ? ctx.hopMaxD : Infinity;
   // 跳板档（有 goal）：当前点到 goal 的距离，作为「必须严格前进」闸——只接受比此处更逼近 goal 的落脚点。
@@ -345,6 +362,9 @@ export function pickHopTile(tiles, ctx) {
   let best = null;
   let bestAp = Infinity;
   let bestD = Infinity;
+  let hotBest = null;
+  let hotAp = Infinity;
+  let hotD = Infinity;
   for (const t of tiles) {
     const tpt = Number(t.pt);
     if (tpt !== PAB_TENT && tpt !== PAB_COMMON_PLANE && tpt !== PAB_RESOURCE && tpt !== PAB_MONSTER)
@@ -359,11 +379,18 @@ export function pickHopTile(tiles, ctx) {
     if (!(d0 > 0 && d0 <= hmax)) continue;
     const ap = goal ? dist(t.x, t.y, goal.x, goal.y) : d0;
     if (goal && !(ap < apCur)) continue; // 跳板档：不前进（含等距/更远）就不挪，杜绝 A↔B 往复
-    if (ap < bestAp || (ap === bestAp && d0 < bestD)) {
+    // 热区回避：冷候选优先，全热 fail-open（仍守上述所有闸门）
+    if (isHot && isHot(t.k)) {
+      if (ap < hotAp || (ap === hotAp && d0 < hotD)) {
+        hotAp = ap;
+        hotD = d0;
+        hotBest = { x: t.x, y: t.y, pt: tpt };
+      }
+    } else if (ap < bestAp || (ap === bestAp && d0 < bestD)) {
       bestAp = ap;
       bestD = d0;
       best = { x: t.x, y: t.y, pt: tpt };
     }
   }
-  return best;
+  return best || hotBest;
 }
