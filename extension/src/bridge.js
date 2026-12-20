@@ -151,39 +151,6 @@ import { isAllowedStorageKey } from './core/storage-policy.js';
       return;
     }
 
-    // 面板日志导出落盘转发：MAIN(面板日志区) → bridge → background 代发 POST /export-log（落 dashcam/store）。
-    // 需要回执：UI 等成功后才移除已导出日志行，失败则保留日志不丢数据。
-    if (msg.op === 'dashcam-log-export') {
-      const { id } = msg;
-      const reply = (result, error) =>
-        window.postMessage({ __ns: NS, dir: 'bridge->main', id, result, error }, '*');
-      if (contextDead) {
-        reply(undefined, 'extension context invalidated');
-        return;
-      }
-      try {
-        chrome.runtime.sendMessage(
-          {
-            type: 'dashcam-log-export',
-            port: msg.port,
-            name: msg.name,
-            ndjson: msg.ndjson,
-          },
-          (resp) => {
-            const le = chrome.runtime.lastError;
-            if (le) reply(undefined, String(le.message || le));
-            else if (resp && resp.ok === false)
-              reply(undefined, String(resp.err || 'export failed'));
-            else reply(resp && resp.data ? resp.data : undefined);
-          },
-        );
-      } catch (e) {
-        if (isContextGone(e)) contextDead = true;
-        reply(undefined, String((e && e.message) || e));
-      }
-      return;
-    }
-
     // 升级通道：壳取待执行文本、远程体与面板发命令，都转交 background 状态机（它才是唯一出网口）。
     if (msg.op === 'update-bundle' || msg.op === 'update-cmd') {
       relayUpdate(msg);

@@ -49,14 +49,13 @@ npm run rec        # 等价 node cli.js，跑下文「离线分析 CLI」（不�
         → POST /log
 ```
 
-扩展侧经 background service worker 代发 HTTP，以绕开游戏页的 CSP / 混合内容限制（扩展自带 `host_permissions: http://127.0.0.1/*`）。面板「系统设置」里「报文录制」与「日志上送」是**两个独立开关**（不同存储键、不同端点、关一个不影响另一个），默认端点即 `/ingest` 与 `/log`。日志上送热路径极薄（一次判空+push，序列化/网络全部延迟到 flush），长期开着不拖慢游戏页。
+扩展侧经 background service worker 代发 HTTP，以绕开游戏页的 CSP / 混合内容限制（扩展自带 `host_permissions: http://127.0.0.1/*`）。面板「系统设置 → 运行日志」卡头启用 checkbox（`dashcam.enabled`）统一驱动日志上送与报文录制；两者仍走两个独立端点 `/log` 与 `/ingest`，各自缓冲、互不影响，默认端点即 `/ingest` 与 `/log`。日志上送热路径极薄（一次判空+push，序列化/网络全部延迟到 flush），长期开着不拖慢游戏页。
 
 ## 路由
 
 - `GET /`（`/health` 同义）— 健康检查，返回 `{ service, out, port, activeSessions }`，可在浏览器直接打开验证服务在跑。
 - `POST /ingest` — 请求头 `x-session` / `x-uid` / `x-start` / `x-note`（percent 编码；`sanitizeNote` 去路径与控制字符后**截 40 字**）/ `x-done`，body 为 NDJSON（每行一条报文）。
 - `POST /log` — 请求头 `x-uid`（决定落盘目录，缺省归 `anon`）；`x-run` 由扩展上送但**服务端当前不消费**（仅在 CORS 白名单与函数签名里保留，为将来按 run 分段留位），body 为 NDJSON（每行一条日志 `{ts,lvl,mod,msg,n}`）。
-- `POST /export-log` — 面板运行日志导出 NDJSON 直写 `store/` 根目录：请求头 `x-name`（文件名如 `pocketcc-log-<uid>-YYYYMMDD-HHmmss.ndjson`，percent 编码，服务端净化防穿越并强制 `.ndjson` 后缀，同名自动追加 `-1/-2…`），body 为 NDJSON 文本；返回 `{ ok, file, out, bytes }`。
 
 ## 报文命名规范
 
@@ -219,9 +218,10 @@ Get-Content store/rec/*/*.ndjson | ForEach-Object { ($_ | ConvertFrom-Json).cmd 
 
 ## 安全
 
-仅监听 `127.0.0.1`；uid / session 名经 `sanitize`（去非 `[\w.\-]`、强制剥离 `..`）防目录穿越，note 经 `sanitizeNote`（允许中文，仅去路径/控制字符）；单批 body 上限 32MB。进程退出时 `SIGINT`/`SIGTERM` 触发 shutdown 收尾全部活跃会话。
+仅监听 `127.0.0.1`；HTTP 服务只接受 loopback `Host` 且 `Origin` 必须是 `chrome-extension://`（或无 Origin 的本机进程），
+其他来源返回 403 且不落盘、不回 CORS 通配符；uid / session 名经 `sanitize`（去非 `[\w.\-]`、强制剥离 `..`）防目录穿越，note 经 `sanitizeNote`（允许中文，仅去路径/控制字符）；单批 body 上限 32MB。进程退出时 `SIGINT`/`SIGTERM` 触发 shutdown 收尾全部活跃会话。
 
-接收端在落盘前也会跑一次同样的脱敏（`server.js` 引入 `core/redact.js`），因此旧版扩展即使自身还没带脱敏，只要接收端已升级，新写入文件也不会留明文 token。
+接收端在落盘前也会跑一次同样的脱敏（`server.js` 引入 `core/redact.js`，覆盖 `/ingest` 与 `/log`），因此旧版扩展即使自身还没带脱敏，只要接收端已升级，新写入文件也不会留明文 token。
 
 扩展侧的上送端点已收口为「端口可配、主机不可配」：面板只填 `127.0.0.1` 的端口（默认 7391），bridge 只转端口，background 用 `http://127.0.0.1:<port>/ingest|log` 拼死目标。旧版配置里的 `ingestUrl`/`logUrl` 仅用于提取 loopback 端口，外部主机会被丢弃回落默认端口。
 

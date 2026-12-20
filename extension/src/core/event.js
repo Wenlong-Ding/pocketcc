@@ -1,9 +1,8 @@
 /**
  * pocketcc.event
  * 游戏 EventCenter（cc.EventTarget 单例，EventCenter 导出为 EVENT）的薄封装：
- * 订阅按需挂（不常驻包 EVENT.on）；每个订阅包一层只做异常隔离的 wrapper（回调抛错不打断游戏侧其余监听）；
- * 日志才包 EVENT.emit，且只在“事件日志”开启期间存在，关闭即摘。
- * 口径参照 net.js：单点 hook、先跑原函数再打印、只当最外层还是自己时才还原。
+ * 订阅按需挂（不常驻包 EVENT.on）；每个订阅包一层只做异常隔离的 wrapper（回调抛错不打断游戏侧其余监听）。
+ * 不挂全局 hook，只在有人订阅时调用 EVENT.on、退订时配对 EVENT.off。
  *
  * 生命周期约定（feat 侧）：
  *   feat 订阅一律走 ctx.on.event(name, fn)（reactor 注入，自动登记到 entry.triggers），
@@ -41,61 +40,13 @@ export let eventApi = null;
   /** @type {Map<string, Map<Function, Function>>} name -> Map<fn, wrapper> */
   var subs = new Map();
 
-  // ── 事件日志 hook（net.js 同款口径）：只在 logEnabled 期间包上 EVENT.emit，关闭即摘 ──
-  /** @type {Function|null} 原 emit（实例自有属性或原型方法） */
-  var emitOrig = null;
-  /** @type {Function|null} 我们的 emit 包装 */
-  var emitMine = null;
-  /** @type {boolean} EVENT 实例原本是否有自有 emit（决定还原用赋值还是 delete） */
-  var emitOwn = false;
-  /** @type {boolean} emit 当前是否已被包装 */
-  var emitHooked = false;
-
-  /** @type {boolean} 事件日志总开关 */
-  var logEnabled = false;
-  /** @type {Object<string,string>|null} 事件值 -> EventId 常量名 反查表（日志开启时建；EventId 名与值可能不同） */
-  var names = null;
-  /** @type {boolean} 名表是否已建 */
-  var namesBuilt = false;
-
   /** 对外接口面，挂到 window.pocketcc.event */
   var api = {
     install: install,
     uninstall: uninstall,
     on: on,
     off: off,
-    setLog: setLog,
   };
-
-  // ── EventId 反查表（值 -> 常量名），口径同 net.js 的 scanConsts，但事件值是字符串 ──
-  /**
-   * 扫描 EventId 建 事件值→常量名 反查表，结果缓存在 names
-   * @returns {number} 表条目数
-   */
-  function buildNames() {
-    var into = {},
-      n = 0,
-      ex = game.get('EventId');
-    ex = ex && ex.EventId;
-    if (ex && typeof ex === 'object') {
-      for (var k in ex) {
-        if (!Object.prototype.hasOwnProperty.call(ex, k)) continue;
-        var v = ex[k];
-        if (typeof v === 'string') {
-          if (into[v] === undefined) {
-            into[v] = k;
-            n++;
-          }
-        }
-      }
-    } else {
-      log.warn('EventId module is missing, name table unavailable.');
-    }
-    names = into;
-    namesBuilt = true;
-    log.debug('event name table built. entries=%d', n);
-    return n;
-  }
 
   /**
    * 生成登记到游戏上的保护包装：只做一件事——调原回调；异常吞掉只记 warn，
@@ -112,53 +63,6 @@ export let eventApi = null;
         log.warn('callback %s threw', name, err);
       }
     };
-  }
-
-  /**
-   * 单点包 EVENT.emit（实例属性遮蔽原型方法，同 net.js 的 wrapSend 口径，可对称还原）。
-   * 只在日志开启期间存在；关闭后 hot path 回到无包装原样。wrapper 只读不干预派发。
-   * @returns {boolean} 挂钩成功（EVENT.emit 缺失时 false）
-   */
-  function hookEmit() {
-    if (emitHooked) return true;
-    var proto = Object.getPrototypeOf(EVENT);
-    emitOwn = Object.prototype.hasOwnProperty.call(EVENT, 'emit');
-    emitOrig = emitOwn ? EVENT.emit : proto && proto.emit;
-    if (typeof emitOrig !== 'function') {
-      log.warn('EVENT.emit is missing, event log unavailable.');
-      return false;
-    }
-    emitMine = function (name) {
-      // 先让游戏自己的派发跑完（同 net 的 recvMine），再打印；任何日志异常都吞掉
-      var ret = emitOrig.apply(this, arguments);
-      if (logEnabled && typeof name === 'string') {
-        try {
-          log.info(
-            'push %s',
-            (names && names[name]) || name,
-            ...Array.prototype.slice.call(arguments, 1),
-          );
-        } catch (err) {
-          log.warn('log event %s occur error!', name, err);
-        }
-      }
-      return ret;
-    };
-    EVENT.emit = emitMine;
-    emitHooked = true;
-    return true;
-  }
-
-  /** 摘 emit 包装：仅当最外层还是我们的包装时才还原 */
-  function unhookEmit() {
-    if (!emitHooked) return;
-    // 仅当最外层还是我们的包装时才还原；被别人又包了一层就跳过，退化成直通
-    if (EVENT && EVENT.emit === emitMine) {
-      if (emitOwn) EVENT.emit = emitOrig;
-      else delete EVENT.emit; // 原型方法走 delete
-    }
-    emitHooked = false;
-    emitOrig = emitMine = null;
   }
 
   /**
@@ -190,10 +94,6 @@ export let eventApi = null;
     if (!installed && !install()) {
       log.warn('on %s: not installed, EventCenter unavailable.', name);
       return function () {};
-    }
-    // 拼写护栏：不为主建表（建表开销只属于日志路径）；日志已建过表时顺手 O(1) 提醒。
-    if (names && names[name] === undefined) {
-      log.warn('on %s: not an EventId value, subscribing anyway.', name);
     }
     var m = subs.get(name);
     if (!m) subs.set(name, (m = new Map()));
@@ -236,33 +136,8 @@ export let eventApi = null;
   }
 
   /**
-   * 开关事件日志（面板“事件日志”开关驱动，与“网络日志”互相独立）。
-   * 开启=建 EventId 名表 + 包 EVENT.emit（全量打印）；关闭即摘除包装。
-   * @param {boolean} on
-   * @returns {boolean} 当前开关态
-   */
-  function setLog(on) {
-    logEnabled = !!on;
-    if (logEnabled) {
-      if (!installed && !install()) {
-        logEnabled = false;
-        return false;
-      }
-      if (!namesBuilt) buildNames();
-      if (!hookEmit()) {
-        logEnabled = false;
-        return false;
-      }
-    } else {
-      unhookEmit();
-    }
-    log.info('event log %s.', logEnabled ? 'enabled' : 'disabled');
-    return logEnabled;
-  }
-
-  /**
    * 安装：取 EVENT 单例并置位。EVENT 在模块加载期即创建（EventCenter），无登录时机依赖。
-   * 不挂任何全局 hook（日志 hook 由 setLog 管理）。
+   * 不挂任何全局 hook。
    * @returns {boolean} 安装成功
    */
   function install() {
@@ -280,12 +155,11 @@ export let eventApi = null;
   }
 
   /**
-   * 卸载：摘日志 hook + 清掉所有还登记在表里的订阅（最后防线；feat 卸载只该退自己的订）。
+   * 卸载：清掉所有还登记在表里的订阅（最后防线；feat 卸载只该退自己的订）。
    * @returns {boolean} 卸载成功
    */
   function uninstall() {
     if (!installed) return true;
-    unhookEmit();
     for (const [name, m] of [...subs]) {
       for (const fn of [...m.keys()]) off(name, fn);
     }

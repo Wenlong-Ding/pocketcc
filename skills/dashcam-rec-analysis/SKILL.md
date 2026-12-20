@@ -7,9 +7,9 @@ description: pocketcc dashcam 录制文件（网络报文 NDJSON + 扩展日志�
 
 ## 数据从哪来
 
-- 扩展面板「报文录制」开关 → POST /ingest → `store/rec/<uid>/dashcam-rec-<segStartLocal>[-<note>][-<slug>].ndjson`（会话制，开→关一次会话；**跨本地日自动分段**，文件名日期 = 内容所属日）；同目录 `dashcam-rec-index.ndjson` **每段**一行（`sessionId` 段键 / `session` 原会话 / `seg` 段号），含该段 `logRef`。
+- 扩展面板「运行日志」卡头「实时上报」开关（默认关）→ POST /ingest → `store/rec/<uid>/dashcam-rec-<segStartLocal>[-<note>][-<slug>].ndjson`（会话制，开→关一次会话；**跨本地日自动分段**，文件名日期 = 内容所属日）；同目录 `dashcam-rec-index.ndjson` **每段**一行（`sessionId` 段键 / `session` 原会话 / `seg` 段号），含该段 `logRef`。
 - 刷新续录：扩展刷新后 10 分钟内沿用原会话，服务端续写同一文件（必要时重开已定稿的最后一段）；只有主动关开关或超窗才是新会话。
-- 扩展面板「日志上送」开关 → POST /log → `store/log/<uid>/dashcam-log-<YYYYMMDD>[-NN].ndjson`（长期常开，按天轮转直写，无业务语义；旧版无前缀小时段 `YYYYMMDDTHH[-NN]` 仍兼容读）。
+- 同一「实时上报」开关同步上送系统日志 → POST /log → `store/log/<uid>/dashcam-log-<YYYYMMDD>[-NN].ndjson`（按天轮转直写，无业务语义；旧版无前缀小时段 `YYYYMMDDTHH[-NN]` 仍兼容读）。
 - 报文行格式 `{dir,cmd,name,data,raw,ts,seq,rt}`；日志行格式 `{ts,lvl,mod,msg,n}`（n=连续同文案折叠计数）。
 
 ## 七个子命令（都走流式扫描，大文件不平铺内存）

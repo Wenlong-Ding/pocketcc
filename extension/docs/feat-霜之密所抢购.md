@@ -243,7 +243,7 @@ shops 过滤 status<=2，排序：① 本服优先 (sid===worldMap.serverId()) �
 
 补证两步（才能把 1/2/3 固化为对拍）：
 
-- **步骤 A**：开着 feat 跑一次真实开市（或真人手动买一次），用扩展面板「报文录制」开关留档实录。
+- **步骤 A**：开着 feat 跑一次真实开市（或真人手动买一次），打开「运行日志」卡头「实时上报」开关留档实录。
 - **步骤 B**：`node dashcam/cli.js shape/slice --cmd 2444/2441` 抽真实应答，回填本文 §2 表格与单测内联夹具；再新增 `scripts/verify-manifests/cq26-shop.mjs`（对拍「面板候选序 == 实际下单序」「买后 `canBuyCnt` 步进」）与 `package.json` 的 `verify:cq26-shop`。
   **本次交付不接入对拍**——没有我方写报文，manifest 只能对着推断形态自证，无意义。
 
