@@ -244,6 +244,10 @@ var blocked = { day: '', trucks: [] };
  * @type {{day:string, refreshUsed:number, tried:number, win:number, fail:number, rejected:number}}
  */
 var stats = { day: '', refreshUsed: 0, tried: 0, win: 0, fail: 0, rejected: 0 };
+/** 当日计数是否已从 storage 读回（未读回前面板显示 '—'，不谎报 0） */
+var statsLoaded = false;
+/** 当日计数回读是否在途（面板首次读取时懒加载防重入） */
+var statsLoading = false;
 
 /**
  * 功能是否仍在运行（定时器与在飞流程的存活判定）
@@ -394,6 +398,7 @@ async function loadStats() {
       rejected: Number(saved.rejected) || 0,
     };
   }
+  statsLoaded = true;
 }
 
 /**
@@ -1488,13 +1493,38 @@ function scanRateText() {
 }
 
 /**
- * 今日计数（面板 text 字段）：`刷新次数 - 已拦截次数/每日上限`（一行紧凑）。
- *   X=今日已刷新列表次数（本端计数）；Y=今日已拦截成功次数（服务器配额记账 lootNum，与「今日拦截」同源）；
- *   Z=每日拦截上限（服务器配额，未同步给 —）。
+ * 今日拦截状态值：Y=今日已拦截成功次数（服务器配额记账 lootNum）/ Z=每日拦截上限（服务器配额）。
+ * 配额未同步（maxDaily<=0）显示 '—'，不谎报 0。
  * @returns {string}
  */
-function scanCountText() {
-  return stats.refreshUsed + ' - ' + daily.used + '/' + (daily.maxDaily > 0 ? daily.maxDaily : '—');
+function todayInterceptText() {
+  if (!(daily.maxDaily > 0)) return '—';
+  return '已拦截 ' + daily.used + '/' + daily.maxDaily;
+}
+
+/**
+ * 今日刷新列表次数状态值：本地日计数（跨日归零、storage.data 持久化）。
+ * 未从存档读回前显示 '—' 并懒触发一次回读，不谎报 0。
+ * @returns {string}
+ */
+function todayRefreshText() {
+  if (!statsLoaded) {
+    if (!statsLoading) {
+      statsLoading = true;
+      loadStats()
+        .then(function () {
+          statsLoading = false;
+          bus.emit(EVT.UI_REFRESH);
+        })
+        .catch(function () {
+          statsLoading = false;
+          statsLoaded = true;
+        });
+    }
+    return '—';
+  }
+  if (stats.day !== todayStr()) return '0 次';
+  return stats.refreshUsed + ' 次';
 }
 
 /**
@@ -1572,13 +1602,18 @@ reactor.register({
       options: presetOptions,
     },
     {
-      key: 'dailyState',
+      key: '_todayIntercept',
       label: '今日拦截',
-      section: '拦截战斗预设',
       type: 'text',
-      get: function () {
-        return daily.maxDaily > 0 ? daily.used + '/' + daily.maxDaily : '—';
-      },
+      status: true,
+      get: todayInterceptText,
+    },
+    {
+      key: '_todayRefresh',
+      label: '今日刷新列表',
+      type: 'text',
+      status: true,
+      get: todayRefreshText,
     },
     {
       key: 'scanMode',
@@ -1601,16 +1636,9 @@ reactor.register({
     {
       key: 'refreshRate',
       label: '当前刷新频率',
-      section: '扫描节奏',
       type: 'text',
+      status: true,
       get: scanRateText,
-    },
-    {
-      key: 'dailyCount',
-      label: '今日计数',
-      section: '扫描节奏',
-      type: 'text',
-      get: scanCountText,
     },
     {
       key: 'threat',
@@ -1656,9 +1684,9 @@ reactor.register({
     },
     {
       key: 'threatView',
-      label: '我方战力 / 可打上限（陆·海·空）',
-      section: '拦截判定',
+      label: '我方战力 / 可打上限',
       type: 'text',
+      status: true,
       multiline: true,
       get: function () {
         if (!my.ready)
