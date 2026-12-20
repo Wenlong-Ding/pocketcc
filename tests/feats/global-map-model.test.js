@@ -960,7 +960,7 @@ test('停止扫描后 whenIdle 仍等待在飞 901 归并和块内收尾', async
   assert.equal(
     scanner.start(
       ctx,
-      { k: 4402, dwellMs: 800, jitterMs: 0 },
+      { k: 4402, dwellMs: 800 },
       {
         onBlock: () => {
           blockDone = true;
@@ -1785,7 +1785,7 @@ test('scanner.resetProgress 清空已停扫描进度且运行中拒绝复位', a
     release = resolve;
   });
   const ctx = { net: { sendGuarded: () => pending } };
-  assert.equal(scanner.start(ctx, { k: 4402, dwellMs: 800, jitterMs: 0 }, {}), true);
+  assert.equal(scanner.start(ctx, { k: 4402, dwellMs: 800 }, {}), true);
   assert.equal(scanner.resetProgress(), false);
   scanner.stop();
   release({ ok: true, code: 0, data: { pointList: [] } });
@@ -2262,8 +2262,12 @@ test('轮次账本跨 pause 保留并落盘回灌，清空全部区按钮需二�
     /mergeShipLedgerSnapshot\(shipEntryLedger, march139Ledger, d, Date\.now\(\)\)/,
   );
   assert.match(globalMap, /ledgerLoaded = false;/);
-  // 面板「清空全部区数据」二次确认：防误点一键清掉所有区 14 区/1226 点
-  assert.match(globalMap, /confirmLabel: '再点一次确认清空全部区'/);
+  // 面板「清空地图数据」二次确认：防误点一键清掉所有区数据
+  assert.match(globalMap, /confirmLabel: '再点一次确认清空地图数据'/);
   assert.match(globalMap, /confirmMs: 3000/);
   assert.match(globalMap, /onClick: clearAllBuckets/);
+  assert.match(globalMap, /label: '清空地图数据'/);
+  assert.match(globalMap, /label: '扫描间隔（毫秒）'/);
+  assert.match(globalMap, /cls: 'ms-mapnote'/);
+  assert.ok(!globalMap.includes('jitterMs'), '停留抖动已移除');
 });

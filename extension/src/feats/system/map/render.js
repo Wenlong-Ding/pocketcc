@@ -404,7 +404,7 @@ export class MapView {
     this.invalidate();
   }
 
-  /** 设块停留时长（扫波速度初始基准；global-map 用 dwellMs+jitter/2 注入，运行中由实测 EMA 接管） */
+  /** 设块停留时长（扫波速度初始基准；global-map 用 dwellMs 注入，运行中由实测 EMA 接管） */
   setDwell(ms) {
     if (ms > 0) {
       this._dwellMs = ms;

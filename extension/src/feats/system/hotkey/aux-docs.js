@@ -3,9 +3,11 @@
  *
  * 这些键的按键行为由各子系统自带监听处理，不适合纳入 core/hotkeys.js 的统一 dispatch：
  * - F8          日常 ↔ 战斗模式切换：app 级，监听在 core/ui.js mountUI（window 捕获，全域常开）；
- * - Ctrl+K      聊天浮层开关：feat 级，监听在 feats/system/chat/index.js（onKeydown；依赖该功能激活）；
- * - Ctrl+M      全局地图浮层开关：feat 级，监听在 feats/system/map/global-map.js。
- * - Ctrl+G      镜头跳转浮层开关：feat 级，监听在 feats/system/map/quick-jump.js（依赖该功能激活）。
+ * - Ctrl+K      聊天浮层开关：feat 级，监听在 feats/system/chat/index.js（onKeydown；仅聊天窗口启用时响应）；
+ * - Ctrl+M      全局地图浮层开关：feat 级，监听在 feats/system/map/global-map.js（仅全局地图启用时响应）。
+ * - Ctrl+G      镜头跳转浮层开关：feat 级，监听在 feats/system/map/quick-jump.js（仅镜头跳转启用时响应）。
+ * - Ctrl+L      行为日志浮窗开关：app 级，监听在 core/ui/run-log-overlay.js（window 捕获，三端恒响应；
+ *               行为日志独立于系统日志开关与 dashcam 能力，按内容重置说明见浮窗模块）。
  * - Shift+1-8   一键三连：feat 级，监听在 feats/battle/quick-attack/index.js（document keydown 捕获；
  *               目标面板在场时生效，单次出征走 1-8 与战斗面板共用键位、由面板在场与否自然分流）。
  *               一键一包的场景（注册表 spec.noTriple，如钢铁战车上阵/进攻）不叠加三连，Shift 与裸键同义。
@@ -18,6 +20,7 @@ doc({ id: 'toggleCombat', display: 'F8', label: '日常 ↔ 战斗模式', where
 doc({ id: 'chatOverlay', display: 'Ctrl+K', label: '聊天浮层开关', where: '全域' });
 doc({ id: 'mapOverlay', display: 'Ctrl+M', label: '全局地图浮层开关', where: '全域' });
 doc({ id: 'jumpOverlay', display: 'Ctrl+G', label: '镜头跳转浮层开关', where: '全域' });
+doc({ id: 'runLogOverlay', display: 'Ctrl+L', label: '行为日志浮窗开关', where: '全域' });
 doc({
   id: 'quickAttack',
   display: '1-8',

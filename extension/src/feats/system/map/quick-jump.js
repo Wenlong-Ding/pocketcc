@@ -32,6 +32,7 @@
 import { sleep } from '../../../core/util.js';
 import { createLog } from '../../../core/log.js';
 import { reactor } from '../../../core/reactor.js';
+import { configs } from '../../../core/registry.js';
 import { storage } from '../../../core/storage.js';
 import { chatApi } from '../../../core/chat.js';
 import { nav, worldMap } from '../../../core/game-api.js';
@@ -240,6 +241,16 @@ function doJump(item) {
     subMap: null,
     click: !!cfg.clickOpen,
   });
+  if (r && r.ok) {
+    log.info(
+      'camera jump ok. x=%d;y=%d;server=%s',
+      item.x,
+      item.y,
+      item.server != null ? item.server : '-',
+    );
+  } else {
+    log.warn('camera jump failed: %s', (r && r.err) || 'unknown');
+  }
   if (!overlay) return;
   if (r.ok) {
     overlay.markActive(item.x, item.y, item.server != null ? item.server : null);
@@ -441,10 +452,11 @@ function makeHandlers() {
   };
 }
 
-/** Ctrl+G 开关浮层（window 捕获阶段，同全局地图/聊天窗教训：游戏在冒泡阶段 stopPropagation） */
+/** Ctrl+G 开关浮层（window 捕获阶段，仅功能启用时响应；未启用时不消费事件） */
 function onKeydown(e) {
   if (!(e.ctrlKey || e.metaKey)) return;
   if (e.key !== 'g' && e.code !== 'KeyG') return;
+  if (!(configs.quickJump && configs.quickJump.enabled)) return;
   // 输入控件内不劫持（打字时 Ctrl+G 不应弹层；但在本浮窗输入框内 Ctrl+G 收起是合理切换）
   e.preventDefault();
   if (overlay) overlay.toggle();
@@ -512,6 +524,7 @@ reactor.register({
   id: 'quickJump',
   kinds: ['homeland'],
   label: '镜头跳转',
+  panelHotkey: 'Ctrl+G',
   storageKey: 'pocketcc.quickJump.config',
   // 软依赖：浮窗是辅助 UI，跳转协调器未就绪时仍应能安装（doJump 已有 'unavailable' toast 兜底）
   symbols: ['navFly?'],
@@ -521,27 +534,30 @@ reactor.register({
     histMax: DEFAULTS.histMax,
   },
   fields: [
-    {
-      key: 'clickOpen',
-      label: '跳转后弹出城市弹窗',
-      type: 'checkbox',
-      section: '跳转行为',
-    },
-    { key: 'histMax', label: '历史保留条数', type: 'number', min: 10, step: 10, section: '记录' },
+    { key: 'clickOpen', label: '跳转后弹窗', type: 'checkbox' },
+    { key: 'histMax', label: '记录条数', type: 'number', min: 10, step: 10 },
   ],
   toModuleCfg: function (c) {
     return { clickOpen: c.clickOpen, histMax: c.histMax };
   },
   places: ['world'],
   install: install,
-  // 手机无快捷键：面板行内「唤出」按钮（core/ui 面板级委托调用）——开浮层并像点空白处一样收起面板
+  // 面板行内「唤出」按钮（core/ui 面板级委托调用）——仅功能启用时开浮层并像点空白处一样收起面板；
+  // 面板取消勾选时调 panelClose 自动关闭已打开浮层。
   panelOpen: function () {
+    if (!(configs.quickJump && configs.quickJump.enabled)) {
+      log.debug('panelOpen skipped: feature disabled');
+      return;
+    }
     if (!overlay) {
-      log.debug('panelOpen skipped: overlay not installed (feature disabled?)');
+      log.debug('panelOpen skipped: overlay not installed');
       return;
     }
     overlay.toggle();
     bus.emit(EVT.PANEL_CLOSE);
+  },
+  panelClose: function () {
+    if (overlay) overlay.hide();
   },
   configure: configure,
   run: run,

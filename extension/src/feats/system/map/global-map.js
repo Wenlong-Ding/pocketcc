@@ -20,6 +20,7 @@
  */
 import { createLog } from '../../../core/log.js';
 import { reactor } from '../../../core/reactor.js';
+import { configs } from '../../../core/registry.js';
 import { storage } from '../../../core/storage.js';
 import { game } from '../../../core/game.js';
 import { worldMap, gameData } from '../../../core/game-api.js';
@@ -756,7 +757,7 @@ async function clearAllBuckets() {
   if (!overlay) return; // 浮层未建（功能未启用）：盘已清，无需重铺视图
   if (overlay.view) overlay.view.markEntitiesDirty();
   if (overlay.clearPointState) overlay.clearPointState();
-  overlay.toast(`已清空全部区数据（${zones} 区 · ${total} 点）`);
+  overlay.toast(`已清空地图数据（${zones} 区 · ${total} 点）`);
   ensureBucket(targetVk());
 }
 
@@ -805,9 +806,8 @@ function startScan() {
     },
   );
   if (started) {
-    // 激光扫掠周期与块停留同源（dwell + 半个抖动），使动效节奏贴合实际推进
-    if (overlay && overlay.view)
-      overlay.view.setDwell(cfg.dwellMs + Math.floor((cfg.jitterMs | 0) / 2));
+    // 激光扫掠周期与块停留同源（不再叠加随机抖动）
+    if (overlay && overlay.view) overlay.view.setDwell(cfg.dwellMs);
     // 主网格同步为定标固定格（与队列同一几何源 SCAN_GRID）
     if (overlay && overlay.view) overlay.view.setGrid(SCAN_GRID);
     refreshBucket(scanner.currentK() || vk);
@@ -988,10 +988,11 @@ function makeHandlers() {
   };
 }
 
-/** Ctrl+M 开关浮层（window 捕获阶段，同聊天窗教训：游戏在冒泡阶段 stopPropagation） */
+/** Ctrl+M 开关浮层（window 捕获阶段，仅功能启用时响应；未启用时不消费事件） */
 function onKeydown(e) {
   if (!(e.ctrlKey || e.metaKey)) return;
   if (e.key !== 'm' && e.code !== 'KeyM') return;
+  if (!(configs.globalMap && configs.globalMap.enabled)) return;
   // 输入控件内不劫持（打字时 Ctrl+M 不应弹层）
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
@@ -1051,12 +1052,12 @@ function install(ctx) {
 
 /**
  * 注入面板配置（configure 更新模块 cfg 并即时应用到已建浮层）。
- * @param {object} partial {enabled, dwellMs, jitterMs, ttlHours, showMarch, groups}
+ * @param {object} partial {enabled, dwellMs, ttlHours, showMarch, groups}
  * @returns {object} 当前 cfg
  */
 function configure(partial) {
   if (!partial) return cfg;
-  ['dwellMs', 'jitterMs', 'ttlHours'].forEach((k) => {
+  ['dwellMs', 'ttlHours'].forEach((k) => {
     if (partial[k] == null) return;
     const n = Number(partial[k]);
     if (isFinite(n) && n >= 0) cfg[k] = n | 0;
@@ -1136,48 +1137,45 @@ reactor.register({
   id: 'globalMap',
   kinds: ['homeland', 'adp_war', 'csb'],
   label: '全局地图',
+  panelHotkey: 'Ctrl+M',
   storageKey: 'pocketcc.globalMap.config',
   symbols: ['dataCenter', 'terrainModel?', 'eventIds?'],
   defaults: {
     enabled: DEFAULTS.enabled,
     dwellMs: DEFAULTS.dwellMs,
-    jitterMs: DEFAULTS.jitterMs,
     viewLevel: DEFAULTS.viewLevel,
     ttlHours: DEFAULTS.ttlHours,
     showMarch: DEFAULTS.showMarch,
     subs: DEFAULTS.subs.slice(),
     showOther: DEFAULTS.showOther,
   },
+  strictConfig: true,
   fields: [
-    { key: 'dwellMs', label: '每块停留(毫秒)', min: 800, step: 100, section: '扫描节奏' },
-    { key: 'jitterMs', label: '停留抖动(毫秒)', min: 0, step: 100, section: '扫描节奏' },
-    { key: 'ttlHours', label: '数据有效期(小时)', min: 1, step: 1, section: '持久化' },
-    { key: 'showMarch', label: '记录行军', type: 'checkbox', section: '持久化' },
+    { key: 'dwellMs', label: '扫描间隔（毫秒）', min: 800, step: 100 },
+    {
+      key: 'scanNote',
+      type: 'note',
+      text: '扫描网格 7×13 共 91 块，高度档位固定为 1；手动开始扫描后按扫描间隔逐块推进。',
+    },
     {
       key: 'clearAllBtn',
       type: 'button',
-      section: '持久化',
-      label: '清空全部区数据（内存 + 磁盘）',
-      confirmLabel: '再点一次确认清空全部区',
+      label: '清空地图数据',
+      confirmLabel: '再点一次确认清空地图数据',
       confirmMs: 3000,
       busyText: '清理中…',
       onClick: clearAllBuckets,
     },
     {
-      key: 'subs',
-      type: 'multiopts',
-      label: '显示单位类型',
-      section: '类型筛选',
-      options: FILTER_TREE.reduce((a, c) => {
-        for (const s of c.subs) a.push({ value: s.key, label: c.label + '·' + s.label });
-        return a;
-      }, []),
+      key: 'mapNote',
+      type: 'note',
+      text: '扫描启停、起扫块、类型筛选、归属/护盾/等级条件以及查找玩家 / 夺宝飞船，均在世界地图浮层内操作；本卡仅保留扫描间隔与地图数据清理。',
+      cls: 'ms-mapnote',
     },
   ],
   toModuleCfg: function (c) {
     return {
       dwellMs: c.dwellMs,
-      jitterMs: c.jitterMs,
       viewLevel: c.viewLevel,
       ttlHours: c.ttlHours,
       showMarch: c.showMarch,
@@ -1187,14 +1185,22 @@ reactor.register({
   },
   places: ['world'],
   install: install,
-  // 手机无快捷键：面板行内「唤出」按钮（core/ui 面板级委托调用）——开浮层并像点空白处一样收起面板
+  // 面板行内「唤出」按钮（core/ui 面板级委托调用）——仅功能启用时开浮层并像点空白处一样收起面板；
+  // 面板取消勾选时调 panelClose 自动关闭已打开浮层。
   panelOpen: function () {
+    if (!(configs.globalMap && configs.globalMap.enabled)) {
+      log.debug('panelOpen skipped: feature disabled');
+      return;
+    }
     if (!overlay) {
-      log.debug('panelOpen skipped: overlay not installed (feature disabled?)');
+      log.debug('panelOpen skipped: overlay not installed');
       return;
     }
     overlay.toggle();
     bus.emit(EVT.PANEL_CLOSE);
+  },
+  panelClose: function () {
+    if (overlay) overlay.hide();
   },
   configure: configure,
   run: run,
