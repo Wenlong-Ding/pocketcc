@@ -723,7 +723,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 ### 21.1 完美镜像(22)：探索回合先知溢出则转复制幸运降临(18)
 
-旧逻辑「严格只复制先知，先知溢出即 `target=0` 停手」——用户新口径：探索回合（WAIT）复制时，若**先知已溢出**（`backpackCount(先知) + round > ROUND_MAX`，剩余回合消化不完、再复制先知无用），则**改复制幸运降临**（背包持有 18 时，翻倍奖励更值），仍无幸运可复制才本轮不复制。实现于 `#explorationSkills`：`chooseCopyTarget` 仍先择先知，命中溢出分支后 `target = copyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0`，日志按目标区分「复制先知/复制幸运降临」。溢出阈值维持 `> ROUND_MAX`（比 pick-skill 的 `>=` 宽一格，因复制在 WAIT(R)、先知消费在 DECIDE(R) 属同一回合），未动。
+旧逻辑「严格只复制先知，先知溢出即 `target=0` 停手」——用户新口径：探索回合（WAIT）复制时，若**先知已溢出**（`backpackCount(先知) + round > ROUND_MAX`，剩余回合消化不完、再复制先知无用），则**改复制幸运降临**（背包持有 18 时，翻倍奖励更值），仍无幸运可复制才本轮不复制。实现于 `#explorationSkills`：`chooseCopyTarget` 仍先择先知，命中溢出分支后 `target = copyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0`，日志按目标区分「复制先知/复制幸运降临」。溢出阈值维持 `> ROUND_MAX`（`pick-skill` ③ 选技剪枝因候选本次入包另按 `held + 1 + round > ROUND_MAX` 计，见 §23），未动。
 
 ### 21.2 末回合清空：铜墙铁壁(2) 不再排除
 
@@ -786,7 +786,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **改法**：`DIGEST_OVERFLOW_SKILLS` 加入 `SKILL_LUCKY`（原闪现 11/百战 1、25/铁壁 2 本就以「族限窗 9 → 每回合至多消化 1 张」为判据，幸运同属该族语义，不必另开一条支路）。FIGHT 是每回合必经结算相位，故烧技与场景无关。判据与闸门全沿用既有那套，不新造：
 
-- `held + round > ROUND_MAX`（与 `#tryLuckyOverflow`、`pick-skill` ③剪枝、镜像复制四处统一的 `>` 口径，见 §21.1 与差一教训）；
+- `held + round > ROUND_MAX`（与 `#tryLuckyOverflow`、镜像复制同为持有态判据；`pick-skill` ③ 选技剪枝另计本次入包 +1：`held + 1 + round > ROUND_MAX`，见 §21.1 与差一教训）；
 - `#canSpend`（= `#usable` 持有且非生效中 + 同族本回合去重）——所以 r9 已在 rollDice 由白名单或 `#tryLuckyOverflow` 烧过一张，FIGHT 就不会再叠烧；
 - `${round}:digest:${specId}` 尝试键（每回合每 specId 至多一次，被拒不回退）；
 - 陪跑 `mode==='helper'` 跳过（翻倍的是「下一次奖励」，陪跑全程无奖励可翻，与 `#tryLuckyOverflow` 同闸）。
@@ -795,7 +795,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **效果语义**：翻倍挂在「下一次您所获得的奖励」上，r9 FIGHT 烧的这张顺延到 r10 的奖励。若 r10 是 rollDice 且命中已勾池，`#tryLucky` 会因 `#pending` 记 `inEffect=Y` 跳过——由 r9 那张生效中的效果完成翻倍，不亏。
 
-**已知无解边界**：中途入局直接落在第 10 回合且持 2 张（或第 9 回合持 3 张）——服务器每回合限一张，多出的那张本就无法消化；`pick-skill` ③剪枝已保证正常节奏不会攒到这个量。
+**已知无解边界**：中途入局直接落在第 10 回合且持 2 张（或第 9 回合持 3 张）——服务器每回合限一张，多出的那张本就无法消化；`pick-skill` ③剪枝现已计入本次入包 +1（`held + 1 + round > ROUND_MAX`），r9 已持 1 张时不再选第二张幸运（2026-12-20 实录 r9 持 1 再选 18，致终局滞留 1 张带出）。
 
 **日志**：`overflow-burn: burned 幸运降临(18). round=9 held 2 + 9 > 10 (family window cannot digest the rest in remaining rounds)`，sendPB 标签 `overflow-burn`；真机按 `overflow-burn` 关键字即可核对是否补烧成功。
 
@@ -974,3 +974,11 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 - 新增 `#joinGateClosed(stage)`：`#joinTeam` 入口、630 取名后、7530 应答后各复验 `#team || #waitHome`，等待期间入队/终局置闸即放弃本拍后续写包（debug 留痕）。
 
 **验证**：`tests/feats/cs-hunt-join-race.test.js` 两例（7522 被拒→回收重发→受理后保锁；END 同步 tick 落 `HOME_POLL_MS` 零请求、10019 到家解锁后 7522 成功）；`node --test` / `eslint` / `prettier` / `arch` / `build` 全过。
+
+## 34. 主跑技能审计修复：缓存失效、选技溢出剪枝、清空归因与写额门控（2026-12-20 晚场后，玩家 14179309129759）
+
+- **背包缓存失效（Q1）**：新增 `FlowEngine.onSkillTakeEffect`（`TeamEngine` 订阅 21378 转发）收到科技生效/解除推送即作废缓存；`onHuntInfo` 检测到 `round` 变化或 `status` 相位切换（如 EVENT↔FIGHT）时作废一次（同 round/status 重复推送不重复失效）。统一走 `#invalidateBackpack()` 同时清 `#backpackLoaded` / `#bpFreshFromUse` / `#bpEmptyStreak`，`ctx.invalidateBackpack` 与 `#resetFor` 复用，防陈旧 pending 拦掉溢出提前烧；21378 旧跑/别的跑 `treasureId` 不污染本跑。
+- **pick-skill ③ 剪枝（Q2）**：先知(9)/幸运(18) 溢出剪枝改为计本次入包 `held + 1 + round > ROUND_MAX`（r9 已持 1 张幸运不再选第二张，r8 边界 `=10` 不剪）；剪枝留痕只对阈值剪枝者输出（区分陪跑 exclude）。
+- **末回合清空归因（Q4）**：完美镜像无复制目标记 `no-copy-target`，不再误标 `same-round-once`。
+- **战中策略写额（Q5）**：`#fightStrategies` 返回本拍是否发起 7551 写（急救/增益/垫盾成功或被拒均占写额），`tick` 传给 `#autoStrategies`；非末回合 FIGHT 的族级溢出提前烧在本拍已有战时策略写时略过、下一拍补烧，保命与末回合串行清空不受此闸。
+- **验证**：`tests/feats/cs-hunt-flow-strategies.test.js` 新增 21378 失效、相位/回合失效一次、战中急救让位溢出三例；全量 `node --test` 2208 通过，`eslint` / `prettier` / `arch` / `build` 通过；Replay-Kit `--manifest cs-hunt` 对最近两场主跑录制（`dashcam-rec-20261220T011507-…`、`dashcam-rec-20261220T175047-…`）全部关键不变量 PASS。

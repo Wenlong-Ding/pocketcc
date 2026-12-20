@@ -63,12 +63,14 @@ import {
   FIELD_HURT_MARCH_SIZE,
   FIELD_MEMBER_CHANGE,
   FIELD_READY_CHANGE,
+  FIELD_SKILL_TAKE_EFFECT,
   FIELD_TEAM_CHANGE,
   FIELD_USER_CHANGE,
   HUNT_STATUS,
   HUNT_STATUS_PAYLOAD,
   ITEM_BEACON,
   MARCH_TYPE_CS_TEAM_HUNT,
+  PUSH_SKILL_TAKE_EFFECT,
   REQ_HUNT_INFO,
   REQ_MARCH_START,
   REQ_INFO,
@@ -415,7 +417,7 @@ export class TeamEngine {
   // ── 生命周期 ────────────────────────────────────────────────────────
 
   /**
-   * 订阅组队段推送（21371~21376）并置脏唤醒；退订由 reactor 托管（禁止本引擎自己摸 bus）。
+   * 订阅组队段推送（21371~21376）、科技生效（21378）与来袭（21383）并置脏唤醒；退订由 reactor 托管（禁止本引擎自己摸 bus）。
    * @param {object} ctx reactor 上下文
    */
   start(ctx) {
@@ -426,6 +428,10 @@ export class TeamEngine {
     ctx.on.push(21374, (ev) => this.#onApplyChange(this.#ack(ev, FIELD_APPLY_CHANGE)));
     ctx.on.push(21375, (ev) => this.#onUserChange(this.#ack(ev, FIELD_USER_CHANGE)));
     ctx.on.push(21376, (ev) => this.#onHuntInfo(this.#ack(ev, FIELD_HUNT_INFO_CHANGE)));
+    // 21378 科技生效：服务端生效/pending 变化（含延迟生效、无 7551 前置自动生效）→ 作废事件引擎背包缓存，下次需要时重拉 7550
+    ctx.on.push(PUSH_SKILL_TAKE_EFFECT, (ev) =>
+      this.#flow.onSkillTakeEffect(this.#ack(ev, FIELD_SKILL_TAKE_EFFECT)),
+    );
     // 21383 来袭规模（真人掠夺）：转发给事件引擎驱动 P4 保命（本引擎不在此直发写包）
     ctx.on.push(21383, (ev) => this.#flow.onRaid(this.#ack(ev, FIELD_HURT_MARCH_SIZE)));
     // 终局后散队闸门主解除通道：飞船行军(marchType=137)到家边沿（march.js 全局单点 10019 复播，已滤到 state=ARRIVED_HOME）

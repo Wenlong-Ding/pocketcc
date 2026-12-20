@@ -278,10 +278,17 @@ export class FlowEngine {
    */
   onHuntInfo(payload) {
     if (!payload || (payload.eventInfo == null && payload.status == null)) return;
+    var prev = this.#hunt;
+    var prevRound = prev ? Number(prev.round) || 0 : NaN;
+    var prevStatus = prev ? Number(prev.status) || 0 : NaN;
+    var nextRound = Number(payload.round) || 0;
+    var nextStatus = Number(payload.status) || 0;
+    var phaseChanged = !!prev && (prevRound !== nextRound || prevStatus !== nextStatus);
     this.#hunt = payload;
     var h = hostTeamKey(this.#host);
     if (h && h !== this.#huntKey) this.#resetFor(h);
-    var status = Number(payload.status) || 0;
+    else if (phaseChanged) this.#invalidateBackpack(); // 跨回合/相位边界作废背包缓存（每回合 EVENT/FIGHT 入口最多各重拉一次 7550）
+    var status = nextStatus;
     if (status === HUNT_STATUS.FIGHT) {
       // FIGHT 窗仅 ~13s 但 21376 每回合推 4~10 条：逐条唤醒会把 tick 节奏加密到逐推送一拍（每拍还带 7550+7531 只读包），限流 ≥3s 一次，其余交给 4s 兜底重扫
       var now = Date.now();
@@ -291,6 +298,19 @@ export class FlowEngine {
       return;
     }
     if (status === HUNT_STATUS.EVENT || status === HUNT_STATUS.WAIT) this.#wake();
+  }
+
+  /**
+   * 21378 科技生效推送（TeamEngine 转发）：服务端生效/解除态可能变化（含延迟生效、无 7551 前置的自动生效）→
+   *   作废背包缓存，下一次需要持有/pending 态时重拉 7550，防陈旧 pending 漏烧/误拦。
+   * @param {object|null} payload `{treasureId, uid, skillEventSpecId}`
+   */
+  onSkillTakeEffect(payload) {
+    var tid = payload && payload.treasureId != null ? bits.int64Str(payload.treasureId) : '';
+    if (tid && this.#huntKey && tid !== this.#huntKey) return; // 旧跑/别的跑生效推送不污染本跑缓存
+    var spec = payload ? Number(payload.skillEventSpecId) || 0 : 0;
+    log.debug('skill-effect: invalidate backpack cache (spec=%d)', spec);
+    this.#invalidateBackpack();
   }
 
   /**
@@ -366,6 +386,7 @@ export class FlowEngine {
     var status = Number(this.#hunt.status) || 0;
     var round = Number(this.#hunt.round) || 0;
     var decideDelay = 0;
+    var fightWrote = false;
     if (status === HUNT_STATUS.EVENT && this.#hunt.eventInfo) {
       var ei = this.#hunt.eventInfo;
       var cfg = host.cfg();
@@ -380,7 +401,7 @@ export class FlowEngine {
     } else if (status === HUNT_STATUS.FIGHT) {
       // 战斗结算相位（status=3，**每回合必经、未挨打也进**，主跑实录全程无 21383 掠袭仍每回合成对推 fightWin 0→3）：
       //   增益/急救仅本回合真被掠袭过（#raidRounds）且过敌强门控（③竞对口径：弱敌不烧、碾压先垫盾）才动手，否则白烧急救与增益；非掠袭回合直接闲置
-      await this.#fightStrategies(treasureId, round);
+      fightWrote = await this.#fightStrategies(treasureId, round);
     }
     // #4/⑥ 主动侦察补武装（借鉴竞对）：FIGHT 态但 21383 漏推（#raidSize≤0）时，每回合至多一次判来袭；
     //   ⑥ lootMarchNum 直读优先——控制器权威计数（21383 直写）>0 即一手掠袭证据，免发 7578；仅当控制器也无（回 0）才回退 #4 轻量 7578 type2 侦察；
@@ -417,8 +438,8 @@ export class FlowEngine {
       this.#lastWarnAt = Date.now();
       warnedOut = await this.#warningDefense(treasureId, round);
     }
-    // 横切自动项：掠袭保命 / 末回合清空（串行例外）/ 族级溢出提前烧（各自门控）；本拍若预警式防御已占写额（#sendPB 同 cmd 在途去重，除末回合串行外每拍至多一个 7551 写），则跳过自动项，下拍再判
-    if (!warnedOut) await this.#autoStrategies(treasureId, status, round);
+    // 横切自动项：掠袭保命 / 末回合清空（串行例外）/ 族级溢出提前烧（各自门控）；本拍若预警式防御或战中策略已占 7551 写额（除末回合串行/保命外每拍至多一个 7551 写，溢出段收手），溢出提前烧跳过下拍再判
+    if (!warnedOut) await this.#autoStrategies(treasureId, status, round, fightWrote);
     // 非事件阶段：按兜底节奏只读补拉 7531（刷 round / 来袭态）
     if (status !== HUNT_STATUS.EVENT) {
       await host.sendPB(REQ_HUNT_INFO, { treasureId: bits.int64(treasureId) }, 'fetch-run-detail');
@@ -686,7 +707,7 @@ export class FlowEngine {
         return canPhase(id, HUNT_STATUS.EVENT, EVENT_PHASE_STATE.EVENT);
       },
       invalidateBackpack: function () {
-        self.#backpackLoaded = false;
+        self.#invalidateBackpack();
       },
       done: function (k) {
         return self.#done.has(k);
@@ -747,8 +768,9 @@ export class FlowEngine {
    * @param {string|number} treasureId 本跑 id
    * @param {number} status 本跑状态
    * @param {number} round 当前回合
+   * @param {boolean} [wroteThisTick] 本拍战中策略已占 7551 写额（仅溢出提前烧让位下拍；保命与末回合清空不受此闸）
    */
-  async #autoStrategies(treasureId, status, round) {
+  async #autoStrategies(treasureId, status, round, wroteThisTick) {
     // 1) 掠袭处置（21383 推送到 或 #4 侦察补武装）：**先保护最有价值奖励（不可逆优先，#1）→ 队长收到预警即按优先级保命（#2）**
     if (this.#raidSize > 0 && Date.now() - this.#raidAt <= RAID_ACTIVE_MS) {
       var raidSize = this.#raidSize;
@@ -836,6 +858,7 @@ export class FlowEngine {
     ) {
       await this.#ensureBackpack();
       var pool = this.#flushCandidates();
+      var flushSkip = {};
       var flushedOne = false;
       for (var j = 0; j < pool.length; j++) {
         var sid = pool[j];
@@ -857,6 +880,7 @@ export class FlowEngine {
             if (fTarget === SKILL_PROPHET && this.#backpackCount(SKILL_PROPHET) + round > ROUND_MAX)
               fTarget = fCopyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0;
             if (!fTarget) {
+              flushSkip[sid] = 'no-copy-target';
               log.debug(
                 'last-round-flush: mirror has no copy target, skipped (continue flushing rest). round=%d',
                 round,
@@ -892,7 +916,7 @@ export class FlowEngine {
         var lid = pool[lj];
         var lcnt = this.#backpackCount(lid);
         if (lcnt > 0) {
-          var why = this.#pendingCount(lid) > 0 ? 'pending' : 'same-round-once';
+          var why = this.#pendingCount(lid) > 0 ? 'pending' : flushSkip[lid] || 'same-round-once';
           leftParts.push(skillName(lid) + '(' + lid + ')x' + lcnt + ':' + why);
         }
       }
@@ -910,7 +934,8 @@ export class FlowEngine {
     //   故列清单首位抢首拍写额（用户口径 2026-11-22：r9 持 2 张时本回合不烧就必有一张带出报废）。
     //   阈值用 `>` 非 `>=`（与 pick-skill ③剪枝/#tryLuckyOverflow 同律，r9 差一教训）；走 #canSpend（持有+非生效+族限窗本回合去重，
     //   所以上半场已在 rollDice 烧过一张就不会下半场叠烧），尝试键记账到回合——被拒不回退，同回合不逐拍循环撞被拒写。
-    if (status === HUNT_STATUS.FIGHT && round > 0 && round < ROUND_MAX) {
+    //   本拍战中策略（#fightStrategies）已发过 7551 则让位下拍：每拍至多一个写，溢出是低优回收，不挤占急救/增益/垫盾。
+    if (!wroteThisTick && status === HUNT_STATUS.FIGHT && round > 0 && round < ROUND_MAX) {
       await this.#ensureBackpack();
       for (var dj = 0; dj < DIGEST_OVERFLOW_SKILLS.length; dj++) {
         var ovId = DIGEST_OVERFLOW_SKILLS[dj];
@@ -1164,17 +1189,19 @@ export class FlowEngine {
    *   ② 战中增益族即用（C）——百战不倒/固定增强/战场变换/诱敌来袭按 FIGHT_BUFF_SKILLS 优先级逐个用，每 (round,specId) 一次性，且经 #canSpend 族级限窗去重。
    * @param {string|number} treasureId 本跑 id
    * @param {number} round 当前回合
+   * @returns {Promise<boolean>} 本拍是否发起过 7551 写（true=占写额，tick 调用方传给 #autoStrategies 拦溢出提前烧）
    */
   async #fightStrategies(treasureId, round) {
     // 未被掠袭的回合不进（FIGHT 是常态相位，不等于有人受伤）
-    if (!this.#raidRounds.has(round)) return;
+    if (!this.#raidRounds.has(round)) return false;
     // ② 战斗已结算即收手（借鉴竞对 roundFight 顶闸 `if(!fightInfo || fightInfo.fightWin) return`）：
     //   fightWin 是枚举（报文实证取值 {0,1,2,3}，非布尔）——0=战斗中/未判定，非 0=本回合胜负已结算/结束；
     //   仅在**正向读到已结算（fightInfo 在场、fightWin 字段存在且 fightWin≠0）**时跳过；缺 fightInfo 或缺 fightWin 字段
     //   均走 fail-open（不能把「没读到」当成「已结算」误拦正常防御）：#5 显式判 != null，避免 Number(undefined)!==0 误伤。
     var fi = this.#hunt && this.#hunt.fightInfo;
-    if (fi && fi.fightWin != null && Number(fi.fightWin) !== 0) return;
+    if (fi && fi.fightWin != null && Number(fi.fightWin) !== 0) return false;
     await this.#ensureBackpack();
+    var wrote = false;
     // ③ 敌强门控（借鉴竞对 roundFight）：7578 双查比对军力后决定消耗动作——
     //   敌最弱在途军的满员战力(eCap)×1.3 > 我方最强在途军的现员战力(mPow) → 整队被碾压：按来袭规模补垫毫发无伤(26)（竞对 useSkill(16) 同位）；
     //   不达 ×1.5 → 弱敌掠袭，急救/增益一张不烧（留给强敌波）。数据缺失（敌或我任一为空）fail-open 保留旧无条件行为。
@@ -1208,6 +1235,7 @@ export class FlowEngine {
         var fsk = round + ':fshield:' + pendingShields;
         if (!this.#done.has(fsk)) {
           this.#done.add(fsk); // 尝试级记账：被拒不回退、同回合不逐拍循环撞被拒写（次数盾「每预警一张」另属保命路）
+          wrote = true;
           var shOk = await this.#useSkill(treasureId, SKILL_SHIELD_BATTLE, 'raid-crush-shield');
           log.info(
             'raid-crush-shield: %s unscathed-shield(26). round=%d enemyFull=%sx%s=%s > myMax=%s enemyCount=%d pendingShield=%d',
@@ -1222,7 +1250,7 @@ export class FlowEngine {
           );
           if (shOk) {
             await this.#reloadBackpack();
-            return; // 竞对同律：垫盾成功即本拍收手，急救/增益留下拍（碾压局先活下来再谈输出）
+            return true; // 竞对同律：垫盾成功即本拍收手，急救/增益留下拍（碾压局先活下来再谈输出）
           }
         }
       }
@@ -1235,7 +1263,7 @@ export class FlowEngine {
           Math.round(eCap * FIGHT_RATIO_LIGHT),
           mPow,
         );
-        return;
+        return wrote;
       }
     }
     // ① 火线急救：每回合一次，持且未生效即施治；侦察成功且有伤兵→带 tarUid 定向；侦察成功但无伤兵→不发（避免白烧）；
@@ -1258,7 +1286,7 @@ export class FlowEngine {
         );
         if (!aidOk) this.#done.delete(aidk);
         await this.#reloadBackpack();
-        return;
+        return true;
       }
     }
     // ② 增益即用：本拍无急救可用/已施治 → 增益族逐个（每拍一个）
@@ -1270,8 +1298,9 @@ export class FlowEngine {
       var buffOk = await this.#useSkill(treasureId, id, 'fight-buff');
       if (!buffOk) this.#done.delete(bk); // 写被拒 → 回退幂等键，下拍重试
       await this.#reloadBackpack();
-      return;
+      return true;
     }
+    return wrote;
   }
 
   // ── 技能底座（7550/7551） ───────────────────────────────────────────
@@ -1321,6 +1350,16 @@ export class FlowEngine {
     this.#pending = pending;
     this.#backpackLoaded = true;
     this.#bpFreshFromUse = false;
+  }
+
+  /**
+   * 作废背包缓存（下次 #ensureBackpack 重拉 7550）：同时清「7551 内嵌已新鲜」标记，
+   *   防 #reloadBackpack 误跳重拉把作废后的旧表当权威态继续用。
+   */
+  #invalidateBackpack() {
+    this.#backpackLoaded = false;
+    this.#bpFreshFromUse = false;
+    this.#bpEmptyStreak = 0;
   }
 
   /**
@@ -1627,9 +1666,7 @@ export class FlowEngine {
     this.#personal.clear();
     this.#teamSkills.clear();
     this.#pending.clear();
-    this.#backpackLoaded = false;
-    this.#bpEmptyStreak = 0;
-    this.#bpFreshFromUse = false;
+    this.#invalidateBackpack();
     this.#raidSize = 0;
     this.#raidAt = 0;
     this.#raidRounds.clear();

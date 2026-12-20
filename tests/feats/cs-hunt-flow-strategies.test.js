@@ -57,6 +57,7 @@ const {
   REQ_SKILL_USE,
   ROUND_MAX,
   SKILL_AID,
+  SKILL_COPY,
   SKILL_FLASH,
   SKILL_LUCKY,
   SKILL_PROTECT_REWARD,
@@ -612,4 +613,197 @@ test('P2.7 幸运奖励池尊重玩家勾选：未命中池时不发 18、不改
     ),
   );
   assert.ok(calls.some((c) => c.cmd === REQ_HUNT_INFO) === false, 'EVENT 阶段不应补拉 7531');
+});
+
+test('P2.8 pickSkill：r9 已持 1 张幸运时按 held+1+round>10 剪掉候选 18，不选第二张', async () => {
+  setCtrl(9, HUNT_STATUS.EVENT);
+  const state = skillState({ personal: { [SKILL_LUCKY]: 1 } });
+  const cfg = {
+    mode: 'main',
+    targetMemberNum: 5,
+    skillPool: [
+      SKILL_LUCKY,
+      9,
+      22,
+      10,
+      26,
+      2,
+      11,
+      24,
+      23,
+      1,
+      3,
+      12,
+      SKILL_PROTECT_REWARD,
+      19,
+      27,
+      28,
+    ],
+    luckyRewards: {},
+  };
+  const { host, calls } = makeFlowHost({ state, cfg });
+  const flow = new FlowEngine(host);
+  const ei = {
+    round: 9,
+    status: 'event',
+    eventSpecId: 400401,
+    eventPickSkillInfo: { skillSpecIdList: [SKILL_LUCKY, SKILL_PROTECT_REWARD, 25] },
+  };
+  flow.onHuntInfo({ status: HUNT_STATUS.EVENT, round: 9, eventInfo: ei });
+  const logs = await captureLogs(() => flow.tick());
+
+  const picks = calls.filter((c) => c.cmd === REQ_EVENT_PICK_SKILL);
+  assert.equal(picks.length, 1);
+  assert.equal(picks[0].inner.pos, 3, '18 被剪后命中池内 25（百战不倒族），不再拿第二张幸运');
+  assert.ok(
+    logs.some((l) => l.includes('pruned-yield') && l.includes('held 1 + 1 + round 9 > 10')),
+    '应留痕剪枝判据（计入本次入包 +1）',
+  );
+  const decision = logs.find((l) => l.includes('pick-skill round=9: candidates[18,17,25]'));
+  assert.ok(decision, '应输出完整 pick-skill 决策日志');
+  assert.ok(decision.includes('pos=3(百战不倒)'));
+  assert.ok(decision.includes('exclude=[18]'));
+});
+
+test('P2.8 pickSkill：r8 已持 1 张幸运时 held+1+round=10 不溢出，仍按池选 18', async () => {
+  setCtrl(8, HUNT_STATUS.EVENT);
+  const state = skillState({ personal: { [SKILL_LUCKY]: 1 } });
+  const cfg = {
+    mode: 'main',
+    targetMemberNum: 5,
+    skillPool: [
+      SKILL_LUCKY,
+      9,
+      22,
+      10,
+      26,
+      2,
+      11,
+      24,
+      23,
+      1,
+      3,
+      12,
+      SKILL_PROTECT_REWARD,
+      19,
+      27,
+      28,
+    ],
+    luckyRewards: {},
+  };
+  const { host, calls } = makeFlowHost({ state, cfg });
+  const flow = new FlowEngine(host);
+  const ei = {
+    round: 8,
+    status: 'event',
+    eventSpecId: 400401,
+    eventPickSkillInfo: { skillSpecIdList: [SKILL_LUCKY, SKILL_PROTECT_REWARD, 25] },
+  };
+  flow.onHuntInfo({ status: HUNT_STATUS.EVENT, round: 8, eventInfo: ei });
+  const logs = await captureLogs(() => flow.tick());
+
+  const picks = calls.filter((c) => c.cmd === REQ_EVENT_PICK_SKILL);
+  assert.equal(picks.length, 1);
+  assert.equal(picks[0].inner.pos, 1, 'r8 持 1 再选 1 恰好可消化，不应误剪');
+  assert.ok(!logs.some((l) => l.includes('pruned-yield')));
+});
+
+test('P1.6 末回合清空 leftover 原因：镜像无复制目标标 no-copy-target 而非 same-round-once', async () => {
+  setCtrl(ROUND_MAX, HUNT_STATUS.EVENT);
+  const state = skillState({
+    personal: { [SKILL_COPY]: 1, [SKILL_LUCKY]: 1 },
+    team: { [SKILL_STEALTH]: 1 },
+  });
+  const cfg = { mode: 'main', targetMemberNum: 5, skillPool: [], luckyRewards: {} };
+  const { host, calls } = makeFlowHost({ state, cfg });
+  const flow = new FlowEngine(host);
+  flow.onHuntInfo({ status: HUNT_STATUS.EVENT, round: ROUND_MAX, eventInfo: null });
+  const logs = await captureLogs(() => flow.tick());
+
+  const used = usesOf(calls)
+    .map((c) => c.inner.skillSpecId)
+    .sort((a, b) => a - b);
+  assert.deepEqual(used, [SKILL_STEALTH, SKILL_LUCKY], '镜像跳过，其余 18/10 照常清空');
+  const leftover = logs.find((l) => l.includes('last-round-flush: leftover'));
+  assert.ok(leftover, '应输出 leftover 日志');
+  assert.ok(leftover.includes('完美镜像(22)x1:no-copy-target'));
+  assert.ok(!leftover.includes('完美镜像(22)x1:same-round-once'));
+  assert.ok(logs.some((l) => l.includes('mirror has no copy target')));
+});
+
+test('Q1 21378 科技生效推送作废背包缓存，下一拍重拉 7550', async () => {
+  setCtrl(1, HUNT_STATUS.WAIT);
+  const state = skillState({ team: { [SKILL_FLASH]: 1 } });
+  const { host, calls } = makeFlowHost({ state });
+  const flow = new FlowEngine(host);
+  const opens = () => calls.filter((c) => c.cmd === REQ_SKILL_BACKPACK_OPEN).length;
+
+  flow.onHuntInfo({ status: HUNT_STATUS.WAIT, round: 1, eventInfo: null });
+  await flow.tick();
+  await flow.tick();
+  assert.equal(opens(), 1, '同相位重复 tick 吃缓存只拉一次 7550');
+
+  flow.onSkillTakeEffect({ treasureId: TREASURE_ID, skillEventSpecId: SKILL_FLASH });
+  await flow.tick();
+  assert.equal(opens(), 2, '21378 后必须作废缓存并在下一拍重拉 7550');
+});
+
+test('Q1 回合/相位切换作废背包缓存一次，同 round+status 重复推送不重复失效', async () => {
+  setCtrl(1, HUNT_STATUS.WAIT);
+  const state = skillState({ team: { [SKILL_FLASH]: 1 } });
+  const { host, calls } = makeFlowHost({ state });
+  const flow = new FlowEngine(host);
+  const opens = () => calls.filter((c) => c.cmd === REQ_SKILL_BACKPACK_OPEN).length;
+
+  flow.onHuntInfo({ status: HUNT_STATUS.WAIT, round: 1, eventInfo: null });
+  await flow.tick();
+  assert.equal(opens(), 1);
+
+  flow.onHuntInfo({ status: HUNT_STATUS.WAIT, round: 1, eventInfo: null });
+  await flow.tick();
+  assert.equal(opens(), 1, '同 round+status 重复推送不失效');
+
+  flow.onHuntInfo({ status: HUNT_STATUS.FIGHT, round: 1, eventInfo: null });
+  await flow.tick();
+  assert.equal(opens(), 2, 'WAIT→FIGHT 相位切换应失效一次并重拉');
+
+  flow.onHuntInfo({ status: HUNT_STATUS.FIGHT, round: 1, eventInfo: null });
+  await flow.tick();
+  assert.equal(opens(), 2, '同 FIGHT 重复推送不重复重拉');
+
+  flow.onHuntInfo({ status: HUNT_STATUS.FIGHT, round: 2, eventInfo: null });
+  await flow.tick();
+  assert.equal(opens(), 3, 'round 变化应失效一次并重拉');
+});
+
+test('Q5 战中急救已占本拍 7551 写额时，溢出提前烧让位下拍补烧', async () => {
+  setCtrl(7, HUNT_STATUS.FIGHT);
+  const state = skillState({ personal: { [SKILL_AID]: 1 }, team: { [SKILL_FLASH]: 4 } });
+  const { host, calls } = makeFlowHost({
+    state,
+    marchInfos: (type) =>
+      type === 1 ? marchAck([{ uid: MY_UID, armyPower: 80, maxArmyPower: 100 }]) : marchAck([]),
+  });
+  const flow = new FlowEngine(host);
+  flow.onHuntInfo({ status: HUNT_STATUS.FIGHT, round: 7, eventInfo: null });
+  flow.onRaid({ treasureId: TREASURE_ID, marchSize: 1, playerInfos: [] });
+  const realNow = Date.now;
+  const baseNow = realNow();
+  try {
+    Date.now = () => baseNow + 60000; // 过保命 30s 时效，仅保留 #raidRounds 触发战中策略
+    const logs1 = await captureLogs(() => flow.tick());
+    let uses = usesOf(calls);
+    assert.equal(uses.length, 1, '本拍战中急救已写，不得同拍再溢出烧 11');
+    assert.equal(uses[0].inner.skillSpecId, SKILL_AID);
+    assert.equal(uses[0].label, 'battle-aid');
+    assert.ok(!logs1.some((l) => l.includes('overflow-burn')));
+
+    await flow.tick();
+    uses = usesOf(calls);
+    assert.equal(uses.length, 2, '下一拍战中策略收手，溢出提前烧补烧 11');
+    assert.equal(uses[1].inner.skillSpecId, SKILL_FLASH);
+    assert.equal(uses[1].label, 'overflow-burn');
+  } finally {
+    Date.now = realNow;
+  }
 });
