@@ -311,6 +311,17 @@ export class BossEngine {
       )
     )
       return;
+    // 让位 pilot 威胁避战（问题 6.5）：停在 BOSS 平台且 bossEngage=evade、受击告警验真在身 → 当拍停发攻打 8521，
+    //   把 8521 行军位让给 pilot 的 evade 逃生（否则攻打先占位，evade 被 158 拦下打回商店）。
+    const av = typeof env.pilotAvoid === 'function' ? env.pilotAvoid() : null;
+    if (
+      g.edge(
+        'drive-avoid',
+        !!(drv && drv.enabled && av && av.avoid),
+        'pilot threat-evade pending: ' + ((av && av.reason) || '-') + ' pt=' + ((av && av.pt) || 0),
+      )
+    )
+      return;
     // 终局让闸（大BOSS 死局）：本场自动驾驶已收场，攻打行军同停——哪怕小BOSS 还活着也不打
     //   （用户拍板 2026-11-17：大BOSS 死后不再继续）。闩在 index.js 模块级，活过引擎重建；
     //   与 drive 开关无关：drive 关着但终局已落闩时同样停（收场是场级语义不是开关语义）。

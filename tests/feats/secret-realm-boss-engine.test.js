@@ -1,9 +1,10 @@
-// 异能秘境 BOSS 攻打引擎专项回归（P1-2 区域闸前置 + 全拦去重退避、P2-3 not-arrived 边沿详情）：
+// 异能秘境 BOSS 攻打引擎专项回归（P1-2 区域闸前置 + 全拦去重退避、P2-3 not-arrived 边沿详情、drive-avoid 让闸）：
 //   P1-2a 错区左上小BOSS 不得撑真 leftOpen 饿死本区右下目标：区域闸在 mode2 left-first 闸之前执行，
 //         错区候选先剔除 → leftOpen=false → 本区右下目标放行并发 8521；
 //   P1-2b 候选全被区域闸拦下：'no target passes area gate' 同候选集合只报一次，且本拍睡眠抬到
 //         tuning.bossAreaBlockedScanMs（2s 兜底拍不空转、满 10s 才重扫，kick 仍即时重评）；
-//   P2-3  not-arrived 闸详情按条件渲染：blocked 写 `!= ARRIVED(2)`、passed 写 `== ARRIVED(2)`，且只报边沿。
+//   P2-3  not-arrived 闸详情按条件渲染：blocked 写 `!= ARRIVED(2)`、passed 写 `== ARRIVED(2)`，且只报边沿；
+//   drive-avoid 让闸（问题 6.5）：pilot 威胁避战快照在身 → 停发攻打 8521，解除当拍恢复放行。
 // 手法：mock env + node:test mock timers（同 secret-realm-reroute.test.js 范式），经 start() 真跑 createCycle；
 //   瓦片在 start 之后再喂（start 会重置 #tiles），首拍 cfg-off 早退避开「喂料前空跑」。
 // 桩化口径：先最小桩 window/document/chrome 再动态 import。
@@ -248,6 +249,43 @@ test('P2-3 not-arrived 闸详情条件渲染：blocked 写 != ARRIVED(2)、passe
       0,
       '无 bossList 不发包',
     );
+  } finally {
+    rig.eng.stop();
+  }
+});
+
+test('drive-avoid 让闸：pilot 威胁避战快照在身 → 停发攻打 8521；解除后恢复放行', async (t) => {
+  const rig = await boot(t, {
+    tiles: [
+      tile(10, 10, C.PAB_BOSS_PLANE, 21, C.ST_PLANE_MARCH),
+      tile(175, 177, C.PAB_BOSS_GUARD, 99, C.ST_BOSS_FIGHTING),
+    ],
+    bossList: [bossEntry(9001, 175, 177), bossEntry(9002, 230, 234)],
+    boss: { smallBossMode: 2 },
+  });
+  try {
+    const ms = () => rig.sent.filter((s) => s.cmd === C.CMD_MARCH_MOVE);
+    rig.env.cfg = () => ({ boss: rig.cfgBoss, drive: { enabled: true } });
+    rig.env.pilotAvoid = () => ({ avoid: true, reason: 'threat', pt: C.PAB_BOSS_PLANE });
+    rig.cfgBoss.enabled = true;
+    await rig.wake();
+    assert.equal(ms().length, 0, '避战快照在身：攻打 8521 让位 pilot 逃生');
+    assert.ok(
+      rig.logs.includes(
+        'boss: gate[drive-avoid] blocked, skip this tick. pilot threat-evade pending: threat pt=176',
+      ),
+      'blocked 边沿带快照理由与点型',
+    );
+    assert.ok(!rig.logs.some((s) => s.includes('send 8521')), '让位期间不得发攻打');
+    rig.env.pilotAvoid = () => null;
+    await rig.wake();
+    assert.ok(
+      rig.logs.includes('boss: gate[drive-avoid] passed. pilot threat-evade pending: - pt=0'),
+      '解除后 passed 边沿',
+    );
+    assert.equal(ms().length, 1, '让位解除当拍恢复攻打');
+    assert.deepEqual(ms()[0].data, { x: 230, y: 234 });
+    assert.ok(rig.logs.some((s) => s.includes('send 8521') && s.includes('boss9002@(230,234)')));
   } finally {
     rig.eng.stop();
   }

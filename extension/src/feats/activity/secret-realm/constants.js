@@ -1576,6 +1576,40 @@ export const tuning = {
    */
   drivePvpFleeLossStreak: 2,
   /**
+   * pilot：**被打飞回商店后的弱敌回落战力比**（问题 7.1）。
+   *   无空闲 BOSS 平台时，回落点须满足「驻军战力 < 我方战力 × 本比例」（8522 点信息查得的驻军战力；未知不派）。
+   * @type {number}
+   */
+  driveWeakFallbackPowerRatio: 0.8,
+  /**
+   * pilot：**手动接管暂停窗**（毫秒，问题 7.2）。检测到用户手发 8521（非本端意图）→ 暂停自动驾驶至
+   *   「抵达手动目标」或本窗超时；不再自动取消 drive 勾选。
+   * @type {number}
+   */
+  driveManualPauseMs: 120000,
+  /**
+   * pilot：**威胁态/8521 在飞时的短重试间隔**（毫秒，问题 6.1）。威胁在身且本拍未派成 evade（或 8521 仍
+   *   在飞）时不再睡满 driveScanMs，按本间隔快速重拍，抢占 5s 睡眠窗。
+   * @type {number}
+   */
+  driveThreatRetryMs: 300,
+  /**
+   * pilot：**强制位移到店后回攻的短重试间隔**（毫秒，问题 7.3）。BOSS 窗仍开但回落点战力待查询/暂无候选时
+   *   按本间隔重拍，不睡满 driveScanMs。
+   * @type {number}
+   */
+  driveForcedShopRetryMs: 3000,
+  /**
+   * pilot：**点驻军战力缓存 TTL**（毫秒，问题 7.1）。8522 点信息查得的驻军战力在此 TTL 内复用，过期后复核。
+   * @type {number}
+   */
+  drivePointPowerTtlMs: 30000,
+  /**
+   * pilot：**同一点驻军战力查询限速**（毫秒，问题 7.1）。防止对同一候选点反复发 8522。
+   * @type {number}
+   */
+  drivePointPowerQueryGapMs: 30000,
+  /**
    * pilot：本场已到场打过的 BOSS 是否计入跳过账（与 `guard_policy==2` 联动）。
    *   true=跳过重复目标；false=只按石头奖励记录判（更激进，会重打同一个）。
    */

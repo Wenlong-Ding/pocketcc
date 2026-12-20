@@ -54,6 +54,7 @@ test('刻意差异：163 pilot 不拉黑（marched 预付）vs boss 长黑；142
   const r142 = REJECT_RULES[C.REJ_BOSS_AREA];
   assert.equal(r142.pilot.black, 'day');
   assert.equal(r142.pilot.onlyTag, 'boss-plane');
+  assert.equal(r142.pilot.clearReturn, true, '问题 7.3：142 清回攻待办（防重撞同点死循环）');
   assert.equal(r142.boss.area, 'demote');
   assert.equal(r142.boss.black, undefined);
   // 1115 问题3：降级只烧区域配对，退避用专用短窗 bossAreaDemoteMs(1s)，不用通用 5s

@@ -78,7 +78,6 @@ import {
   BUFF_SLOT_MAX,
   QUALITY_HIGH,
 } from './constants.js';
-import { configs, findFeature, saveFeature, applyFeature } from '../../../core/registry.js';
 import { bus, EVT } from '../../../core/bus.js';
 import { battlePresetOptions } from '../../../core/preset-label.js';
 
@@ -547,25 +546,15 @@ function buildEnv() {
       }
       return false;
     },
-    // 手动接管＝自动取消自动驾驶勾选（二轮收口）：用户手发 8521 与扩展 intent 不匹配时 pilot 调本口，
-    //   把面板 driveEnabled 落盘置 false 并走 applyFeature 单一路径停摆（≡ 用户手取消勾选，重启不复活）；
-    //   再 emit UI_REFRESH{rebuild} 让面板 checkbox 同步成未勾（面板关着记 pendingRebuild、开面板补）。
-    //   再次勾选即恢复（无闩锁）。已 false 直接 return（幂等：接管期间逐笔手动行军不重复落盘）。
-    driveAutoOff: function () {
-      const c = configs['secretRealm'];
-      if (!c || c.driveEnabled === false) return;
-      c.driveEnabled = false;
-      const f = findFeature('secretRealm');
-      if (!f) return;
-      saveFeature(f);
-      applyFeature(f);
-      bus.emit(EVT.UI_REFRESH, { rebuild: 'secretRealm' });
-      log.info('drive auto-off: user manual march took over (driveEnabled persisted false).');
-    },
     // boss→pilot 的在途转向快照口（1115 问题4②让位闸）：惰性读 pilot steerState，无 TO/未起回 null。
     pilotSteer: function () {
       const e = engines.drive;
       return e && typeof e.steerState === 'function' ? e.steerState() : null;
+    },
+    // boss→pilot 的威胁避战快照口（问题 6.5）：惰性读 pilot avoidState，BOSS 域避战档受击且可挪时令攻打引擎停发 8521。
+    pilotAvoid: function () {
+      const e = engines.drive;
+      return e && typeof e.avoidState === 'function' ? e.avoidState() : null;
     },
   };
 }

@@ -15,6 +15,7 @@ import {
   PAB_SHOP,
   PAB_TENT,
   PAB_COMMON_PLANE,
+  PAB_BOSS_PLANE,
   ST_PVP_READY,
   ST_PVP_FIGHTING,
 } from './constants.js';
@@ -342,10 +343,11 @@ export function pickShop(shops, ctx) {
  *     · 无 goal（逃袭档，#pickFleeTarget 语义）= 在安全点里取距当前最近的一个，用于“被拉线立即转移”。
  *     · 有 goal（跳板档，#hopTowardGoal 语义）= 在单跳可达窗（hopMaxD）内挑最能缩短到 goal 距离的落脚点，
  *       且**必须严格比当前点更逼近 goal**（防稀疏区 A↔B 无进展往复）；窗内无任何前进落脚点回 null（交回探索档换视野，不发不可取消的长途）。
- *   安全过滤沿用：排除当前点 / 当日拉黑 / 正被 PVP(state 11/12) / 已交战；requireFreeSlot 时再排除**任何驻军**；
- *   noMonster（面板「不打野」总闸关）时再排除 172——踏上即自动 PVE，不能当「只走过去」的落脚位（问题4/5/8/10/12）。
+ *   安全过滤沿用：排除当前点 / 当日拉黑 / 正被 PVP(state 11/12) / 已交战；**任何驻军（teams>0）一律排除**
+ *   （问题 6.3：主动跳上敌占点必须杜绝）；有在途行军指向的点也排除（marches/marchPolicy，与 901 视口同口径）；
+ *   noMonster 时再排除 172——踏上即自动 PVE，不能当「只走过去」的落脚位（问题4/5/8/10/12）。
  * @param {Array<{k:string,x:number,y:number,pt:number,state:number,isFight?:boolean,teams?:number}>} tiles 候选点数组
- * @param {{cur:{x:number,y:number},curKey:string,goal?:{x:number,y:number}|null,hopMaxD?:number,isBlack?:(k:string)=>boolean,isHot?:(k:string)=>boolean,requireFreeSlot?:boolean,noMonster?:boolean}} ctx
+ * @param {{cur:{x:number,y:number},curKey:string,goal?:{x:number,y:number}|null,hopMaxD?:number,isBlack?:(k:string)=>boolean,isHot?:(k:string)=>boolean,noMonster?:boolean,marches?:Array,marchPolicy?:number}} ctx
  * @returns {{x:number,y:number,pt:number}|null}
  */
 export function pickHopTile(tiles, ctx) {
@@ -355,7 +357,7 @@ export function pickHopTile(tiles, ctx) {
   const goal = ctx.goal || null;
   const isBlack = ctx.isBlack || null;
   const isHot = ctx.isHot || null;
-  const requireFreeSlot = ctx.requireFreeSlot === true;
+  const policy = ctx.marchPolicy || 0;
   const hmax = Number.isFinite(ctx.hopMaxD) && ctx.hopMaxD > 0 ? ctx.hopMaxD : Infinity;
   // 跳板档（有 goal）：当前点到 goal 的距离，作为「必须严格前进」闸——只接受比此处更逼近 goal 的落脚点。
   const apCur = goal ? dist(cur.x, cur.y, goal.x, goal.y) : 0;
@@ -374,7 +376,9 @@ export function pickHopTile(tiles, ctx) {
     if (isBlack && isBlack(t.k)) continue;
     if (t.state === ST_PVP_READY || t.state === ST_PVP_FIGHTING) continue;
     if (t.isFight) continue;
-    if (requireFreeSlot && t.teams > 0) continue; // 逃逸/败退落点必须完全无队：teams=1 仍会触发遭遇战（1115 实录三场全败）
+    // 问题 6.3：任何驻军（teams>0，含 teams=1）都是在打/会被打的点，绝不当跳板或逃袭落点
+    if (t.teams > 0) continue;
+    if (hasMarchTargeting(ctx.marches, t.x, t.y, policy)) continue; // 已有在途指向该点 → 不抢落点
     const d0 = dist(t.x, t.y, cur.x, cur.y);
     if (!(d0 > 0 && d0 <= hmax)) continue;
     const ap = goal ? dist(t.x, t.y, goal.x, goal.y) : d0;
@@ -393,4 +397,95 @@ export function pickHopTile(tiles, ctx) {
     }
   }
   return best || hotBest;
+}
+
+/** 距 BOSS 最近的敌驻军候选（弱敌回落公共筛）：排除当前点/拉黑/交战/在途指向，仅留有敌驻军(teams>0)的点；
+ *  区域一致（esrId，缺证放行）：与 #pickPlane 同口径——跨区点打不回本体（142），不选。 */
+function nearBossCandidates(tiles, ctx) {
+  const out = [];
+  if (!Array.isArray(tiles)) return out;
+  const curKey = ctx.curKey || '';
+  const boss = ctx.boss || { x: 0, y: 0 };
+  const esr = ctx.esrId || null;
+  const isBlack = ctx.isBlack || null;
+  const policy = ctx.marchPolicy || 0;
+  for (const t of tiles) {
+    const tpt = Number(t.pt);
+    if (
+      tpt !== PAB_BOSS_PLANE &&
+      tpt !== PAB_RESOURCE &&
+      tpt !== PAB_COMMON_PLANE &&
+      tpt !== PAB_TENT &&
+      tpt !== PAB_MONSTER
+    )
+      continue;
+    if (!t.k || t.k === curKey) continue;
+    if (isBlack && isBlack(t.k)) continue;
+    if (esr && t.esrId && t.esrId !== esr) continue; // 跨区域点：从那里打不回本体
+    if (t.state === ST_PVP_READY || t.state === ST_PVP_FIGHTING) continue;
+    if (t.isFight) continue;
+    if (!(Number(t.teams) > 0)) continue; // 空点是落脚位不是「杀过去」的目标
+    if (hasMarchTargeting(ctx.marches, t.x, t.y, policy)) continue;
+    out.push({ t: t, pt: tpt, d: dist(t.x, t.y, boss.x, boss.y) });
+  }
+  out.sort((a, b) => a.d - b.d);
+  return out;
+}
+
+/**
+ * 被打飞回商店后的弱敌回落选点（问题 7.1）：无空闲 BOSS 平台时，找距 BOSS 最近且驻军战力
+ * 低于 `myPower × ratio` 的敌驻军点杀过去。
+ * 战力由调用方经 powerAt(k) 注入（8522 点信息查询结果；未知/0 视为不可判，不选中）；
+ * 冷点优先（isHot）全热 fail-open。仍守「在途指向/交战/拉黑」闸。
+ * @param {Array} tiles
+ * @param {{curKey:string, boss:{x:number,y:number}, esrId?:number|null, myPower:number, ratio?:number,
+ *   powerAt:(k:string)=>number|null, marches?:Array, marchPolicy?:number,
+ *   isBlack?:(k:string)=>boolean, isHot?:(k:string)=>boolean}} ctx
+ * @returns {{x:number,y:number,pt:number}|null}
+ */
+export function pickWeakTileNearBoss(tiles, ctx) {
+  const myPower = Number(ctx.myPower) || 0;
+  if (!(myPower > 0) || typeof ctx.powerAt !== 'function') return null;
+  const ratio = Number.isFinite(ctx.ratio) && ctx.ratio > 0 ? Number(ctx.ratio) : 0.8;
+  const limit = myPower * ratio;
+  const isHot = ctx.isHot || null;
+  let cold = null;
+  let hot = null;
+  for (const c of nearBossCandidates(tiles, ctx)) {
+    const pw = Number(ctx.powerAt(c.t.k));
+    if (!(Number.isFinite(pw) && pw > 0 && pw < limit)) continue;
+    const hit = { x: c.t.x, y: c.t.y, pt: c.pt };
+    if (isHot && isHot(c.t.k)) {
+      if (!hot) hot = hit;
+    } else if (!cold) {
+      cold = hit;
+    }
+  }
+  return cold || hot;
+}
+
+/**
+ * 弱敌回落的前置查询候选（问题 7.1）：同形态筛后按距 BOSS 升序，取最近一个战力未知
+ * （powerAt 回 null/0）且不在同点查询冷却（queryAt/queryGapMs）内的点，供上层节奏化发 8522 点信息。
+ * @param {Array} tiles
+ * @param {{curKey:string, boss:{x:number,y:number}, esrId?:number|null, powerAt:(k:string)=>number|null,
+ *   queryAt?:(k:string)=>number, now?:number, queryGapMs?:number, marches?:Array, marchPolicy?:number,
+ *   isBlack?:(k:string)=>boolean}} ctx
+ * @returns {{x:number,y:number,pt:number,k:string}|null}
+ */
+export function pickNearBossNeedQuery(tiles, ctx) {
+  if (typeof ctx.powerAt !== 'function') return null;
+  const now = Number(ctx.now) || 0;
+  const gap = Number(ctx.queryGapMs) || 0;
+  const queryAt = ctx.queryAt || null;
+  for (const c of nearBossCandidates(tiles, ctx)) {
+    const pw = Number(ctx.powerAt(c.t.k));
+    if (Number.isFinite(pw) && pw > 0) continue; // 战力已知，无需再查
+    if (queryAt && gap > 0) {
+      const qat = Number(queryAt(c.t.k)) || 0;
+      if (qat > 0 && now - qat < gap) continue; // 同点查询冷却中
+    }
+    return { x: c.t.x, y: c.t.y, pt: c.pt, k: c.t.k };
+  }
+  return null;
 }
