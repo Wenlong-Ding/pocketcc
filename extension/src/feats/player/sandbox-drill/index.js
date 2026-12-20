@@ -17,6 +17,7 @@
  */
 import { CODE_NOT_SENT, parseData, rejectText } from '../../../core/util.js';
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { gameData, gameConf } from '../../../core/game-api.js';
 import { reactor } from '../../../core/reactor.js';
 import { createCycle } from '../../../core/cycle.js';
@@ -33,6 +34,9 @@ import {
 
 /** @type {ReturnType<createLog>} 模块日志器 */
 const log = createLog('SANDBOX-DRILL');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('sandboxDrill');
 /** @type {number} 挑战接受后的确认间隔（毫秒）：下一拍重查 1661 看余额 */
 const POLL_MS = 5000;
 /** @type {number} 查询失败/业务拒绝后的巡检间隔（毫秒） */
@@ -281,6 +285,10 @@ async function cycleRun() {
           staleHits,
           retries,
         );
+        behavior.once('沙盘演习今日挑战次数已用完', {
+          tone: 'notice',
+          onceKey: 'sandboxDrill.done.' + roundResetTs,
+        });
         return sleepToReset(roundResetTs);
       }
       // 复核重试只在首次打 warn（日志区可见）：完成态确认期间不逐次刷屏，后续重试留 debug 供排查
@@ -303,6 +311,10 @@ async function cycleRun() {
     }
     saveStamp(roundResetTs);
     log.info('sandbox daily challenges complete; server remaining=0.');
+    behavior.once('沙盘演习今日挑战次数已用完', {
+      tone: 'notice',
+      onceKey: 'sandboxDrill.done.' + roundResetTs,
+    });
     return sleepToReset(roundResetTs);
   }
   setRemain(roundResetTs, cur.time);
@@ -361,6 +373,15 @@ async function cycleRun() {
     enemyType,
     cfg.presetIndex,
     Math.max(cur.time - 1, 0),
+  );
+  behavior.ok(
+    '沙盘演习完成一次挑战（今日 ' +
+      attempts +
+      '/' +
+      cap +
+      '，剩余 ' +
+      Math.max(cur.time - 1, 0) +
+      ' 次）',
   );
   return POLL_MS;
 }
@@ -457,7 +478,7 @@ reactor.register({
   run: run,
 });
 
-export { cycleRun, install as installForTest, run as runForTest };
+export { cycleRun, install as installForTest };
 /** 单测专用：复位内存态，不启动 cycle。 */
 export function resetForTest() {
   resolvedResetTs = 0;

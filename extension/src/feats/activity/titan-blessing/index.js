@@ -53,6 +53,7 @@
  *   core/daily-stats 日账跨页持久；面板只读行「到账 N · 加速 普x/高y」，未读回前显示 '—'。
  */
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { sleep, serverTimeSec as utilServerTimeSec, todayStr } from '../../../core/util.js';
 import { createDrain } from '../../../core/drain.js';
 import { reactor } from '../../../core/reactor.js';
@@ -74,6 +75,9 @@ import {
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=TITAN_BLESSING） */
 const log = createLog('TITAN_BLESSING');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('titanBlessing');
 
 /** @type {number} 泰坦祝福活动 type；同一 push 载荷 showUiType="ActivityTitanBlessing"，无独立枚举，值已真机验证 */
 const ACTIVITY_TYPE_TITAN_BLESSING = 271;
@@ -365,6 +369,13 @@ function onActivityChange(activity, reason) {
         extra.left,
         extra.totalNum,
       );
+      behavior.notice(
+        '泰坦祝福本期领取已达上限（已领 ' +
+          (periodTotalNum == null ? '-' : periodTotalNum) +
+          '，剩余 ' +
+          (periodLeft == null ? '-' : periodLeft) +
+          '）',
+      );
       queue.length = 0;
       fallbackPending = false;
     } else {
@@ -372,6 +383,13 @@ function onActivityChange(activity, reason) {
         'claim quota refreshed, resume picking. claimed=%s;left=%s',
         periodTotalNum == null ? '-' : periodTotalNum,
         periodLeft == null ? '-' : periodLeft,
+      );
+      behavior.notice(
+        '泰坦祝福本期领取额度恢复（已领 ' +
+          (periodTotalNum == null ? '-' : periodTotalNum) +
+          '，剩余 ' +
+          (periodLeft == null ? '-' : periodLeft) +
+          '）',
       );
     }
   }
@@ -459,6 +477,14 @@ function onRewardPush(ev) {
       items.length,
       cp.claimed,
       cp.left,
+    );
+    behavior.ok(
+      '泰坦祝福空投到账' +
+        (items.length ? '（' + items.length + ' 项奖励）' : '') +
+        '，本期已领 ' +
+        cp.claimed +
+        '、剩余 ' +
+        cp.left,
     );
   }
 }

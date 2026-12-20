@@ -45,6 +45,7 @@
  * 所有 await 后校验本轮 signal，pause/resume 或跨活动结束后的旧回执不会继续发包。
  */
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { gameData, l10n } from '../../../core/game-api.js';
 import { item } from '../../../core/item.js';
 import { reactor } from '../../../core/reactor.js';
@@ -82,6 +83,9 @@ import {
 
 /** @type {ReturnType<createLog>} 模块日志器 */
 const log = createLog('SUPER-VALUE-GIFT');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('superValueGift');
 
 /**
  * 活动展示名：快照 name 多为本地化键，经 l10n.text 翻译；已是中文直接用，取不到回落 活动<id>。
@@ -197,8 +201,10 @@ function logClaimOk(activity, claimRet) {
   var items = rewardItemsText(claimedItemsOf(claimRet && claimRet.ret && claimRet.ret.data));
   if (items) {
     log.info('super-value claim ok. activityId=%s;activity=%s;items=%s', aid, name, items);
+    behavior.ok('已领取「' + name + '」活动奖励：' + items);
   } else {
     log.info('super-value claim ok. activityId=%s;activity=%s', aid, name);
+    behavior.ok('已领取「' + name + '」活动奖励');
   }
 }
 
@@ -217,6 +223,7 @@ function logClaimFailed(activity, claimRet, cmd) {
     cmd,
     (claimRet && claimRet.status) || 'rejected',
   );
+  behavior.fail('「' + activityName(activity) + '」活动奖励领取失败');
 }
 /** @type {string} hub 订阅标识（attach/watch/tune 共用的引用标签） */
 const TAG = 'super-value-gift';
@@ -516,6 +523,7 @@ function markTerminal(activity, nowSec, reason) {
   terminalUntil.set(aid, until);
   persistTerminal();
   log.info('cmd 3140 terminal. activityId=%s;reason=%s;resumeAt=%d', aid, reason, until);
+  behavior.notice('「' + activityName(activity) + '」联盟活动已完成，本期不再领取');
 }
 
 /**

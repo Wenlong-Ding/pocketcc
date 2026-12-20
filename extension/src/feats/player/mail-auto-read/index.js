@@ -40,6 +40,7 @@
  */
 import { bus, EVT } from '../../../core/bus.js';
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { reactor } from '../../../core/reactor.js';
 import { createCycle } from '../../../core/cycle.js';
 import { safeParse, sleep } from '../../../core/util.js';
@@ -49,6 +50,21 @@ import { mailBridge } from './api.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=MAIL-AUTO-READ） */
 const log = createLog('MAIL-AUTO-READ');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('mailAutoRead');
+
+/** @type {string[]} 邮件分组展示名（索引即 936 group 值） */
+const MAIL_GROUP_LABELS = ['', '联盟', '活动', '系统', '战报', '采集', '战役', '收藏'];
+
+/**
+ * 邮件分组展示名（未知组回落「第 N 组」）。
+ * @param {number} group 组值
+ * @returns {string}
+ */
+function groupLabel(group) {
+  return MAIL_GROUP_LABELS[group] || '第' + group + '组';
+}
 
 /** @type {number} 静默期兜底扫描间隔（毫秒）：推送漏收时的最长滞后 */
 const SCAN_MS = 15 * 60 * 1000;
@@ -213,6 +229,9 @@ function judgeProgress(blocked, group, before, snap, now) {
     after.total,
     Math.round(STUCK_MS / 60000),
   );
+  behavior.notice('「' + groupLabel(group) + '」邮件仍为未读，稍后再试', {
+    key: 'mailAutoRead.stuck.' + group,
+  });
 }
 
 /**
@@ -273,6 +292,10 @@ async function cycleRun() {
         Number(before.unread) || 0,
         titles.length ? titles.join('|') : '-',
       );
+      const unread = Number(before.unread) || 0;
+      const head =
+        '已读「' + groupLabel(g) + '」整组邮件' + (unread > 0 ? '（' + unread + ' 封未读）' : '');
+      behavior.ok(titles.length ? head + '：' + titles.join('、') : head);
       judgeProgress(stuck, g, before, mailBridge.snapshot(), Date.now());
     } else {
       log.warn(
@@ -281,6 +304,7 @@ async function cycleRun() {
         g,
         res.reason || 'unknown',
       );
+      behavior.fail('「' + groupLabel(g) + '」邮件已读失败');
     }
     syncStatus();
     if (i + 1 < plan.length) await sleep(SEND_GAP_MS, ctxRef ? ctxRef.signal : null);
