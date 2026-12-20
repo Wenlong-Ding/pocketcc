@@ -2034,25 +2034,44 @@ export function todayText(snap) {
 }
 
 /**
- * 面板「今日」字段取值：先踢日账懒加载（读回成功会 poke 面板），本地日账未读回前显示 '—'；
- * 读回后权威到账逐类型采集（gameData.itemDropReceivedNum）并配本地加速账交给 todaySnapshot/todayText。
- * @returns {string}
+ * 采集今日状态快照：先踢日账懒加载（读回成功会 poke 面板），未读回返回 null（面板各行显示 '—'）；
+ * 读回后权威到账逐类型采集（gameData.itemDropReceivedNum）并配本地加速账交给 todaySnapshot。
+ * @returns {{byId:Object<string,number>, normal:number, advanced:number}|null}
  */
-function todayRowText() {
+function todaySnap() {
   dailyLedger.ensureLoaded();
-  if (!dailyLedger.loaded()) return '—';
+  if (!dailyLedger.loaded()) return null;
   var auth = { byId: {} };
   var arriveBy = {};
   for (var i = 0; i < FLOATS.length; i++) {
     auth.byId[FLOATS[i].id] = gameData.itemDropReceivedNum(FLOATS[i].entityType);
     arriveBy[FLOATS[i].id] = dailyLedger.get('arrive_' + FLOATS[i].id);
   }
-  var snap = todaySnapshot(auth, {
+  return todaySnapshot(auth, {
     arriveBy: arriveBy,
     normal: dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL),
     advanced: dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED),
   });
-  return todayText(snap);
+}
+
+/**
+ * 状态区单项到账值：快照未读回 '—'，0 照写 '0'。
+ * @param {string} floatId FLOATS[].id
+ * @returns {string}
+ */
+function todayArriveValue(floatId) {
+  var snap = todaySnap();
+  return snap ? String(snap.byId[floatId]) : '—';
+}
+
+/**
+ * 状态区单项加速消耗值：快照未读回 '—'，0 照写 '0'。
+ * @param {'normal'|'advanced'} kind 加速档
+ * @returns {string}
+ */
+function todayAccelValue(kind) {
+  var snap = todaySnap();
+  return snap ? String(snap[kind]) : '—';
 }
 
 /**
@@ -2070,12 +2089,42 @@ reactor.register({
   defaults: { enabled: false, accelEnabled: false, accelTargetSec: 0 },
   fields: [
     {
-      // 「今日」状态行标准格式（规范见 extension/docs/daily-status.md）：单行 text，分项固定顺序、0 照写；
+      // 状态区（规范见 extension/docs/daily-status.md）：每项今日数据独立一行，0 照写、未读回 '—'；
       // 到账读游戏权威日计数（gameData.itemDropReceivedNum，含手动/跨页），不可读整组回退本地日账；加速取本地日账逐道具（扩展自动加速）
-      key: '_dailyInfo',
+      key: '_todayChip',
       type: 'text',
-      label: '今日',
-      get: todayRowText,
+      label: '今日芯片祝福',
+      status: true,
+      get: function () {
+        return todayArriveValue('CHIP_BLESSING');
+      },
+    },
+    {
+      key: '_todayPinball',
+      type: 'text',
+      label: '今日新年弹珠',
+      status: true,
+      get: function () {
+        return todayArriveValue('NEWYEAR2026_PINBALL');
+      },
+    },
+    {
+      key: '_todayAccelAdv',
+      type: 'text',
+      label: '今日高级加速',
+      status: true,
+      get: function () {
+        return todayAccelValue('advanced');
+      },
+    },
+    {
+      key: '_todayAccelNormal',
+      type: 'text',
+      label: '今日普通加速',
+      status: true,
+      get: function () {
+        return todayAccelValue('normal');
+      },
     },
     {
       // 花车空投已抽为独立 feature 卡片：卡片主体默认收起（点标题行展开），故「行军加速」段不再自带折叠，避免双层折叠

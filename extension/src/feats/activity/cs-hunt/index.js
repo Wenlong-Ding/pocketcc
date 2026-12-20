@@ -356,7 +356,7 @@ function huntCountText() {
  */
 function shipMaterialText() {
   var n = shipTodaySentMaterials();
-  return n == null ? '—' : '今日已送 ' + n + ' 个';
+  return n == null ? '—' : '已送 ' + n + ' 个';
 }
 
 /**
@@ -613,14 +613,14 @@ reactor.register({
       key: '_huntCount',
       type: 'text',
       label: '夺宝次数',
-      section: '玩法状态',
+      status: true,
       get: huntCountText,
     },
     {
       key: '_shipMaterial',
       type: 'text',
-      label: '飞船材料',
-      section: '玩法状态',
+      label: '今日飞船材料',
+      status: true,
       get: shipMaterialText,
     },
     // 夺宝飞船（用户口径 2026-12-15：「活动设置」分组下只放一枚开关）

@@ -65,7 +65,7 @@ import { PilotEngine } from './pilot.js';
 import { PLANS, planIds } from './plans.js';
 import { ScoutEngine } from './scout.js';
 import { TeamEngine, sanitizeTeamUids, sanitizeTeamPresets } from './team.js';
-import { sunLocked, sessionStatusText } from './session.js';
+import { sunLocked, sessionSignText, sessionDayText } from './session.js';
 import {
   CMD_MARCH_MOVE,
   TABLE_ITEM,
@@ -1061,9 +1061,27 @@ reactor.register({
       key: '_teamSession',
       type: 'text',
       label: '本周期场次',
-      section: '自动组队',
+      status: true,
       get: function () {
-        return sessionStatusText(secretRealm.activitySnapshot(), Date.now());
+        return sessionSignText(secretRealm.activitySnapshot(), Date.now());
+      },
+    },
+    {
+      key: '_teamSat',
+      type: 'text',
+      label: '周六场次',
+      status: true,
+      get: function () {
+        return sessionDayText(secretRealm.activitySnapshot(), 'sat', Date.now());
+      },
+    },
+    {
+      key: '_teamSun',
+      type: 'text',
+      label: '周日场次',
+      status: true,
+      get: function () {
+        return sessionDayText(secretRealm.activitySnapshot(), 'sun', Date.now());
       },
     },
     {
@@ -1149,7 +1167,7 @@ reactor.register({
       key: '_teamGo',
       type: 'text',
       label: '出发状态',
-      section: '自动组队',
+      status: true,
       showIf: function (cfg) {
         return !!(cfg && cfg.teamAutoGo);
       },
@@ -1165,6 +1183,7 @@ reactor.register({
       section: '物品持有',
       sortable: true,
       orderKey: 'pickOrder',
+      nameGrow: true,
       // 两渠道共用一个目标持有量 T（行内数字）：拾取勾 on、商店补货勾 shop（channel2）——
       //   物品只有持有上限、没有渠道上限，所以两渠道共用同一份清单（补货渠道由 channel2 表达）。
       channel2: {
@@ -1204,7 +1223,7 @@ reactor.register({
       key: '_shopPlan',
       type: 'text',
       label: '商店计划',
-      section: '自动驾驶',
+      status: true,
       showIf: driveLeaderOn,
       get: function () {
         try {

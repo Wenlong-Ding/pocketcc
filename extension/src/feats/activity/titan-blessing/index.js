@@ -976,24 +976,42 @@ reactor.register({
       key: '_periodLeft',
       type: 'text',
       label: '本期剩余',
+      status: true,
       get: function () {
         return periodLeft == null ? '—' : String(periodLeft);
       },
     },
     {
-      key: '_dailyInfo',
+      key: '_todayArrive',
       type: 'text',
-      label: '今日',
+      label: '今日宝藏图',
+      status: true,
       get: function () {
+        dailyLedger.ensureLoaded();
         if (!dailyLedger.loaded()) return '—';
-        return (
-          '到账 ' +
-          todayArrive() +
-          ' · 加速 普' +
-          dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL) +
-          '/高' +
-          dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED)
-        );
+        return String(todayArrive());
+      },
+    },
+    {
+      key: '_todayAccelAdv',
+      type: 'text',
+      label: '今日高级加速',
+      status: true,
+      get: function () {
+        dailyLedger.ensureLoaded();
+        if (!dailyLedger.loaded()) return '—';
+        return String(dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED));
+      },
+    },
+    {
+      key: '_todayAccelNormal',
+      type: 'text',
+      label: '今日普通加速',
+      status: true,
+      get: function () {
+        dailyLedger.ensureLoaded();
+        if (!dailyLedger.loaded()) return '—';
+        return String(dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL));
       },
     },
     {

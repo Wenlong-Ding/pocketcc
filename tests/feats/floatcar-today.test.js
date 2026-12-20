@@ -1,6 +1,6 @@
-// floatcar「今日」状态行标准格式与计数口径离线单测（规范见 extension/docs/daily-status.md）：
-//   ① 形态：fields[0] `_dailyInfo` 为 type:'text' / label:'今日' 单行（不是 infogrid / multiline / 无 hint），
-//      文案 `芯10/弹0 · 加速 普0/高1`，分项固定顺序、0 值照写；未读回 '—'。
+// floatcar 状态区与计数口径离线单测（规范见 extension/docs/daily-status.md）：
+//   ① 形态：状态区 4 行独立 status:true text（今日芯片祝福 / 今日新年弹珠 / 今日高级加速 / 今日普通加速），
+//      0 值照写、未读回 '—'；旧单行 `_dailyInfo` 已拆。
 //   ② 计数：到账读游戏权威日计数 gameData.itemDropReceivedNum（登录全量 + 10053 增量，含手动/跨页），
 //      任一类不可读整组回退本地日账分类型到账；加速仍取 920 逐道具日账。
 //   ③ 21653 num 是数组：luckyBagOrds 逐元素展开，onLuckyBagPush 逐箱去重计数，不得 join 合并成一个 key 只计 1。
@@ -130,36 +130,60 @@ test('luckyBagOrds：num 数组逐元素展开（多箱各自成箱序号，Int6
 
 const spec = reactor.list().find((s) => s.id === 'floatCar');
 const fields = (spec && spec.fields) || [];
-const dailyField = fields[0];
+const statusFields = fields.filter((f) => f.status);
+const fieldOf = (key) => fields.find((f) => f.key === key);
 
-test('字段形态：fields[0] 为单行 text「今日」，无 infogrid / multiline / hint', () => {
+test('字段形态：状态区 4 行独立 status:true text，无 infogrid / multiline', () => {
   assert.ok(spec, 'floatCar spec 未注册');
-  assert.equal(dailyField.key, '_dailyInfo');
-  assert.equal(dailyField.type, 'text');
-  assert.equal(dailyField.label, '今日');
-  assert.equal(dailyField.multiline, undefined);
-  assert.equal(dailyField.inline, undefined);
-  assert.equal(dailyField.hint, undefined);
-  assert.equal(dailyField.rows, undefined);
-  assert.equal(dailyField.columns, undefined);
+  assert.deepEqual(
+    statusFields.map((f) => [f.key, f.label]),
+    [
+      ['_todayChip', '今日芯片祝福'],
+      ['_todayPinball', '今日新年弹珠'],
+      ['_todayAccelAdv', '今日高级加速'],
+      ['_todayAccelNormal', '今日普通加速'],
+    ],
+  );
+  for (const f of statusFields) {
+    assert.equal(f.type, 'text');
+    assert.equal(f.status, true);
+    assert.equal(f.multiline, undefined);
+    assert.equal(f.inline, undefined);
+    assert.equal(f.hint, undefined);
+    assert.equal(f.rows, undefined);
+    assert.equal(f.columns, undefined);
+  }
   assert.equal(
     fields.filter((f) => f.type === 'infogrid').length,
     0,
-    '今日行不得再用 infogrid 表格形态',
+    '状态行不得再用 infogrid 表格形态',
   );
   assert.deepEqual(
     fields.map((f) => f.key),
-    ['_dailyInfo', 'accelEnabled', 'accelTargetSec'],
+    [
+      '_todayChip',
+      '_todayPinball',
+      '_todayAccelAdv',
+      '_todayAccelNormal',
+      'accelEnabled',
+      'accelTargetSec',
+    ],
   );
 });
 
-test('面板取值：未读回 — → 权威优先 → 任一缺失整组回退日账', async () => {
+test('面板取值：未读回 — → 权威优先 → 任一缺失整组回退日账 → 0 照写', async () => {
   const FIXED_SEC = 1763000000;
   const TODAY = todayStr(FIXED_SEC);
   const origServerTime = gameData.serverTime;
   const origItemDrop = gameData.itemDropReceivedNum;
   const origGet = storage.data.get;
   const origSet = storage.data.set;
+  const getValues = () => ({
+    chip: fieldOf('_todayChip').get({}),
+    pinball: fieldOf('_todayPinball').get({}),
+    adv: fieldOf('_todayAccelAdv').get({}),
+    normal: fieldOf('_todayAccelNormal').get({}),
+  });
   gameData.serverTime = () => FIXED_SEC;
   storage.data.get = async () => ({
     date: TODAY,
@@ -174,18 +198,22 @@ test('面板取值：未读回 — → 权威优先 → 任一缺失整组回退
   });
   storage.data.set = async () => {};
   try {
-    // 本地日账异步读回：同步首次读取尚未 loaded → '—'
-    assert.equal(dailyField.get({}), '—');
+    // 本地日账异步读回：同步首次读取尚未 loaded → 全行 '—'（不谎报 0）
+    const before = getValues();
+    assert.equal(before.chip, '—');
+    assert.equal(before.pinball, '—');
+    assert.equal(before.adv, '—');
+    assert.equal(before.normal, '—');
     await tick();
-    // 权威全可读：覆盖日账分类型到账；加速仍取 920 逐道具日账
+    // 权威全可读：覆盖日账分类型到账（0 照写）；加速仍取 920 逐道具日账
     gameData.itemDropReceivedNum = (t) => (t === 259 ? 10 : 0);
-    assert.equal(dailyField.get({}), '芯10/弹0 · 加速 普1/高4');
+    assert.deepEqual(getValues(), { chip: '10', pinball: '0', adv: '4', normal: '1' });
     // 任一类型权威不可读：整组回退日账分类型到账（不混拼 10/2）
     gameData.itemDropReceivedNum = (t) => (t === 259 ? 10 : null);
-    assert.equal(dailyField.get({}), '芯3/弹2 · 加速 普1/高4');
+    assert.deepEqual(getValues(), { chip: '3', pinball: '2', adv: '4', normal: '1' });
     // 全部不可读：仍回退日账，不谎报 0
     gameData.itemDropReceivedNum = () => null;
-    assert.equal(dailyField.get({}), '芯3/弹2 · 加速 普1/高4');
+    assert.deepEqual(getValues(), { chip: '3', pinball: '2', adv: '4', normal: '1' });
   } finally {
     gameData.serverTime = origServerTime;
     gameData.itemDropReceivedNum = origItemDrop;
@@ -210,15 +238,23 @@ test('源码闸：21653 逐箱计数（不 join 合并），面板到账读权�
   );
   assert.ok(!pushBody[0].includes(".join(',')"), '不得 join 多箱合并成一个 key');
 
-  const rowBody = src.match(/function todayRowText\(\) \{[\s\S]*?\n\}/);
-  assert.ok(rowBody, 'todayRowText 实现缺失');
-  assert.ok(rowBody[0].includes('gameData.itemDropReceivedNum('), '面板到账须读权威日计数');
-  assert.ok(rowBody[0].includes('todaySnapshot(') && rowBody[0].includes('todayText('));
+  const snapBody = src.match(/function todaySnap\(\) \{[\s\S]*?\n\}/);
+  assert.ok(snapBody, 'todaySnap 实现缺失');
+  assert.ok(snapBody[0].includes('gameData.itemDropReceivedNum('), '面板到账须读权威日计数');
+  assert.ok(snapBody[0].includes('todaySnapshot('));
 
-  const dailyBlock = src.match(/key: '_dailyInfo'[\s\S]*?\n {4}\},/);
-  assert.ok(dailyBlock, '_dailyInfo 字段声明缺失');
-  assert.ok(dailyBlock[0].includes("type: 'text'"), '_dailyInfo 必须为单行 text');
-  assert.ok(dailyBlock[0].includes("label: '今日'"), '_dailyInfo label 必须为 今日');
-  assert.ok(!/key: '_dailyInfo'[^}]*infogrid/.test(src), '_dailyInfo 不得再用 infogrid');
+  for (const [key, label] of [
+    ['_todayChip', '今日芯片祝福'],
+    ['_todayPinball', '今日新年弹珠'],
+    ['_todayAccelAdv', '今日高级加速'],
+    ['_todayAccelNormal', '今日普通加速'],
+  ]) {
+    const block = src.match(new RegExp(`key: '${key}'[\\s\\S]*?\\n {4}\\},`));
+    assert.ok(block, `${key} 字段声明缺失`);
+    assert.ok(block[0].includes("type: 'text'"), `${key} 必须为 text`);
+    assert.ok(block[0].includes('status: true'), `${key} 必须为状态区行`);
+    assert.ok(block[0].includes(`label: '${label}'`), `${key} label 必须为 ${label}`);
+  }
+  assert.ok(!src.includes('_dailyInfo'), '旧单行 _dailyInfo 应已拆除');
   assert.ok(!src.includes('dailyRows'), '旧 dailyRows 行集应已删除');
 });
