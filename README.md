@@ -86,7 +86,7 @@
 
 ### 安卓手机端
 
-1. [下载 APK](https://pocketcc.oss-cn-beijing.aliyuncs.com/mobile/android/snapshot/pocketcc-1.0.1-f718aa9f.apk.bin)，把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
+1. [下载 APK](https://pocketcc.oss-cn-beijing.aliyuncs.com/mobile/android/snapshot/pocketcc-1.0.1-4b715f6d.apk.bin)，把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
 2. 安装时按系统提示允许当前来源「安装未知应用」；
 3. 打开应用登录游戏，主城就绪后右下角出现浮动图标。
 
@@ -97,7 +97,7 @@
 
 ### Chrome / Edge 扩展
 
-1. [下载安装包](https://pocketcc.oss-cn-beijing.aliyuncs.com/extension/snapshot/pocketcc-extension-1.0.1-411ed7c2.zip)并解压，得到 `pocketcc-extension/` 目录；
+1. [下载安装包](https://pocketcc.oss-cn-beijing.aliyuncs.com/extension/snapshot/pocketcc-extension-1.0.1-e62ac022.zip)并解压，得到 `pocketcc-extension/` 目录；
 2. 地址栏进入 `edge://extensions`（或 `chrome://extensions`），打开「开发人员模式」，点「加载解压缩的扩展」，选择**解压出来的 `pocketcc-extension/` 目录**（误选压缩包外层目录会报清单缺失）；
 3. 打开游戏页登录，主城就绪后右下角出现浮动图标。
 
