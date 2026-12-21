@@ -73,7 +73,7 @@ description: pocketcc dashcam 报文录制服务（Rust workspace + Tauri 2 桌�
 
 ## 更新与打包
 
-- 脚本：根目录统一入口 `npm run pack:dashcam:local -- [--channel=snapshot|release]`（本机 target，缺省 snapshot）；GitHub Actions 用 `npm run pack:dashcam:github -- --channel=... --targets=core|all|...`（经 gh 触发 workflow、等待并下载产物到 `dashcam/out/<channel>/<target>/`；`--print-matrix` 预览矩阵、`--dry-run` 只打印命令、`--no-wait` 只触发），工作流 `.github/workflows/dashcam-build.yml` 内部在 runner 上直接调 `scripts/pack-dashcam-ci.mjs`。产物 `dashcam/out/<channel>/<target>/{oss,portable,upload-instructions.txt}`。
+- 脚本：根目录统一入口 `npm run pack:dashcam:local -- [--channel=snapshot|release]`（本机 target，缺省 snapshot）；GitHub Actions 用 `npm run pack:dashcam:github -- --channel=... --targets=core|all|...`（经 gh 触发 workflow、等待并下载产物到 `dashcam/out/<channel>/<target>/`；断网/5xx 自动退避重试，触发响应丢失先探测 run 去重，`--max-wait-min` 控总时限（缺省 180，0 不限）；`--print-matrix` 预览矩阵、`--dry-run` 只打印命令、`--no-wait` 只触发），工作流 `.github/workflows/dashcam-build.yml` 内部在 runner 上直接调 `scripts/pack-dashcam-ci.mjs`。产物 `dashcam/out/<channel>/<target>/{oss,portable,upload-instructions.txt}`。
 - 通道 `snapshot`（身份 `version@build8`）/`release`（身份 `version`）；OSS `https://pocketcc.oss-cn-beijing.aliyuncs.com/dashcam/<channel>/<target>/latest.json` 与归档同目录；归档名 `pocketcc-dashcam-<version>[-<build8>]-<target>.<ext>`；先传归档后传 `latest.json`。release 远端守卫拒绝降级与同版本不同摘要。
 - 签名算法 `ecdsa-p256-sha256`，载荷 `<latest>\n<sha256>`，P1363 Base64；打包脚本用私钥推导公钥与 `UPDATE_PUBKEY_SPKI` 比对，不一致直接失败。架构：`win-x64,win-arm64,mac-x64,mac-arm64,mac-universal,linux-x64,linux-arm64`。dashcam 不做壳+远程体，更新替换完整绿色包（主程序+CLI，macOS 为 `pocketcc-dashcam.app`+`pocketcc-dashcam-cli`），失败回滚；改名后旧包内的旧版 updater 不识别新命名，跨这次改名需手动替换一次。
 - 开发构建通道 `dev`、更新关闭；打包脚本通过 `DASHCAM_CHANNEL/DASHCAM_UPDATE_BASE/DASHCAM_TARGET/DASHCAM_BUILD_ID` 注入构建信息。

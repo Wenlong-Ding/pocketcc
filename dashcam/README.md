@@ -377,14 +377,15 @@ npm run pack:dashcam:local -- --channel=snapshot --notes="修复说明"
 npm run pack:dashcam:github -- --channel=snapshot --targets=all --notes="修复说明"
 ```
 
-脚本会校验 `gh` 已登录，触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，等待 `gh run watch` 完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。失败时返回非零并打印 run 地址；上传 OSS 走 `npm run publish:dashcam -- --channel=<channel> --targets=all`（顺序同各 target 的 `upload-instructions.txt`：先归档，最后 `latest.json`）。
+脚本会校验 `gh` 已登录，触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，轮询运行状态直到完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。网络中断或 GitHub 5xx 时自动按 `2s→5s→10s→20s→30s→60s` 退避重试：触发命令响应丢失时先探测是否已创建 run 再决定是否重发（避免重复触发），等待阶段轮询 `gh run view` 状态而非长连接 `gh run watch`，下载失败会重建临时目录重试；仅工作流 `completed` 且 `conclusion` 非 `success` 才判失败。失败时返回非零并打印 run 地址；上传 OSS 走 `npm run publish:dashcam -- --channel=<channel> --targets=all`（顺序同各 target 的 `upload-instructions.txt`：先归档，最后 `latest.json`）。
 
 - `--targets`：`core`（缺省）= `win-x64,mac-arm64,mac-x64,linux-x64`；`all` = 全部 7 个（另含 `win-arm64`、`linux-arm64`、`mac-universal`）；也可填逗号分隔的子集。
 - `--notes`：写入 `latest.json` 的更新说明。
 - `--ref`：运行 workflow 的 branch/tag（缺省 `main`）。
+- `--max-wait-min`：网络异常重试与等待总时限（分钟，缺省 `180`；`0` 表示不限）。
 - `--print-matrix`：只在本地打印 Actions 矩阵，不触发网络。
 - `--dry-run`：只打印将执行的 `gh` 命令，不触发。
-- `--no-wait`：触发后立即返回，不等待也不下载产物。
+- `--no-wait`：触发并确认 run 创建后立即返回，不等待也不下载产物。
 
 前提：本机已安装并登录 `gh`（`gh auth login`）；工作流已提交到默认分支，且仓库 Secret `UPDATE_SIGN_KEY_PEM` 已配置。也可以在 GitHub Actions 页面手动 **Run workflow**（输入项与上面相同）。矩阵可在本地预览：
 

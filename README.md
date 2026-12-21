@@ -197,7 +197,7 @@ node cli.js parse && node cli.js html     # 解码入库 → 渲染 analysis/<id
 | 浏览器扩展（壳）         | `npm run pack:extension:shell -- --channel=snapshot`                 | `extension/out/<通道>/pocketcc-extension/` 壳目录 + `oss/` 下壳 zip 与 `shell.json`（免密钥，不碰 `latest.json` 与远程体正文）；上传 `publish:extension:shell`                          |
 | mobile / Android         | `npm run pack:mobile:android -- --channel=snapshot`                  | `mobile/out/android/<通道>/`：`pocketcc.apk` 与 `oss/`（`pocketcc-<ver>.apk.bin` + `apk.json`）；透传 `--notes`/`--variant`/`--gradle`/`--offline`；上传 `publish:mobile:android`     |
 | dashcam / 本机           | `npm run pack:dashcam:local -- --channel=snapshot`                   | `dashcam/out/<通道>/<target>/`：本机当前 target 的绿色包与 `oss/` 待上传件；上传 `publish:dashcam`                                                                                    |
-| dashcam / GitHub Actions | `npm run pack:dashcam:github -- --channel=snapshot --targets=all`    | 经 `gh` 触发 `.github/workflows/dashcam-build.yml`，等待并下载各 target 产物到 `dashcam/out/<通道>/<target>/`；`--print-matrix` 仅预览矩阵，`--dry-run` 打印命令，`--no-wait` 只触发 |
+| dashcam / GitHub Actions | `npm run pack:dashcam:github -- --channel=snapshot --targets=all`    | 经 `gh` 触发 `.github/workflows/dashcam-build.yml`，等待并下载各 target 产物到 `dashcam/out/<通道>/<target>/`；断网自动退避重试（`--max-wait-min` 控总时限）；`--print-matrix` 仅预览矩阵，`--dry-run` 打印命令，`--no-wait` 只触发 |
 
 各模块的调试命令保持原样：`npm run build`（扩展）、`cd mobile && npm run apk:dev`（手机端调试 APK）。
 

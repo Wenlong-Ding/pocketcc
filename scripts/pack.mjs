@@ -81,8 +81,10 @@ const HELP = {
   npm run pack:dashcam:github -- [--channel=snapshot|release] [选项]
 
 选项：--targets=core|all|<逗号分隔 target>（缺省 core） --notes=<text> --ref=<branch|tag>（缺省 main）
+      --max-wait-min=<分钟> 网络异常重试与等待总时限（缺省 180；0 不限）
       --print-matrix 仅打印矩阵 --dry-run 只打印 gh 命令 --no-wait 只触发不等待不下载
 说明：经 gh 触发 .github/workflows/dashcam-build.yml，成功后下载产物到 dashcam/out/<channel>/<target>/；
+      断网/超时自动退避重试（触发响应丢失先探测 run，避免重复触发）；
       上传走 npm run publish:dashcam -- --channel=<...> --targets=all。前提：gh 已登录、工作流已在默认分支、
       Secret UPDATE_SIGN_KEY_PEM 已配置。`,
 };
