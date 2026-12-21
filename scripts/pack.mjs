@@ -79,12 +79,23 @@ const HELP = {
 
 用法：
   npm run pack:dashcam:github -- [--channel=snapshot|release] [选项]
+  npm run pack:dashcam:github -- --resume=<任务编号> [选项]
 
 选项：--targets=core|all|<逗号分隔 target>（缺省 core） --notes=<text> --ref=<branch|tag>（缺省 main）
-      --max-wait-min=<分钟> 网络异常重试与等待总时限（缺省 180；0 不限）
-      --print-matrix 仅打印矩阵 --dry-run 只打印 gh 命令 --no-wait 只触发不等待不下载
-说明：经 gh 触发 .github/workflows/dashcam-build.yml，成功后下载产物到 dashcam/out/<channel>/<target>/；
-      断网/超时自动退避重试（触发响应丢失先探测 run，避免重复触发）；
+      --max-wait-min=<分钟> 本次网络异常重试与等待总时限（缺省 180；0 不限）
+      --run-retries=<次数> 工作流失败后自动重跑失败任务的次数（缺省 3；0 不重试）
+      --resume=<任务编号> 按任务保存的状态续跑（dc-YYYYMMDD-HHmmss-xxxx）
+      --no-progress 关闭每 target 进度条，仅输出普通日志
+      --print-matrix 仅打印矩阵 --dry-run 只打印 gh 命令/续跑计划
+      --no-wait 只触发不等待不下载（之后用 --resume=<编号> 续跑）
+说明：每次开始打印唯一任务编号并把进度保存到 dashcam/out/.tasks/<编号>.json；断网、超时、
+      Ctrl+C 或下载中断后用 --resume=<编号> 续跑：不重复触发工作流，只重跑失败 job，
+      只下载缺失或校验失败的 target（--resume 沿用保存的 channel/targets/notes/ref，不能与
+      这些参数、--no-wait、--print-matrix 同用；--max-wait-min 重新计时，--run-retries 可调大预算）。
+      经 gh 触发 .github/workflows/dashcam-build.yml，成功后下载产物到 dashcam/out/<channel>/<target>/；
+      等待时显示每个 target 的进度条（非 TTY 自动降级为普通日志）；断网/超时自动退避重试
+      （触发响应丢失先探测 run，避免重复触发）；工作流失败/取消时按 attempt 自动重跑失败任务
+      （gh run rerun --failed）；下载先到临时目录，校验 latest.json 与归档 sha256 后原子替换正式目录；
       上传走 npm run publish:dashcam -- --channel=<...> --targets=all。前提：gh 已登录、工作流已在默认分支、
       Secret UPDATE_SIGN_KEY_PEM 已配置。`,
 };
@@ -193,6 +204,13 @@ function main() {
   if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
     usage(mod);
     process.exit(0);
+  }
+  if (mod === 'dashcam:github') {
+    const hasResume = rawArgs.some((arg) => arg === '--resume' || arg.startsWith('--resume='));
+    if (hasResume) {
+      run('scripts/pack-dashcam-github.mjs', rawArgs);
+      return;
+    }
   }
   const { channel, rest } = splitChannel(rawArgs);
 

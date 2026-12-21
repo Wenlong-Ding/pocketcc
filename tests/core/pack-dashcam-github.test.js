@@ -1,23 +1,29 @@
 // pack-dashcam-github 断网容错单测：错误分类、退避、触发去重、状态轮询与下载重试，不联网。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   assertKnownArgs,
   DEFAULT_MAX_WAIT_MIN,
+  DEFAULT_RUN_RETRIES,
   dispatchWorkflow,
   downloadTarget,
   isTransientGhFailure,
   isTransientGhText,
   listWorkflowRuns,
   parseMaxWaitMin,
+  parseRunRetries,
   parseRunUrl,
   pickNewRun,
+  rerunFailedRun,
   retryDelayMs,
   waitForRun,
   waitForRunCompletion,
+  waitForRunSuccess,
+  workflowRerunArgs,
   workflowRunArgs,
 } from '../../scripts/pack-dashcam-github.mjs';
 
@@ -71,6 +77,17 @@ test('退避序列与 --max-wait-min 解析', () => {
   assert.throws(() => parseMaxWaitMin(''), /非负整数/);
 });
 
+test('--run-retries 解析：缺省重试次数与非法值校验', () => {
+  assert.equal(DEFAULT_RUN_RETRIES, 3);
+  assert.equal(parseRunRetries(undefined), DEFAULT_RUN_RETRIES);
+  assert.equal(parseRunRetries('0'), 0);
+  assert.equal(parseRunRetries('4'), 4);
+  assert.throws(() => parseRunRetries('-1'), /非负整数/);
+  assert.throws(() => parseRunRetries('abc'), /非负整数/);
+  assert.throws(() => parseRunRetries('1.5'), /非负整数/);
+  assert.throws(() => parseRunRetries(''), /非负整数/);
+});
+
 test('assertKnownArgs：接受既有选项，拒绝单横线与未知参数', () => {
   assert.doesNotThrow(() =>
     assertKnownArgs([
@@ -79,6 +96,9 @@ test('assertKnownArgs：接受既有选项，拒绝单横线与未知参数', ()
       '--notes=修复说明',
       '--ref=dev-20261203',
       '--max-wait-min=30',
+      '--run-retries=2',
+      '--resume=dc-20261222-004512-7f3a',
+      '--no-progress',
       '--no-wait',
       '--dry-run',
       '--print-matrix',
@@ -117,6 +137,7 @@ test('parseRunUrl / workflowRunArgs 保持既有参数形态', () => {
     workflowRunArgs('main', 'snapshot', 'win-x64', '').some((arg) => arg.startsWith('notes=')),
     false,
   );
+  assert.deepEqual(workflowRerunArgs(12345), ['run', 'rerun', '12345', '--failed']);
 });
 
 test('pickNewRun：过滤基线、优先同 ref、按创建时间与 id 取最新', () => {
@@ -260,6 +281,130 @@ test('waitForRunCompletion：轮询状态，completed 后才按 conclusion 判�
   );
 });
 
+test('waitForRunSuccess：失败后自动重跑失败任务并等待新 attempt 成功', async () => {
+  const spawnCalls = [];
+  const states = [
+    {
+      status: 'completed',
+      conclusion: 'failure',
+      url: 'https://github.com/o/r/actions/runs/9',
+      attempt: 1,
+    },
+    {
+      status: 'queued',
+      conclusion: '',
+      url: 'https://github.com/o/r/actions/runs/9',
+      attempt: 2,
+    },
+    {
+      status: 'completed',
+      conclusion: 'success',
+      url: 'https://github.com/o/r/actions/runs/9',
+      attempt: 2,
+    },
+  ];
+  let i = 0;
+  const sleeps = [];
+  const result = await waitForRunSuccess('9', {
+    retries: 2,
+    sleepFn: async (ms) => sleeps.push(ms),
+    spawnFn: (args) => {
+      spawnCalls.push(args);
+      return { status: 0, stdout: '', stderr: '' };
+    },
+    fetchState: async () => states[Math.min(i++, states.length - 1)],
+  });
+  assert.equal(result.conclusion, 'success');
+  assert.equal(result.attempt, 2);
+  assert.deepEqual(spawnCalls, [['run', 'rerun', '9', '--failed']]);
+  assert.deepEqual(sleeps, [5000]);
+});
+
+test('waitForRunSuccess：重试次数用尽后抛错并带 run 地址；0 次重试不重跑', async () => {
+  let attempt = 1;
+  const reruns = [];
+  await assert.rejects(
+    () =>
+      waitForRunSuccess('9', {
+        retries: 2,
+        sleepFn: async () => {},
+        spawnFn: (args) => {
+          reruns.push(args);
+          attempt++;
+          return { status: 0, stdout: '', stderr: '' };
+        },
+        fetchState: async () => ({
+          status: 'completed',
+          conclusion: 'failure',
+          url: 'https://github.com/o/r/actions/runs/9',
+          attempt,
+        }),
+      }),
+    /工作流重试 2 次后仍未成功（conclusion=failure）：https:\/\/github\.com\/o\/r\/actions\/runs\/9/,
+  );
+  assert.equal(reruns.length, 2);
+
+  let zeroCalls = 0;
+  await assert.rejects(
+    () =>
+      waitForRunSuccess('9', {
+        retries: 0,
+        spawnFn: () => {
+          zeroCalls++;
+          return { status: 0, stdout: '', stderr: '' };
+        },
+        fetchState: async () => ({
+          status: 'completed',
+          conclusion: 'cancelled',
+          url: 'https://github.com/o/r/actions/runs/9',
+          attempt: 1,
+        }),
+      }),
+    /工作流未成功（conclusion=cancelled）/,
+  );
+  assert.equal(zeroCalls, 0);
+});
+
+test('rerunFailedRun：响应丢失先探测新 attempt，已受理不重复重跑', async () => {
+  let spawnCalls = 0;
+  const sleeps = [];
+  await rerunFailedRun('42', 1, {
+    spawnFn: () => {
+      spawnCalls++;
+      return { status: 1, stdout: '', stderr: NET_ERR };
+    },
+    fetchState: async () => ({ status: 'queued', conclusion: '', attempt: 2 }),
+    sleepFn: async (ms) => sleeps.push(ms),
+    nowFn: () => 0,
+  });
+  assert.equal(spawnCalls, 1);
+  assert.deepEqual(sleeps, []);
+});
+
+test('rerunFailedRun：确认未受理后重新发起重跑', async () => {
+  let now = 0;
+  let spawnCalls = 0;
+  let attempt = 1;
+  const sleeps = [];
+  const spawnFn = () => {
+    spawnCalls++;
+    if (spawnCalls === 1) return { status: 1, stdout: '', stderr: NET_ERR };
+    attempt = 2;
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  await rerunFailedRun('42', 1, {
+    spawnFn,
+    fetchState: async () => ({ status: 'completed', conclusion: 'failure', attempt }),
+    sleepFn: async (ms) => {
+      sleeps.push(ms);
+      now += ms;
+    },
+    nowFn: () => now,
+  });
+  assert.equal(spawnCalls, 2);
+  assert.deepEqual(sleeps, [4000, 4000, 4000, 4000, 4000, 2000]);
+});
+
 test('dispatchWorkflow：触发响应断网时先探测已创建的 run，不重复触发', async () => {
   const calls = [];
   const spawnFn = (args) => {
@@ -353,34 +498,99 @@ test('dispatchWorkflow：422 等永久错误立即失败，不重试', async () 
   assert.deepEqual(sleeps, []);
 });
 
+function writeValidArtifact(dir, { channel, target, content = 'zip' }) {
+  const archive = 'pocketcc-dashcam-1.2.3-win-x64.zip';
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  mkdirSync(join(dir, 'oss'), { recursive: true });
+  writeFileSync(join(dir, 'oss', archive), content);
+  writeFileSync(
+    join(dir, 'oss', 'latest.json'),
+    JSON.stringify({
+      channel,
+      target,
+      latest: '1.2.3',
+      file: archive,
+      size: Buffer.byteLength(content),
+      sha256,
+    }),
+  );
+  return { archive, sha256 };
+}
+
 test('downloadTarget：断网重试、清理临时目录、校验 latest.json 后替换目标目录', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pcc-dashcam-github-'));
   try {
     const destDir = join(root, 'dashcam', 'out', 'snapshot', 'win-x64');
     mkdirSync(destDir, { recursive: true });
     writeFileSync(join(destDir, 'stale.txt'), 'old');
+    const staleDownload = join(root, 'dashcam', 'out', '.download-88-win-x64-111');
+    const staleBackup = join(root, 'dashcam', 'out', '.backup-88-win-x64-111');
+    mkdirSync(staleDownload, { recursive: true });
+    mkdirSync(staleBackup, { recursive: true });
     const sleeps = [];
+    const retries = [];
     let calls = 0;
+    let expectedSha = '';
     const spawnFn = (args) => {
       calls++;
       if (calls === 1) return { status: 1, stdout: '', stderr: NET_ERR };
       const dir = args[args.indexOf('--dir') + 1];
-      mkdirSync(join(dir, 'oss'), { recursive: true });
-      writeFileSync(join(dir, 'oss', 'latest.json'), '{}');
-      writeFileSync(join(dir, 'oss', 'archive.zip'), 'zip');
+      expectedSha = writeValidArtifact(dir, { channel: 'snapshot', target: 'win-x64' }).sha256;
       return { status: 0, stdout: '', stderr: '' };
     };
     const result = await downloadTarget('88', 'snapshot', 'win-x64', {
       root,
+      pid: 222,
       spawnFn,
       sleepFn: async (ms) => sleeps.push(ms),
+      onRetry: (info) => retries.push(info),
     });
     assert.equal(result.target, 'win-x64');
+    assert.equal(result.latest, '1.2.3');
+    assert.equal(result.sha256, expectedSha);
     assert.equal(calls, 2);
     assert.deepEqual(sleeps, [2000]);
+    assert.equal(retries.length, 1);
+    assert.equal(retries[0].retry, 1);
+    assert.equal(retries[0].delayMs, 2000);
     assert.equal(existsSync(join(destDir, 'stale.txt')), false);
     assert.equal(existsSync(join(destDir, 'oss', 'latest.json')), true);
-    assert.equal(existsSync(join(root, 'dashcam', 'out', '.download-88-win-x64')), false);
+    assert.equal(existsSync(staleDownload), false);
+    assert.equal(existsSync(staleBackup), false);
+    assert.equal(existsSync(join(root, 'dashcam', 'out', '.download-88-win-x64-222')), false);
+    assert.equal(existsSync(join(root, 'dashcam', 'out', '.backup-88-win-x64-222')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('downloadTarget：校验失败保留旧目录且不重试，清理临时目录', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pcc-dashcam-github-'));
+  try {
+    const destDir = join(root, 'dashcam', 'out', 'snapshot', 'win-x64');
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(join(destDir, 'keep.txt'), 'old');
+    let calls = 0;
+    const spawnFn = (args) => {
+      calls++;
+      const dir = args[args.indexOf('--dir') + 1];
+      const { archive } = writeValidArtifact(dir, { channel: 'snapshot', target: 'win-x64' });
+      writeFileSync(join(dir, 'oss', archive), 'bad');
+      return { status: 0, stdout: '', stderr: '' };
+    };
+    await assert.rejects(
+      () =>
+        downloadTarget('89', 'snapshot', 'win-x64', {
+          root,
+          pid: 333,
+          spawnFn,
+          logger: { log() {}, warn() {} },
+        }),
+      /校验失败：归档 sha256 不一致/,
+    );
+    assert.equal(calls, 1);
+    assert.equal(readFileSync(join(destDir, 'keep.txt'), 'utf8'), 'old');
+    assert.equal(existsSync(join(root, 'dashcam', 'out', '.download-89-win-x64-333')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
