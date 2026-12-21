@@ -48,6 +48,7 @@ MainActivity（WebView）
 1. **顺序固定**：`bridge-mobile.js` 必须先于 `shell.js` 就绪，否则壳的 `update-bundle` 请求无人应答；
 2. **不伪造 `chrome`**：`shell.js` 用 `chrome.runtime.getURL` 做世界自检（有则让位），shim 只监听 `postMessage`，不定义 `chrome.*`；
 3. `extension/src/page-boot.js` 的四级兜底在 App 内**不需要**——`evaluateJavascript` 不受页面 CSP 约束，也不存在 MAIN/ISOLATED 世界之分。
+4. **壳脚本只在顶层帧执行**：`addDocumentStartJavaScript` 按来源匹配，同源子 iframe（聊天/公告/帖子传图 `upload.html` 等）同样会被注入；注入入口统一包了顶层帧判据（`mobile-ui.js` / `bridge-mobile.js` 源码内另有守卫）。子帧误跑 `mobile-ui.js` 会把宿主 `uiReady` 误报为 `false`，重新放开「长按屏幕任意处」兜底菜单（真机反馈的「长按屏幕弹出控制中心」根因）。
 
 ## 游戏资源缓存
 

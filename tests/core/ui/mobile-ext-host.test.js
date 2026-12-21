@@ -269,6 +269,17 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
     new URL('../../../mobile/js/mobile-ui.js', import.meta.url),
     'utf8',
   );
+  const bridgeMobile = readFileSync(
+    new URL('../../../mobile/js/bridge-mobile.js', import.meta.url),
+    'utf8',
+  );
+  const mainActivity = readFileSync(
+    new URL(
+      '../../../mobile/android/app/src/main/java/com/pocketcc/mobile/MainActivity.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
   const touch = readFileSync(
     new URL('../../../extension/src/core/mobile-touch.js', import.meta.url),
     'utf8',
@@ -333,6 +344,14 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
   assert.match(mobileUi, /notifyLoginPage/);
   assert.ok(!mobileUi.includes('toggleMenu'), 'Android 壳不再自持一份自绘下拉实现');
   assert.ok(!mobileUi.includes('autoScale'), 'Android 壳不再自持一份缩放实现');
+
+  // 同源子 iframe 回归：addDocumentStartJavaScript 按源匹配会把壳脚本注入同源子 iframe
+  // （如传图 upload.html），子帧跑 mobile-ui.js 会 notifyUiReady(false) 污染宿主就绪态并
+  // 重新放开「长按屏幕任意处」兜底菜单；壳脚本必须只在顶层帧执行，注入入口统一包裹。
+  assert.match(mobileUi, /if \(window\.self !== window\.top\) return;/);
+  assert.match(bridgeMobile, /if \(window\.self !== window\.top\) return;/);
+  assert.match(mainActivity, /topFrameOnly\(script\)/);
+  assert.match(mainActivity, /window\.self!==window\.top/);
 
   assert.match(touch, /export function installMobileTouchUI/);
   assert.match(touch, /installSelectDropdown\(root, \{ getScale: \(\) => uiScale \}\)/);
