@@ -396,12 +396,20 @@ test('系统日志导出/清空/目录链路已移除：面板、浮窗、桥接
     assert.ok(!bg.includes(removed), `background 残留导出实现：${removed}`);
   }
   assert.match(bg, /redactJsonText\(/, 'background 仍对写入 dashcam 的报文/日志兜底脱敏');
-  const server = readFileSync(new URL('../../../dashcam/server.js', import.meta.url), 'utf8');
+  const httpSrc = readFileSync(
+    new URL('../../../dashcam/crates/dashcam-core/src/http.rs', import.meta.url),
+    'utf8',
+  );
+  const storeSrc = readFileSync(
+    new URL('../../../dashcam/crates/dashcam-core/src/store.rs', import.meta.url),
+    'utf8',
+  );
   for (const removed of ['/export-log', 'writeExportLog', 'x-name']) {
-    assert.ok(!server.includes(removed), `dashcam 服务端残留导出路由：${removed}`);
+    assert.ok(!httpSrc.includes(removed), `dashcam 服务端残留导出路由：${removed}`);
+    assert.ok(!storeSrc.includes(removed), `dashcam 存储层残留导出逻辑：${removed}`);
   }
-  assert.match(server, /url === '\/log'/, 'dashcam 保留 /log 日志上送');
-  assert.match(server, /redactJsonText\(/, 'dashcam 落盘前仍脱敏');
+  assert.match(httpSrc, /url == "\/log"/, 'dashcam 保留 /log 日志上送');
+  assert.match(storeSrc, /redact_json_text\(/, 'dashcam 落盘前仍脱敏');
   const kt = readFileSync(
     new URL(
       '../../../mobile/android/app/src/main/java/com/pocketcc/mobile/PccBridge.kt',

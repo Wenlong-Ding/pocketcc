@@ -1,10 +1,10 @@
 {
   "$schema": "https://unpkg.com/knip@latest/schema.json",
   "entry": [
-    "dashcam/server.js",
     "dashcam/cli.js",
     "dashcam/migrate-store.js",
     "dashcam/repair-store.js",
+    "dashcam/app/ui/app.js",
     "scripts/**/*.mjs",
     "tests/**/*.test.js"
   ],

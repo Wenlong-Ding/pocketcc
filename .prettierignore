@@ -4,6 +4,9 @@ node_modules/
 extension/dist/
 extension/out/
 dashcam/store/
+dashcam/target/
+dashcam/out/
+dashcam/app/src-tauri/gen/
 warroom/
 mobile/android/
 references/

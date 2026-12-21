@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Dashcam 托盘面板默认权限",
+  "windows": ["panel"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}
