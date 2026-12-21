@@ -1027,8 +1027,8 @@ export const PANEL_CSS = `
        wrap 只为降级档流内展开（.pc-frkinds.pc-open 占满整行）留出口 */
     .pc-frline{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;}
     .pc-frline .pc-frdel{margin-left:auto;}
-    /* 预设下拉按视口比例定宽（64~80px）：战斗5 在最小档也放得下，宽屏不抢家族宽度 */
-    .pc-frsel{--pc-ctl-px:4px;flex:0 0 auto;width:clamp(64px,15vw,80px);}
+    /* 预设下拉按视口比例定宽（72~80px）：战斗8/采集16 连同原生下拉箭头都放得下，宽屏不抢家族宽度 */
+    .pc-frsel{--pc-ctl-px:4px;flex:0 0 auto;width:clamp(72px,15vw,80px);}
     /* 采集技能装载位（v3）：行级布尔 checkbox，观感对齐 .pc-frkopt；独立 class 与 .pc-frkin 事件分流隔离。
        窄屏文案退成「技」（.pc-frskabbr），全称「技能」只留宽屏，详见下方窄屏覆盖块 */
     .pc-frskill{display:inline-flex;align-items:center;gap:4px;font-size:var(--pc-fs-s1);color:var(--pc-soft);cursor:pointer;white-space:nowrap;flex:0 0 auto;}
@@ -1081,13 +1081,25 @@ export const PANEL_CSS = `
     @media (max-width:430px){
       .pc-frline{gap:3px;}
       .pc-frbox{padding:6px 5px;}
-      .pc-frsel{--pc-ctl-px:2px;width:66px;}
+      .pc-frsel{--pc-ctl-px:2px;width:72px;}
       .pc-panel.pc-kindpop .pc-frline .pc-frkinds[data-grp="kind"]{flex:0 0 68px;}
       .pc-frline .pc-frkbtn{--pc-ctl-px:4px;gap:4px;}
       .pc-frskill{gap:3px;}
       .pc-frskfull{display:none;}
       .pc-frskabbr{display:inline;}
       .pc-frdel{width:18px;}
+    }
+    /* 320 档（WebView 下限）：行内只剩 ~240px，再压一档间距/内边距，预设收 2px、种类定宽收窄，
+       余宽仍留给家族摘要，保证「采集15」与「金-油-田-雷」在 320 同时完整；popover 与降级两档同口径 */
+    @media (max-width:340px){
+      .pc-frline{gap:2px;}
+      .pc-frbox{padding:6px 4px;}
+      .pc-frsel{width:70px;}
+      .pc-panel .pc-frline .pc-frkinds[data-grp="kind"],
+      .pc-panel.pc-kindpop .pc-frline .pc-frkinds[data-grp="kind"]{flex:0 0 50px;}
+      .pc-frline .pc-frkbtn{--pc-ctl-px:2px;gap:3px;}
+      .pc-frskill{gap:2px;}
+      .pc-frdel{width:16px;}
     }
     /* 下田时段字段（type:'timeranges'，自动下田：每行=一个时段，原生 time 选时:分，× 删除，行存在即生效）。
        骨架同 minerules/ranges，行盒单行：[起始 ~ 结束 ×]；交互走面板级事件委托（见 wirePanel）。 */
