@@ -33,6 +33,7 @@ import { mountTheme } from './theme.js';
 import { mountRunLogOverlay } from './run-log-overlay.js';
 import { dashcamAvailable, isMobileTouchExtHost } from '../host.js';
 import { installMobileTouchUI } from '../mobile-touch.js';
+import { installSelectDropdown } from '../select-menu.js';
 
 /** 扩展重载后旧页面的存储桥已断：面板顶部只读警告（不自动刷新、不打断游戏进程） */
 const CTX_LOST_BANNER_HTML =
@@ -113,7 +114,10 @@ export async function mountUI() {
   root.appendChild(icon);
   root.appendChild(panel);
   document.body.appendChild(host);
-  // 移动触控扩展宿主（iOS Orion 等）复用与 Android 一致的触控交互层：缩放/图标收敛/自绘下拉。
+  // 三端统一：面板内 <select> 一律改走自绘下拉（配色跟随 .pc-panel 主题 token，系统原生弹层不再出现）。
+  // 移动触控层安装时会用自身缩放系数再次调用（幂等，更新 --u 来源）。
+  installSelectDropdown(root);
+  // 移动触控扩展宿主（iOS Orion 等）复用与 Android 一致的触控交互层：缩放/图标收敛，并为自绘下拉注入缩放档。
   // Android App 由 mobile-ui.js 安装同一份共享模块，并保留返回键/长按原生菜单等壳专有行为。
   if (isMobileTouchExtHost()) installMobileTouchUI();
 
@@ -468,7 +472,7 @@ export async function mountUI() {
     if (gemTimer == null) gemTimer = setInterval(renderDiamonds, 2000);
     // 焦点移入面板首个可见可聚焦控件（键盘用户不必从图标一路 Tab 进来）；
     // 隐藏 pane 里的控件跳过（closest('[hidden]')），preventScroll 免得带动游戏页滚动。
-    // 标题栏 × 不计入首个焦点：右键呼出后按 Enter 不该直接收面板。
+    // 标题栏 × 不计入首个焦点：刚展开面板按 Enter 不该直接收面板。
     for (const el of panel.querySelectorAll('button, input, select, textarea, [tabindex]')) {
       if (el.classList && el.classList.contains('pc-tbclose')) continue;
       if (el.disabled || el.tabIndex < 0 || el.hidden || el.closest('[hidden]')) continue;
@@ -517,7 +521,7 @@ export async function mountUI() {
   let originY = 0;
 
   icon.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return; // 右键不进入拖拽序列（开合交给 contextmenu），中键同理
+    if (e.button !== 0) return; // 仅左键进入拖拽序列，右键/中键忽略
     dragging = true;
     moved = false;
     startX = e.clientX;
@@ -576,29 +580,4 @@ export async function mountUI() {
   document.addEventListener('mousedown', closeIfOutside, true);
   document.addEventListener('touchstart', closeIfOutside, { capture: true, passive: true });
   document.addEventListener('click', closeIfOutside, true);
-
-  // 右键呼出（桌面鼠标）：页面任意处右键 → 面板打开（锚定浮动图标）；在图标上右键 = 开合。
-  // 仅细指针宿主启用：手机/触屏的长按会合成 contextmenu，绑了会与原生 UI 的长按手势打架（安卓长按图标=原生菜单）。
-  const finePointer =
-    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
-  if (finePointer) {
-    icon.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      if (panel.hidden) openPanel();
-      else closePanel();
-    });
-    // 事件路径穿过 Shadow 边界 = 发生在扩展自己的浮层里（图标/面板/聊天/地图/欢迎页…）：
-    // 各浮层自理（原生右键菜单/自定义动作），此处的页面级呼出不抢
-    document.addEventListener('contextmenu', (e) => {
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      for (const n of path) {
-        if (typeof ShadowRoot !== 'undefined' && n instanceof ShadowRoot) return;
-      }
-      // 游戏自己的输入框（聊天输入等）保留原生右键菜单（粘贴/选择），不劫持
-      const t = /** @type {HTMLElement} */ (e.target);
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName || ''))) return;
-      e.preventDefault();
-      openPanel();
-    });
-  }
 }

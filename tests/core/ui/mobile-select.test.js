@@ -47,6 +47,15 @@ test('移动端 select：轻点打开后兼容 mousedown 不关闭菜单，真�
       setAttribute(k, v) {
         this.attrs[k] = v;
       },
+      getAttribute(k) {
+        return k in this.attrs ? this.attrs[k] : null;
+      },
+      removeAttribute(k) {
+        delete this.attrs[k];
+      },
+      contains(node) {
+        return node === this || this.children.includes(node);
+      },
       appendChild(child) {
         this.children.push(child);
         return child;

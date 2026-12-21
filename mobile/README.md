@@ -48,6 +48,7 @@ MainActivity（WebView）
 1. **顺序固定**：`bridge-mobile.js` 必须先于 `shell.js` 就绪，否则壳的 `update-bundle` 请求无人应答；
 2. **不伪造 `chrome`**：`shell.js` 用 `chrome.runtime.getURL` 做世界自检（有则让位），shim 只监听 `postMessage`，不定义 `chrome.*`；
 3. `extension/src/page-boot.js` 的四级兜底在 App 内**不需要**——`evaluateJavascript` 不受页面 CSP 约束，也不存在 MAIN/ISOLATED 世界之分。
+4. **壳脚本只在顶层帧执行**：`addDocumentStartJavaScript` 按来源匹配，同源子 iframe（聊天/公告/帖子传图 `upload.html` 等）同样会被注入；注入入口统一包了顶层帧判据（`mobile-ui.js` / `bridge-mobile.js` 源码内另有守卫）。子帧误跑 `mobile-ui.js` 会把宿主 `uiReady` 误报为 `false`，重新放开「长按屏幕任意处」兜底菜单（真机反馈的「长按屏幕弹出控制中心」根因）。
 
 ## 游戏资源缓存
 
@@ -115,6 +116,7 @@ npm run pack:mobile:android -- --channel=snapshot   # 默认 release variant + s
 npm run pack:mobile:android -- --channel=release    # 默认 release variant + release 通道；另出 out/android/release/oss/
 # 透传 variant / gradle / 更新说明 / offline：
 # npm run pack:mobile:android -- --channel=snapshot --variant=release --gradle=<path> --notes="修了 xxx" --offline
+# 上传 OSS（仓库根执行；--dry-run 只校验并打印上传计划）：npm run publish:mobile:android -- --channel=snapshot|release
 
 # 本地调试 APK（非发布、不启用远程升级，改代码需重装，离线可跑；在 mobile/ 执行）：
 cd mobile && npm run apk:dev
@@ -218,7 +220,7 @@ mobile/android/<channel>/pocketcc-<ver>-<sha8>.apk.bin   # snapshot 发布件（
 
 客户端（`PccUpdater`）：冷启动/回前台 12h 节流自动检查，「检查更新」手动直达；Wi-Fi 静默下载、移动网络先确认；流式下载边下边算 sha256，再校验**包名 + 签名证书**与本机一致，最后拉起系统安装器（用户点一次「安装」，无 root 无法静默安装）。「稍后」按发布身份记账，同身份不再自动打扰。
 
-发布纪律：`npm run pack:mobile:android -- --channel=snapshot|release`（仓库根执行）生成 `mobile/out/android/<通道>/oss/`，先传发布件、后传 `apk.json`（清单必须 `no-cache`，发布件可长缓存）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
+发布纪律：`npm run pack:mobile:android -- --channel=snapshot|release`（仓库根执行）生成 `mobile/out/android/<通道>/oss/`，再 `npm run publish:mobile:android -- --channel=<...>` 上传（先发布件、后 `apk.json`；清单 `no-cache`，发布件 `immutable` + `x-oss-forbid-overwrite`，上传后逐项回读校验；凭据见根 README「发布与上传」）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
 
 ## 已知边界
 

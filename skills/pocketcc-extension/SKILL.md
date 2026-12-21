@@ -45,7 +45,7 @@ background.js(SW) = 唯一出网口：dashcam fetch 转发 + 升级状态机
 
 | 端 | 宿主身份与判据 | 界面与触控 | 能力差异 |
 | --- | --- | --- | --- |
-| PC 扩展（Chrome / Edge） | `hostKind()==='ext'`，非移动触控 | 新版固定窗口（520 单窗口 + 6 类文字 TAB）；快捷键/右键/原生 `<select>`；系统设置内联更新/备份卡 + 运行日志卡（系统日志设置 + 行为日志清空），`Ctrl+L` 独立行为日志浮窗（三端恒可用） | 有本机 dashcam：系统日志走 Console + dashcam（无面板诊断视图）；行为日志独立分块落盘，浮窗查看与面板手动清空 |
+| PC 扩展（Chrome / Edge） | `hostKind()==='ext'`，非移动触控 | 新版固定窗口（520 单窗口 + 6 类文字 TAB）；快捷键/原生 `<select>`；系统设置内联更新/备份卡 + 运行日志卡（系统日志设置 + 行为日志清空），`Ctrl+L` 独立行为日志浮窗（三端恒可用） | 有本机 dashcam：系统日志走 Console + dashcam（无面板诊断视图）；行为日志独立分块落盘，浮窗查看与面板手动清空 |
 | Android App | `hostKind()==='android'`（`__pccNative`） | legacy 面板 + `core/mobile-touch.js`；系统 pane 内联更新/备份/运行日志卡 + 系统动作栏；行为日志浮窗由卡片「唤出」（`Ctrl+L` 需键盘） | 保留 dashcam 录制/上送；行为日志独立分块落盘，浮窗查看与面板手动清空 |
 | iOS（Orion 等移动触控扩展宿主） | `hostKind()==='ext'` + `isTouchMobileExtHost()`；不伪造 `__pccNative` | legacy 面板 + 同一份 `core/mobile-touch.js`；系统设置「运行日志」卡的系统日志区只读降级 | 无本机 dashcam：实时上报/端口禁用且 `registry` 阻止采集；行为日志仍独立落盘、浮窗（卡片唤出/`Ctrl+L`）与面板清空恒可用；不提供系统日志诊断视图与导出 |
 

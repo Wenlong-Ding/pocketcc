@@ -353,7 +353,7 @@ Get-Content store/rec/*/*.ndjson | ForEach-Object { ($_ | ConvertFrom-Json).cmd 
 
 ### 打包脚本
 
-本地与 GitHub Actions 两个入口都只生成/拉取待上传件，**不直连 OSS、不自动上传**；产物在 `dashcam/out/<channel>/<target>/`：
+本地与 GitHub Actions 两个入口都只生成/拉取待上传件，**不直连 OSS、不自动上传**；上传走 `npm run publish:dashcam -- --channel=<channel> [--targets=all]`（见根 README「发布与上传」）。产物在 `dashcam/out/<channel>/<target>/`：
 
 - `oss/`：归档文件（Windows `.zip`、macOS/Linux `.tar.gz`）与签名清单 `latest.json`。
 - `portable/`：解压后的绿色目录内容（Windows/Linux 为 `pocketcc-dashcam(.exe)`、`pocketcc-dashcam-cli(.exe)` 与 `README.txt`；macOS 为 `pocketcc-dashcam.app`、`pocketcc-dashcam-cli` 与 `README.txt`）；归档时会整体放入顶层目录 `pocketcc-dashcam/`。
@@ -377,14 +377,20 @@ npm run pack:dashcam:local -- --channel=snapshot --notes="修复说明"
 npm run pack:dashcam:github -- --channel=snapshot --targets=all --notes="修复说明"
 ```
 
-脚本会校验 `gh` 已登录，触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，等待 `gh run watch` 完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。失败时返回非零并打印 run 地址；上传 OSS 仍需按各 target 的 `upload-instructions.txt` 手动执行（先归档，最后 `latest.json`）。
+脚本会校验 `gh` 已登录，在任何网络请求前生成唯一任务编号（`dc-YYYYMMDD-HHmmss-xxxx`）并把进度保存到 `dashcam/out/.tasks/<编号>.json`（已 gitignore、不含密钥；同一任务用轻量锁文件防止并发续跑），触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，轮询运行状态并显示每个 target 的进度条直到完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。网络中断或 GitHub 5xx 时自动按 `2s→5s→10s→20s→30s→60s` 退避重试：触发前先保存基线 run 列表，触发命令响应丢失时先探测是否已创建 run 再决定是否重发（避免重复触发），等待阶段轮询 `gh run view <id> --json status,conclusion,url,attempt,jobs` 而非长连接 `gh run watch`；工作流失败或被取消时自动执行 `gh run rerun <run-id> --failed` 重跑失败任务并等待新的 attempt，重跑预算按任务生命周期以 GitHub 的 `attempt - 1` 累计（最多 `--run-retries` 次），用尽后返回非零并打印续跑命令与 run 地址；仅工作流 `completed` 且 `conclusion` 为 `success` 才下载产物。下载以 target 为断点粒度（`gh run download` 不支持字节级续传）：已记录 `downloaded` 且 `oss/latest.json` 校验（channel/target 匹配、归档大小与 sha256 一致）通过的 target 跳过；其余下载到临时目录，校验通过后再用「旧目录改名备份 → 新目录到位 → 删除备份」（失败恢复旧目录）原子替换正式目录。上传 OSS 走 `npm run publish:dashcam -- --channel=<channel> --targets=all`（顺序同各 target 的 `upload-instructions.txt`：先归档，最后 `latest.json`）。
+
+**任务续跑（`--resume=<编号>`）**：脚本开始即打印任务编号与续跑命令，断网、等待超时、Ctrl+C 或下载中断后执行 `npm run pack:dashcam:github -- --resume=<编号>` 即可续跑：已有 `runId` 只复用不重复触发；若触发阶段崩溃无 `runId`，按保存的 `beforeRunIds` 探测是否已创建 run，确认没有才重新触发；重跑按 `attempt` 判断不会重复发起；下载只补缺失或校验失败的 target。`--resume` 沿用保存的 `channel/targets/ref/notes`（不能同时指定这些参数、`--no-wait` 或 `--print-matrix`），`--max-wait-min` 按本次续跑重新计时，`--run-retries` 可按需调大总预算；已完成任务再次续跑会离线校验本地产物，通过则快速结束，产物损坏才重新下载。等待阶段的进度条：TTY 原地刷新（构建阶段按 job steps 完成比例占 0–80%，下载/校验/替换占 80–100%；下载中为不确定态并显示重试次数；失败/取消标红），非 TTY 或 `--no-progress` 自动降级为状态变化普通日志。
 
 - `--targets`：`core`（缺省）= `win-x64,mac-arm64,mac-x64,linux-x64`；`all` = 全部 7 个（另含 `win-arm64`、`linux-arm64`、`mac-universal`）；也可填逗号分隔的子集。
 - `--notes`：写入 `latest.json` 的更新说明。
 - `--ref`：运行 workflow 的 branch/tag（缺省 `main`）。
+- `--max-wait-min`：本次执行的网络异常重试与等待总时限（分钟，缺省 `180`；`0` 表示不限）。
+- `--run-retries`：工作流失败或被取消后自动重跑失败任务的次数（缺省 `3`；`0` 表示不重试），总耗时同样受 `--max-wait-min` 约束；续跑时可显式调大。
+- `--resume`：按任务编号续跑（`dc-YYYYMMDD-HHmmss-xxxx`），状态在任务完成后仍保留。
+- `--no-progress`：关闭每 target 进度条，仅输出普通日志。
 - `--print-matrix`：只在本地打印 Actions 矩阵，不触发网络。
-- `--dry-run`：只打印将执行的 `gh` 命令，不触发。
-- `--no-wait`：触发后立即返回，不等待也不下载产物。
+- `--dry-run`：只打印将执行的 `gh` 命令或续跑计划，不触发。
+- `--no-wait`：触发并确认 run 创建后立即返回，不等待也不下载产物；之后用 `--resume=<编号>` 续跑等待与下载。
 
 前提：本机已安装并登录 `gh`（`gh auth login`）；工作流已提交到默认分支，且仓库 Secret `UPDATE_SIGN_KEY_PEM` 已配置。也可以在 GitHub Actions 页面手动 **Run workflow**（输入项与上面相同）。矩阵可在本地预览：
 

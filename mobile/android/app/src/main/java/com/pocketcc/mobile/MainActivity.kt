@@ -509,16 +509,28 @@ class MainActivity : Activity() {
     }
 
     /**
+     * 壳脚本只服务顶层游戏页：addDocumentStartJavaScript 按来源匹配，同源子 iframe
+     * （聊天/公告/帖子传图 upload.html 等）同样会被注入。在注入入口统一包一层顶层帧
+     * 判据，避免子帧执行壳脚本污染宿主全局状态（如误报 notifyUiReady(false) 重新
+     * 放开「长按屏幕任意处」兜底菜单），也免去以后新增脚本漏判。
+     * @param script 原始脚本全文（IIFE）
+     * @return 仅顶层帧执行的脚本全文
+     */
+    private fun topFrameOnly(script: String): String =
+        "(function(){if(window.self!==window.top)return;\n$script\n})();"
+
+    /**
      * 按 WebView 能力选择注入方式：支持 DOCUMENT_START_SCRIPT 时用官方 API，
      * 否则退化为 onPageStarted 注入（特性不支持时官方 API 会抛异常，不能直接调）。
      * @param view 目标 WebView
      * @param script 待注入脚本全文
      */
     private fun injectAtDocumentStart(view: WebView, script: String) {
+        val guarded = topFrameOnly(script)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(view, script, setOf(GAME_ORIGIN))
+            WebViewCompat.addDocumentStartJavaScript(view, guarded, setOf(GAME_ORIGIN))
         } else {
-            documentStartFallback += script
+            documentStartFallback += guarded
         }
     }
 

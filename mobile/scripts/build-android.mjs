@@ -1,11 +1,11 @@
 // mobile 模块 Android 平台一键出包：① 按通道构建资产（内部驱动 scripts/build.mjs，含扩展重建）；② gradle assemble<variant>；
-// ③ 归档到 mobile/out/android/<channel>/pocketcc.apk；正式通道再出 oss/（apk + apk.json）待手动上传。
+// ③ 归档到 mobile/out/android/<channel>/pocketcc.apk；正式通道再出 oss/（apk + apk.json）待上传（npm run publish:mobile:android）。
 //
 // 统一入口（仓库根执行）：npm run pack:mobile:android -- --channel=<snapshot|release> [--notes=...] [--variant=...] [--gradle=...] [--offline]
 // 内部直调（本地调试）：node scripts/build-android.mjs --channel=<dev|snapshot|release> ...
 //   dev      ：不启用远程升级（壳由本地构建，改代码就重装）；日常调试用。
 //   snapshot ：连 snapshot OSS 通道，APK 不带本体，启动时从 OSS 拉取并验签；验证/自用用。
-//   release  ：连 release OSS 通道，同上；**发布前先 npm run pack:extension -- --channel=release**，否则 first-launch 下载失败。
+//   release  ：连 release OSS 通道，同上；**发布前先 npm run pack:extension:remote -- --channel=release（并 publish:extension:remote）**，否则 first-launch 下载失败。
 // variant：不指定时 dev→debug，snapshot/release→release；release 需先跑 scripts/init-release-key.mjs，
 //          否则自动回退 debug 签名（显式 --variant=release 则报错，避免误发未签名包）。
 // offline：gradle 加 --offline，纯用 GRADLE_USER_HOME 缓存解析依赖（断网出包；新机器首次构建不要用）。
@@ -305,6 +305,6 @@ if (channel !== 'dev') {
 
 if (channel === 'release') {
   console.log(
-    '[mobile:android] 注意：release 通道需先发布过正文（npm run pack:extension -- --channel=release），否则首次启动拉不到本体',
+    '[mobile:android] 注意：release 通道需先发布过正文（npm run pack:extension:remote -- --channel=release && npm run publish:extension:remote -- --channel=release），否则首次启动拉不到本体',
   );
 }

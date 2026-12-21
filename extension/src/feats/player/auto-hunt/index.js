@@ -27,8 +27,9 @@
  *     这样兵被其它任务抢走时营地留在池里重试而不是白开；崩溃后启动扫描即可重建池（营地由服务器 30 分钟 TTL 兜底，无需本地持久化）。
  *   难民营行启用时装载「镜头抑制器」（core/game-api nav.camGuard）——游戏收到 10802 会自行把镜头甩到新营地（连开多营即「乱飞」）；
  *     本玩法经 net.onPreInbound 抢在原生处理器前登记落点坐标，按坐标命中吞掉那一次自动跳转（坐标不匹配的玩家手动跳转不受影响、无时间窗口）。
- *   体力 —— gameData.energy(1)→{point,pointMax}（push 10021 type:1,point,pointMax,reason）；补充 815 ITEM_USE req {itemid,amount}（小体力 600001+10 / 大体力 600002+50 / 纯情花 700003+30 / 浪漫心 700004+30）。
- *        体力不足且勾 autoRefill → 挑四种药剂里持有量最多者（item.pickMostHeld）发 815 amount:1，等 10021 刷新镜像后再判；仍不足且无货 → 空转退避。
+ *   体力 —— gameData.energy(1)→{point,pointMax,nextRecoverSec}（push 10021 type:1,point,pointMax,reason）；补充 815 ITEM_USE req {itemid,amount}（小体力 600001+10 / 大体力 600002+50 / 纯情花 700003+30 / 浪漫心 700004+30）。
+ *        体力不足且勾 autoRefill → 挑四种药剂里持有量最多者（item.pickMostHeld）发 815 amount:1，等 10021 刷新镜像后再判；
+ *        未勾补药 / 无货 → 按体力池 nextRecoverSec 精准睡到下一回体点再判（自然回体不一定推 10021，不能只靠 idle 10 分钟兜底）。
  *
  * 生命周期由 reactor 托管：places 限定 base/world、kinds homeland、战斗模式暂停（offInCombat，同 auto-farm）；
  *   触发源（run 点火 / 10019 回城唤醒 / 10021 体力变化 / 配置变更 / 兜底定时）全部汇入 cycle.kick，在飞合并为一次补扫；
@@ -352,12 +353,18 @@ function boundsForMonster(mo) {
 const cfg = {
   /** 仍有缺位未补/名额不足时的兜底扫描间隔（毫秒）：1 分钟 */
   activeScanInterval: 1000 * 60,
-  /** 全部达标（或体力不足且未勾自动补药，等自然回体）时的兜底间隔（毫秒）：10 分钟（正常靠 10019/10021 唤醒） */
+  /** 全部达标已无缺位时的兜底间隔（毫秒）：10 分钟（正常靠 10019/10021 唤醒） */
   idleScanInterval: 1000 * 60 * 10,
   /** 逐条 902/1201 之间的休眠（毫秒）：防 marches 入表延迟导致同轮超发 + 规避服务器行军时间限流 */
   marchInterval: 1000 * 8,
   /** 用完一枚体力药剂后重判体力的短间隔（毫秒）：等 10021 落地刷新 UserData 镜像 */
   energyRecheckMs: 1000 * 3,
+  /** 体力阻塞按 nextRecoverSec 睡到回体点的缓冲（毫秒）：过点再醒，防时钟取整差一秒仍读到旧点数 */
+  energyWakeBufferMs: 1000 * 3,
+  /** 体力回点唤醒的下限（毫秒）：nextRecoverSec 报 0/异常时不留行紧循环 */
+  energyWakeMinMs: 1000 * 5,
+  /** 体力回点唤醒的上限（毫秒）：异常超大 nextRecoverSec 也至少一小时重判一次 */
+  energyWakeMaxMs: 1000 * 60 * 60,
   /** 推送唤醒补扫的最小间隔（毫秒）：合并突发回城/体力推送 */
   pushScanMinGap: 1000 * 4,
   /** 撞全局限流后的退避基数（毫秒）：按 streak 指数退避重排下轮 */
@@ -370,7 +377,7 @@ const cfg = {
   campScanMs: 1000 * 60,
   /** 难民营 901 扫描窗（格，宽高同值）：实测营地落点距本城 ≤5 格，±20 足够宽松 */
   campScanWin: 40,
-  /** 发求救信后的开信冷却（毫秒）：落点丢失/扫描失败时防盲开连发（一封信对应一座 30 分钟营地） */
+  /** 发求救信后的开信冷却（毫秒）：落点丢失/扫描失败时防盲开连发（一封信对应一座 30 分钟营地）；成功集结后清零不设冷却 */
   campLetterCooldownMs: 1000 * 60,
   /** 打掉一座营地后的本地冷却（毫秒）：tile 销毁推送到达前防重复集结；须大于集结等待 60s */
   campAttackCooldownMs: 1000 * 120,
@@ -392,6 +399,8 @@ var MCFG = normalizeHunt({});
 var backlogActive = false;
 /** @type {boolean} 上一拍是否为「用药后等体力刷新」（决定 energyRecheckMs 短档） */
 var waitingEnergy = false;
+/** @type {number} 体力不足阻塞时的下拍延时（毫秒；0=本拍未因体力阻塞）：按 nextRecoverSec 睡到回体点后重判 */
+var staminaWakeMs = 0;
 /** @type {number} 连续撞全局限流次数（指数退避）；任一发包成功受理即归零 */
 var rateLimitStreak = 0;
 /** @type {number} 上次推送唤醒的墙钟时刻（毫秒），合并突发 */
@@ -430,7 +439,7 @@ var ownCamps = new Map();
 var campScanInFlight = false;
 /** @type {number} 上次 901 补漏扫描的墙钟时刻（毫秒） */
 var lastCampScanAt = 0;
-/** @type {number} 上次发求救信(815)的墙钟时刻（毫秒）：开信冷却基准，防落点丢失后盲开连发 */
+/** @type {number} 上次发求救信(815)的墙钟时刻（毫秒）：开信冷却基准，防落点丢失后盲开连发；成功集结后归零 */
 var lastLetterAt = 0;
 /** @type {boolean} 最近一次补漏扫描是否成功：扫描失败时不得把「缓存空」当成「没有营地」而开信 */
 var lastCampScanOk = false;
@@ -1065,6 +1074,7 @@ async function refugeeCampStep(seg, presetsUsed, taken, quotaOpen) {
     if (!aliveFn()) return { state: 'aborted' };
     if (ret.ok) {
       camp.attackedAt = Date.now();
+      lastLetterAt = 0; // 成功集结即解除开信冷却：回城唤醒后可立即开下一封，不白等冷却
       bumpDailyCount(seg.key);
       taken.add(camp.key);
       log.info('refugee camp rally ok (consume). x=%d y=%d id=%s', camp.x, camp.y, camp.id || '-');
@@ -1117,6 +1127,7 @@ async function refugeeCampStep(seg, presetsUsed, taken, quotaOpen) {
   if (ret2.ok) {
     var c2 = ownCamps.get(campKey(cand.x, cand.y));
     if (c2) c2.attackedAt = Date.now();
+    lastLetterAt = 0; // 成功集结即解除开信冷却：回城唤醒后可立即开下一封，不白等冷却
     bumpDailyCount(seg.key);
     taken.add(campKey(cand.x, cand.y));
     log.info('refugee camp open+rally ok. x=%d y=%d', cand.x, cand.y);
@@ -1202,6 +1213,21 @@ async function useStaminaItem(itemId) {
   if (ret && ret.ok) log.info('used stamina potion. itemId=%d', itemId);
 }
 
+/**
+ * 体力阻塞后的下拍延时：按体力池 nextRecoverSec 精准睡到下一个回体点再重判
+ * （自然回体不一定推 10021，不能只靠推送/idle 兜底；距下限差多点时每次回点后仍未达标会按新的 nextRecoverSec 续排）。
+ * @param {number} nextRecoverSec 距下一点回体的秒数（gameData.energy().nextRecoverSec；0=已满或不可用）
+ * @returns {number} 毫秒；秒数不可用时回 activeScanInterval 重判
+ */
+function energyWakeMs(nextRecoverSec) {
+  var sec = Number(nextRecoverSec);
+  if (!(sec > 0)) return cfg.activeScanInterval;
+  var ms = sec * 1000 + cfg.energyWakeBufferMs;
+  if (ms < cfg.energyWakeMinMs) ms = cfg.energyWakeMinMs;
+  if (ms > cfg.energyWakeMaxMs) ms = cfg.energyWakeMaxMs;
+  return ms;
+}
+
 // ── 周期引擎 ────────────────────────────────────────────────────────
 /**
  * 单轮主体：体力闸 →（不足则补药/退避）→ 达标后轮转补缺位（每轮给每个仍有缺位的行各派 1 条 → 搜点 → 池里挑本轮未占用的可用预设 → 派发）；并发度=可用预设数（非勾选行数），多行均分名额。
@@ -1209,6 +1235,7 @@ async function useStaminaItem(itemId) {
  * @returns {Promise<void>}
  */
 async function cyclePass() {
+  staminaWakeMs = 0;
   var segs = [];
   for (var i = 0; i < MCFG.segs.length; i++) {
     var s = MCFG.segs[i];
@@ -1235,17 +1262,27 @@ async function cyclePass() {
   if (stamina < MCFG.minStamina) {
     waitingEnergy = false;
     if (!MCFG.autoRefill) {
-      backlogActive = false; // 未勾自动补药：等自然回体（10021 唤醒 / idle 兜底重判）
-      log.debug('stamina %d < min %d, refill off, idle.', stamina, MCFG.minStamina);
+      backlogActive = false; // 未勾自动补药：按回体时间睡到下一回体点再判
+      staminaWakeMs = energyWakeMs(en.nextRecoverSec);
+      log.debug(
+        'stamina %d < min %d, refill off, wake=%dms; nextRecoverSec=%s.',
+        stamina,
+        MCFG.minStamina,
+        staminaWakeMs,
+        en.nextRecoverSec,
+      );
       return;
     }
     var pot = item.pickMostHeld(STAMINA_POTS);
     if (!pot) {
-      backlogActive = false; // 想补但无货：空转退避（idle 档）
+      backlogActive = false; // 想补但无货：按回体时间睡到下一回体点再判
+      staminaWakeMs = energyWakeMs(en.nextRecoverSec);
       log.debug(
-        'stamina %d < min %d, refill on but no potion held, idle.',
+        'stamina %d < min %d, refill on but no potion held, wake=%dms; nextRecoverSec=%s.',
         stamina,
         MCFG.minStamina,
+        staminaWakeMs,
+        en.nextRecoverSec,
       );
       return;
     }
@@ -1408,19 +1445,20 @@ async function cyclePass() {
 
 /**
  * 单轮调度：跑 cyclePass → 返回下拍间隔（毫秒；<=0=立即补扫）。
- * 择时优先序：限流退避 > 用药后等体力 > 本轮在飞有外部触发 > active/idle 两档。
+ * 择时优先序：用药后等体力 > 本轮在飞有外部触发 > 体力不足按回体时间排拍 > 限流退避 > active/idle 两档。
  * @returns {Promise<number>}
  */
 async function cycleRun() {
   await cyclePass();
+  if (waitingEnergy) return cfg.energyRecheckMs;
+  if (cycle.pending) return 0;
+  if (staminaWakeMs > 0) return staminaWakeMs;
   if (rateLimitStreak > 0) {
     return Math.min(
       cfg.rateLimitBackoffMs * (1 << Math.min(rateLimitStreak - 1, 5)),
       cfg.rateLimitBackoffMaxMs,
     );
   }
-  if (waitingEnergy) return cfg.energyRecheckMs;
-  if (cycle.pending) return 0;
   return backlogActive ? cfg.activeScanInterval : cfg.idleScanInterval;
 }
 
@@ -1513,6 +1551,7 @@ function run(ctx) {
   ctxRef = ctx;
   backlogActive = false;
   waitingEnergy = false;
+  staminaWakeMs = 0;
   rateLimitStreak = 0;
   lastPushWakeAt = 0;
   blacklist = new Set();

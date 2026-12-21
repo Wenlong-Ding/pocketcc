@@ -4,7 +4,7 @@
 
 # POCKETCC（口袋控制中心）
 
-《口袋奇兵》（Top War，`warh5.rivergame.net`）H5 页游的**开源自动化辅助**，以 Chrome/Edge MV3 扩展或 Android 手机端的形式运行在玩家自己的设备上。
+《口袋奇兵》（Top War，`warh5.rivergame.net`）H5 页游的**开源自动化辅助**，以 Chrome/Edge MV3 扩展或 Android 手机端的形式运行在玩家自己的设备上；另附可选的本地报文/日志接收端 **pocketcc-dashcam**。
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
 ![Platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Chrome%20%7C%20Edge%20%7C%20Android-4c8bf5)
@@ -80,13 +80,13 @@
 
 ## 快速开始
 
-当前发布的是**快照版 1.0.1**，Android 与浏览器扩展各一份，版本说明见 [Releases](https://github.com/oldmanpushcart/pocketcc/releases)。两者互不影响，可以装在同一台设备上。
+所有最新版本与安装包统一发布在 [Releases](https://github.com/oldmanpushcart/pocketcc/releases)，包括 Android 手机端、Chrome/Edge 扩展与 pocketcc-dashcam 绿色包；请以该页面的下载链接、版本说明与安装包指纹为准。三者互不影响，可以装在同一台设备上。
 
-> 快照版说明：同一版本号可能对应多份更新，安装包指纹形如 `1.0.1@3747e5bf`（扩展面板页脚、手机应用「系统 → 软件更新」可见）。正式版通道尚未开启。
+> 快照版说明：同一版本号可能对应多份更新，安装包指纹形如 `<版本号>@<摘要>`（扩展面板页脚、手机应用「系统 → 软件更新」可见）。正式版通道尚未开启。
 
 ### 安卓手机端
 
-1. [下载 APK](https://pocketcc.oss-cn-beijing.aliyuncs.com/mobile/android/snapshot/pocketcc-1.0.1-4b715f6d.apk.bin)，把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
+1. 前往 [Releases](https://github.com/oldmanpushcart/pocketcc/releases) 下载最新的 Android 安装包（`.apk.bin`），保存后把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
 2. 安装时按系统提示允许当前来源「安装未知应用」；
 3. 打开应用登录游戏，主城就绪后右下角出现浮动图标。
 
@@ -97,7 +97,7 @@
 
 ### Chrome / Edge 扩展
 
-1. [下载安装包](https://pocketcc.oss-cn-beijing.aliyuncs.com/extension/snapshot/pocketcc-extension-1.0.1-e62ac022.zip)并解压，得到 `pocketcc-extension/` 目录；
+1. 前往 [Releases](https://github.com/oldmanpushcart/pocketcc/releases) 下载最新的扩展安装包并解压，得到 `pocketcc-extension/` 目录；
 2. 地址栏进入 `edge://extensions`（或 `chrome://extensions`），打开「开发人员模式」，点「加载解压缩的扩展」，选择**解压出来的 `pocketcc-extension/` 目录**（误选压缩包外层目录会报清单缺失）；
 3. 打开游戏页登录，主城就绪后右下角出现浮动图标。
 
@@ -105,18 +105,20 @@
 
 装好后日常升级无需任何操作（**1.0.1 及以后**）：后台每 4 小时检查一次，新正文经校验（SHA-256 + ECDSA P-256 验签）后只写入缓存，面板提示「刷新页面即生效」——**运行期永不热替换**，不会打断进行中的行军。OSS 不可用时照旧运行包内基线。这套分发的设计缘由（含为何不发 CRX）见 [extension/README.md · 打包与发版](./extension/README.md#打包与发版)。
 
-> 装的是 1.0.0 旧快照版：那个版本没有升级提醒，需手动下载上面的安装包覆盖原目录，再到扩展页点「重新加载」。
+> 装的是 1.0.0 旧快照版：那个版本没有升级提醒，需手动前往 [Releases](https://github.com/oldmanpushcart/pocketcc/releases) 下载最新扩展包覆盖原目录，再到扩展页点「重新加载」。
 
 想从源码自行编译的读者（面向贡献者与审计者）：请转 [extension/README.md · 构建与安装](./extension/README.md#构建与安装) 与 [mobile/README.md](./mobile/README.md)。
 
-**可选：启用运行日志「实时上报」（报文录制 + 系统日志上送）**（仅在你需要自行逆向或核对协议时）：
+**可选：pocketcc-dashcam（报文录制 + 系统日志上送）**（仅在你需要自行逆向或核对协议时）：
+
+绿色包（Windows / macOS / Linux，解压即用，无需安装 Rust 或 Node.js）请在 [Releases](https://github.com/oldmanpushcart/pocketcc/releases) 下载；也可在 `dashcam/` 源码目录直接运行：
 
 ```bash
 cd dashcam
 npm start        # 启动接收服务（Rust/Tauri 工程的无界面 CLI），监听 http://127.0.0.1:7391
 ```
 
-也可使用 dashcam 的绿色包直接运行桌面托盘程序（Windows/Linux/macOS），无需安装 Rust 或 Node.js，详见 [dashcam/README.md](./dashcam/README.md)。
+绿色包内含桌面托盘程序 `pocketcc-dashcam` 与无界面 CLI `pocketcc-dashcam-cli`；托盘面板、CLI 用法、数据目录与配置见 [dashcam/README.md](./dashcam/README.md)。
 
 ### 本地质量闸门（贡献者）
 
@@ -133,7 +135,7 @@ npm run ci:report   # 查看最近一次报告
 
 ## 功能一览
 
-面板是游戏页右下角的浮动图标（可拖拽），桌面端点开为固定尺寸窗口式面板（桌面端右键页面任意处也可呼出，默认居中显示，可按住标题栏拖动且自动钳制在视口内，切功能项后位置/尺寸不变）：Shadow DOM 两栏 —— 左侧可展开两级树（一级类别 → 二级功能项，带各类别「已启用/总数」小计与启用状态灯），右侧为当前功能项的设置布局（组子项为勾选网格，桌面两列/窄屏单列），改动即存档生效；**手机端（安卓 App / 触屏 / 窄视口）保持旧版自动高度 + 顶部横滑 TAB + 分区卡片样式，标题栏同样可按住拖动并钳制在视口内**；标题栏可切**深色 / 浅色 / 跟随系统**三种主题（按设备记忆）。**所有玩法功能默认关闭**——未经你启用，扩展不会替你向游戏发送任何请求；只有会话层的「自动重连」与「后台保活」默认开启。层级定义在 [extension/src/core/menu.js](./extension/src/core/menu.js)，六个类别与实际面板 1:1：
+面板是游戏页右下角的浮动图标（可拖拽），桌面端点开为固定尺寸窗口式面板（默认居中显示，可按住标题栏拖动且自动钳制在视口内，切功能项后位置/尺寸不变）：Shadow DOM 两栏 —— 左侧可展开两级树（一级类别 → 二级功能项，带各类别「已启用/总数」小计与启用状态灯），右侧为当前功能项的设置布局（组子项为勾选网格，桌面两列/窄屏单列），改动即存档生效；**手机端（安卓 App / 触屏 / 窄视口）保持旧版自动高度 + 顶部横滑 TAB + 分区卡片样式，标题栏同样可按住拖动并钳制在视口内**；标题栏可切**深色 / 浅色 / 跟随系统**三种主题（按设备记忆）。**所有玩法功能默认关闭**——未经你启用，扩展不会替你向游戏发送任何请求；只有会话层的「自动重连」与「后台保活」默认开启。层级定义在 [extension/src/core/menu.js](./extension/src/core/menu.js)，六个类别与实际面板 1:1：
 
 | 类别         | 功能                                                                                                                                                                                                                         |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -185,16 +187,19 @@ node cli.js parse && node cli.js html     # 解码入库 → 渲染 analysis/<id
 
 四者的依赖面，审计时值得先知道：`extension/` 运行期零第三方依赖，只在构建期使用 esbuild；`dashcam/` 接收端是 Rust workspace（依赖锁定在 `dashcam/Cargo.lock`，桌面托盘使用系统 WebView，`pocketcc-dashcam-cli` 无 GUI 依赖），离线分析与维护脚本仍只用 Node 内置模块、零三方依赖；`mobile/` 运行期零第三方依赖（宿主只有 androidx），构建期用 esbuild 打协议 shim；`warroom/` 是唯一引入 Node 原生模块依赖的工程——`better-sqlite3`（含原生二进制）。根 `package.json` 的 `devDependencies` 只服务构建、检查与测试，不进入任何产物。
 
-### 发布打包
+### 发布与上传
 
-三个可发布模块统一在**仓库根目录**使用 `npm run pack:<模块> -- --channel=<snapshot|release>`；mobile 模块按平台区分入口，写作 `npm run pack:mobile:<平台>`（当前为 `pack:mobile:android`，未来扩展 `ios`、`harmony` 等）；dashcam 按执行方式区分 `pack:dashcam:local`（本机）与 `pack:dashcam:github`（经 `gh` 触发 GitHub Actions 并下载产物）。缺省 `snapshot`，正式发版必须显式 `--channel=release`。所有 `pack` 命令都**不上传 OSS**；除 `pack:dashcam:github` 会经 GitHub API 触发远程构建外，其余只产出本地待上传/分发件；`dev` 调试构建不走统一入口。
+三个可发布模块统一在**仓库根目录**使用 `npm run pack:<模块> -- --channel=<snapshot|release>` 出本地待上传件，再用 `npm run publish:<模块> -- --channel=<snapshot|release>` 传到 OSS。mobile 模块按平台区分入口，写作 `npm run pack:mobile:<平台>` / `publish:mobile:<平台>`（当前为 `android`，未来扩展 `ios`、`harmony` 等）；扩展的远程体与壳是两条独立的线：`pack:extension:remote` / `publish:extension:remote`（远程体 + `latest.json`，需签名密钥）与 `pack:extension:shell` / `publish:extension:shell`（壳目录 + 壳 zip + `shell.json`，免密钥）；dashcam 按执行方式区分 `pack:dashcam:local`（本机）与 `pack:dashcam:github`（经 `gh` 触发 GitHub Actions 并下载产物），上传统一为 `publish:dashcam -- [--targets=all]`。缺省 `snapshot`，正式发版必须显式 `--channel=release`。所有 `pack` 命令都**不上传 OSS**；除 `pack:dashcam:github` 会经 GitHub API 触发远程构建外，其余只产出本地待上传/分发件；`dev` 调试构建不走统一入口。
 
-| 模块                     | 命令                                                      | 产物与说明                                                                                                                                                                             |
-| ------------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 浏览器扩展               | `npm run pack:extension -- --channel=snapshot`            | `extension/out/<通道>/`：远程体 + `latest.json` + 壳 zip + `shell.json`；加 `--no-shell` 只出远程体与清单，加 `--shell-only` 只出壳目录（免密钥）                                       |
-| mobile / Android         | `npm run pack:mobile:android -- --channel=snapshot`       | `mobile/out/android/<通道>/`：`pocketcc.apk` 与 `oss/`（发布件 + `apk.json`）；透传 `--notes`/`--variant`/`--gradle`/`--offline`                                                       |
-| dashcam / 本机           | `npm run pack:dashcam:local -- --channel=snapshot`        | `dashcam/out/<通道>/<target>/`：本机当前 target 的绿色包与 `oss/` 待上传件                                                                                                             |
-| dashcam / GitHub Actions | `npm run pack:dashcam:github -- --channel=snapshot --targets=all` | 经 `gh` 触发 `.github/workflows/dashcam-build.yml`，等待并下载各 target 产物到 `dashcam/out/<通道>/<target>/`；`--print-matrix` 仅预览矩阵，`--dry-run` 打印命令，`--no-wait` 只触发 |
+`publish:*`（`scripts/oss-upload.mjs`，零三方依赖直连 OSS REST API）从仓库根 `.oss-credentials.json`（已 gitignore，与 `.update-sign-key.pem` / `.update-hmac-key` 同处；`--ak-file=<path>` / `PCC_OSS_AK_FILE` 可覆写，兜底 `~/.pocketcc/oss.json`）读阿里云 OSS AK，格式 `{"accessKeyId":"LTAI…","accessKeySecret":"…"}`，只使用创建目录/上传/访问权限，不 List 不 Delete；先传数据文件（`immutable` + `x-oss-forbid-overwrite` + `Content-MD5`）再传清单（`no-cache`），每个对象上传后签名 GET 回读校验 sha256。`--dry-run` 只做本地校验并打印上传计划。**凭据绝不进 GitHub**：`npm run ci:fast` / `npm run ci` 的 `secret-scan` 闸门会拦下误提交。
+
+| 模块                     | 命令                                                                 | 产物与说明                                                                                                                                                                             |
+| ------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 浏览器扩展（远程体）     | `npm run pack:extension:remote -- --channel=snapshot`                | `extension/out/<通道>/oss/`：`pocketcc-remote-<ver>.js` + `latest.json`（需签名密钥）；上传 `publish:extension:remote`                                                                 |
+| 浏览器扩展（壳）         | `npm run pack:extension:shell -- --channel=snapshot`                 | `extension/out/<通道>/pocketcc-extension/` 壳目录 + `oss/` 下壳 zip 与 `shell.json`（免密钥，不碰 `latest.json` 与远程体正文）；上传 `publish:extension:shell`                          |
+| mobile / Android         | `npm run pack:mobile:android -- --channel=snapshot`                  | `mobile/out/android/<通道>/`：`pocketcc.apk` 与 `oss/`（`pocketcc-<ver>.apk.bin` + `apk.json`）；透传 `--notes`/`--variant`/`--gradle`/`--offline`；上传 `publish:mobile:android`     |
+| dashcam / 本机           | `npm run pack:dashcam:local -- --channel=snapshot`                   | `dashcam/out/<通道>/<target>/`：本机当前 target 的绿色包与 `oss/` 待上传件；上传 `publish:dashcam`                                                                                    |
+| dashcam / GitHub Actions | `npm run pack:dashcam:github -- --channel=snapshot --targets=all`    | 经 `gh` 触发 `.github/workflows/dashcam-build.yml`，等待并下载各 target 产物到 `dashcam/out/<通道>/<target>/`；每次打印唯一任务编号并落盘 `dashcam/out/.tasks/<编号>.json`，等待时显示每 target 进度条（`--no-progress` 关闭），断网自动退避重试（`--max-wait-min` 控本次总时限，`--run-retries` 控失败重跑次数）；中断后用 `--resume=<编号>` 续跑（不重复触发、只重跑失败 job、只下载缺失或校验失败的 target）；`--print-matrix` 仅预览矩阵，`--dry-run` 打印命令/续跑计划，`--no-wait` 只触发 |
 
 各模块的调试命令保持原样：`npm run build`（扩展）、`cd mobile && npm run apk:dev`（手机端调试 APK）。
 

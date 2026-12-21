@@ -4,6 +4,11 @@
 import { installMobileTouchUI } from '../../extension/src/core/mobile-touch.js';
 
 (() => {
+  // 壳脚本只服务顶层游戏文档：Android 的 addDocumentStartJavaScript 按源规则匹配，
+  // 同源子 iframe（聊天/公告/帖子传图 upload-picture-iframe 等）也会被注入一份。
+  // 子帧里没有 #pocketcc-host，跑进来会把宿主 uiReady 误报为 false，重新放开
+  // 「长按屏幕任意处」兜底菜单；非顶层帧直接退出，不装触控层也不上报状态。
+  if (window.self !== window.top) return;
   const HOST_ID = 'pocketcc-host';
   /** @type {{isMenuOpen: () => boolean, closeMenu: () => void, apply: () => void}|null} */
   let touchUi = null;

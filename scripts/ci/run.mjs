@@ -12,8 +12,8 @@
  * 约定：
  *   - 每步都是「node <脚本> <参数>」独立子进程，不经 npm：避开 lifecycle 重复触发（prebuild 已含 arch）；
  *   - 不经过 shell，Windows / Linux / macOS 行为一致；
- *   - fast 档只查 git 暂存区的 JS/JSON（prettier + eslint，pre-commit 用）——格式闸门按改动增量收口，
- *     不把仓库历史格式漂移一次性扫进来；full 档跑全量闸门（lint / arch / test / ui snapshot / build，pre-push 用）；
+ *   - fast 档只查 git 暂存区的 JS/JSON（prettier + eslint，pre-commit 用）+ 暂存区密钥扫描——格式闸门按改动增量收口，
+ *     不把仓库历史格式漂移一次性扫进来；full 档跑全量闸门（密钥扫描 / lint / arch / test / ui snapshot / build，pre-push 用）；
  *   - 结果写 .ci/reports/<时间戳>/{report.md,report.json,logs/}，.ci/last.json 指向最近一次。
  */
 import { spawnSync } from 'node:child_process';
@@ -122,6 +122,7 @@ function fastSteps() {
   const lintable = staged.filter((f) => /\.(js|mjs|cjs)$/.test(f));
   const formattable = staged.filter((f) => /\.(js|mjs|cjs|json)$/.test(f));
   const steps = [];
+  steps.push(step('secrets (staged)', 'scripts/ci/secret-scan.mjs', ['--staged'], 60000));
   steps.push(
     formattable.length
       ? step('format (staged)', BIN.prettier, ['--check', ...formattable], 120000)
@@ -160,6 +161,7 @@ function hasChrome() {
 
 function fullSteps() {
   return [
+    step('secrets (tracked)', 'scripts/ci/secret-scan.mjs', [], 60000),
     step('lint (eslint)', BIN.eslint, ['.'], 180000),
     step(
       'arch (dependency-cruiser)',

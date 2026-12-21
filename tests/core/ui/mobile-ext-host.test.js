@@ -269,8 +269,23 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
     new URL('../../../mobile/js/mobile-ui.js', import.meta.url),
     'utf8',
   );
+  const bridgeMobile = readFileSync(
+    new URL('../../../mobile/js/bridge-mobile.js', import.meta.url),
+    'utf8',
+  );
+  const mainActivity = readFileSync(
+    new URL(
+      '../../../mobile/android/app/src/main/java/com/pocketcc/mobile/MainActivity.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
   const touch = readFileSync(
     new URL('../../../extension/src/core/mobile-touch.js', import.meta.url),
+    'utf8',
+  );
+  const selectMenu = readFileSync(
+    new URL('../../../extension/src/core/select-menu.js', import.meta.url),
     'utf8',
   );
   const manifest = JSON.parse(
@@ -282,6 +297,8 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
   assert.ok(!index.includes('pc-legacy'), '不再按宿主切换旧版/PC 骨架类名');
   assert.ok(!index.includes('legacyUI'));
   assert.match(index, /if \(isMobileTouchExtHost\(\)\) installMobileTouchUI\(\);/);
+  assert.match(index, /import \{ installSelectDropdown \} from '\.\.\/select-menu\.js';/);
+  assert.match(index, /installSelectDropdown\(root\);/);
   assert.match(index, /mountRunLogOverlay\(\)/);
   assert.match(index, /findFeature\('dashcam'\)/);
   assert.match(index, /panelOpen\s*=\s*\(\)\s*=>/);
@@ -328,10 +345,24 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
   assert.ok(!mobileUi.includes('toggleMenu'), 'Android 壳不再自持一份自绘下拉实现');
   assert.ok(!mobileUi.includes('autoScale'), 'Android 壳不再自持一份缩放实现');
 
+  // 同源子 iframe 回归：addDocumentStartJavaScript 按源匹配会把壳脚本注入同源子 iframe
+  // （如传图 upload.html），子帧跑 mobile-ui.js 会 notifyUiReady(false) 污染宿主就绪态并
+  // 重新放开「长按屏幕任意处」兜底菜单；壳脚本必须只在顶层帧执行，注入入口统一包裹。
+  assert.match(mobileUi, /if \(window\.self !== window\.top\) return;/);
+  assert.match(bridgeMobile, /if \(window\.self !== window\.top\) return;/);
+  assert.match(mainActivity, /topFrameOnly\(script\)/);
+  assert.match(mainActivity, /window\.self!==window\.top/);
+
   assert.match(touch, /export function installMobileTouchUI/);
-  assert.match(touch, /function interceptSelects/);
-  assert.match(touch, /touchstart/);
+  assert.match(touch, /installSelectDropdown\(root, \{ getScale: \(\) => uiScale \}\)/);
   assert.match(touch, /--pc-icon-size/);
+  assert.match(selectMenu, /export function installSelectDropdown/);
+  assert.match(selectMenu, /function interceptSelects/);
+  assert.match(selectMenu, /touchstart/);
+  assert.match(selectMenu, /function handleMenuKey/);
+  assert.match(selectMenu, /--pc-pop-on-bg/);
+  assert.match(selectMenu, /--pc-pop-hover-bg/);
+  assert.match(selectMenu, /--pc-pop-shadow/);
 
   const injected = manifest.content_scripts.flatMap((c) => c.js || []);
   assert.ok(

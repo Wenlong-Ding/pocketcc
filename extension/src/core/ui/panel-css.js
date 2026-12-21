@@ -126,6 +126,10 @@ export const PANEL_CSS = `
       --pc-surf-sel:rgba(20,26,38,.9);
       --pc-surf-pick:rgba(20,32,48,.9);
       --pc-surf-pop:rgba(24,30,42,.985);
+      /* 自绘下拉弹层（core/select-menu.js 打开时读取）的选中/悬浮底色与投影 */
+      --pc-pop-on-bg:rgba(90,160,255,.24);
+      --pc-pop-hover-bg:rgba(120,180,255,.18);
+      --pc-pop-shadow:0 10px 36px rgba(0,0,0,.55);
       --pc-surf-lv:#232936;
       --pc-thumb:#162230;
       --pc-fg:#e8eef7;
@@ -214,6 +218,9 @@ export const PANEL_CSS = `
       --pc-surf-sel:#ffffff;
       --pc-surf-pick:#f2f6fc;
       --pc-surf-pop:#f6f9fd;
+      --pc-pop-on-bg:rgba(26,111,208,.14);
+      --pc-pop-hover-bg:rgba(26,111,208,.08);
+      --pc-pop-shadow:0 10px 30px rgba(23,37,58,.22);
       --pc-surf-lv:#f2f5fa;
       --pc-thumb:#e8edf4;
       --pc-fg:#1d2836;
@@ -865,8 +872,6 @@ export const PANEL_CSS = `
     .pc-mmtx-row{font-weight:500;opacity:.85;white-space:nowrap;}
     .pc-mmtx-cell .pc-mopt{justify-content:center;}
     .pc-mmtx-sel{--pc-ctl-fs:max(11px,var(--pc-fs-s2));--pc-ctl-px:4px;--pc-ctl-border:rgba(var(--pc-w),.2);--pc-ctl-fg:var(--pc-title);width:100%;max-width:80px;}
-    /* 下拉展开列表由浏览器以浅色底渲染，option 需显式深色字，否则继承面板浅色字不可读 */
-    .pc-mmtx-sel option{color:#12233b;background:#fff;}
     /* 窄屏（≤430px）矩阵 4 列（行标签 + 3 兵种）宽度紧：收表头/格子内边距并把选择框内边距压薄，
        320 实测「普通维修」4 字 + 下拉箭头完整显示不被裁 */
     @media (max-width:430px){
