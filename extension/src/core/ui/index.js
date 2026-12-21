@@ -472,7 +472,7 @@ export async function mountUI() {
     if (gemTimer == null) gemTimer = setInterval(renderDiamonds, 2000);
     // 焦点移入面板首个可见可聚焦控件（键盘用户不必从图标一路 Tab 进来）；
     // 隐藏 pane 里的控件跳过（closest('[hidden]')），preventScroll 免得带动游戏页滚动。
-    // 标题栏 × 不计入首个焦点：右键呼出后按 Enter 不该直接收面板。
+    // 标题栏 × 不计入首个焦点：刚展开面板按 Enter 不该直接收面板。
     for (const el of panel.querySelectorAll('button, input, select, textarea, [tabindex]')) {
       if (el.classList && el.classList.contains('pc-tbclose')) continue;
       if (el.disabled || el.tabIndex < 0 || el.hidden || el.closest('[hidden]')) continue;
@@ -521,7 +521,7 @@ export async function mountUI() {
   let originY = 0;
 
   icon.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return; // 右键不进入拖拽序列（开合交给 contextmenu），中键同理
+    if (e.button !== 0) return; // 仅左键进入拖拽序列，右键/中键忽略
     dragging = true;
     moved = false;
     startX = e.clientX;
@@ -580,29 +580,4 @@ export async function mountUI() {
   document.addEventListener('mousedown', closeIfOutside, true);
   document.addEventListener('touchstart', closeIfOutside, { capture: true, passive: true });
   document.addEventListener('click', closeIfOutside, true);
-
-  // 右键呼出（桌面鼠标）：页面任意处右键 → 面板打开（锚定浮动图标）；在图标上右键 = 开合。
-  // 仅细指针宿主启用：手机/触屏的长按会合成 contextmenu，绑了会与原生 UI 的长按手势打架（安卓长按图标=原生菜单）。
-  const finePointer =
-    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
-  if (finePointer) {
-    icon.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      if (panel.hidden) openPanel();
-      else closePanel();
-    });
-    // 事件路径穿过 Shadow 边界 = 发生在扩展自己的浮层里（图标/面板/聊天/地图/欢迎页…）：
-    // 各浮层自理（原生右键菜单/自定义动作），此处的页面级呼出不抢
-    document.addEventListener('contextmenu', (e) => {
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      for (const n of path) {
-        if (typeof ShadowRoot !== 'undefined' && n instanceof ShadowRoot) return;
-      }
-      // 游戏自己的输入框（聊天输入等）保留原生右键菜单（粘贴/选择），不劫持
-      const t = /** @type {HTMLElement} */ (e.target);
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName || ''))) return;
-      e.preventDefault();
-      openPanel();
-    });
-  }
 }
