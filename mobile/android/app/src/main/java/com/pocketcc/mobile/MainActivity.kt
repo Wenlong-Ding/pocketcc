@@ -206,6 +206,9 @@ class MainActivity : Activity() {
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            // WebView 默认按系统字体缩放（fontScale）放大所有文字而 px 布局/控件高度不变，
+            // 面板会出现字更大、TAB 与下拉截断；锁定 100%（须在 loadUrl 前）后字号只由面板 CSS 控制。
+            textZoom = 100
             // 游戏音效：WebView 默认要求用户手势解锁音频，宿主对自有脚本放行
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
