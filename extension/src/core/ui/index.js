@@ -33,6 +33,7 @@ import { mountTheme } from './theme.js';
 import { mountRunLogOverlay } from './run-log-overlay.js';
 import { dashcamAvailable, isMobileTouchExtHost } from '../host.js';
 import { installMobileTouchUI } from '../mobile-touch.js';
+import { installSelectDropdown } from '../select-menu.js';
 
 /** 扩展重载后旧页面的存储桥已断：面板顶部只读警告（不自动刷新、不打断游戏进程） */
 const CTX_LOST_BANNER_HTML =
@@ -113,7 +114,10 @@ export async function mountUI() {
   root.appendChild(icon);
   root.appendChild(panel);
   document.body.appendChild(host);
-  // 移动触控扩展宿主（iOS Orion 等）复用与 Android 一致的触控交互层：缩放/图标收敛/自绘下拉。
+  // 三端统一：面板内 <select> 一律改走自绘下拉（配色跟随 .pc-panel 主题 token，系统原生弹层不再出现）。
+  // 移动触控层安装时会用自身缩放系数再次调用（幂等，更新 --u 来源）。
+  installSelectDropdown(root);
+  // 移动触控扩展宿主（iOS Orion 等）复用与 Android 一致的触控交互层：缩放/图标收敛，并为自绘下拉注入缩放档。
   // Android App 由 mobile-ui.js 安装同一份共享模块，并保留返回键/长按原生菜单等壳专有行为。
   if (isMobileTouchExtHost()) installMobileTouchUI();
 

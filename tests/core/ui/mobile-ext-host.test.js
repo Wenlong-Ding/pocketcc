@@ -273,6 +273,10 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
     new URL('../../../extension/src/core/mobile-touch.js', import.meta.url),
     'utf8',
   );
+  const selectMenu = readFileSync(
+    new URL('../../../extension/src/core/select-menu.js', import.meta.url),
+    'utf8',
+  );
   const manifest = JSON.parse(
     readFileSync(new URL('../../../extension/manifest.json', import.meta.url), 'utf8'),
   );
@@ -282,6 +286,8 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
   assert.ok(!index.includes('pc-legacy'), '不再按宿主切换旧版/PC 骨架类名');
   assert.ok(!index.includes('legacyUI'));
   assert.match(index, /if \(isMobileTouchExtHost\(\)\) installMobileTouchUI\(\);/);
+  assert.match(index, /import \{ installSelectDropdown \} from '\.\.\/select-menu\.js';/);
+  assert.match(index, /installSelectDropdown\(root\);/);
   assert.match(index, /mountRunLogOverlay\(\)/);
   assert.match(index, /findFeature\('dashcam'\)/);
   assert.match(index, /panelOpen\s*=\s*\(\)\s*=>/);
@@ -329,9 +335,15 @@ test('装配契约：远程体安装共享触控层、行为日志浮窗独立�
   assert.ok(!mobileUi.includes('autoScale'), 'Android 壳不再自持一份缩放实现');
 
   assert.match(touch, /export function installMobileTouchUI/);
-  assert.match(touch, /function interceptSelects/);
-  assert.match(touch, /touchstart/);
+  assert.match(touch, /installSelectDropdown\(root, \{ getScale: \(\) => uiScale \}\)/);
   assert.match(touch, /--pc-icon-size/);
+  assert.match(selectMenu, /export function installSelectDropdown/);
+  assert.match(selectMenu, /function interceptSelects/);
+  assert.match(selectMenu, /touchstart/);
+  assert.match(selectMenu, /function handleMenuKey/);
+  assert.match(selectMenu, /--pc-pop-on-bg/);
+  assert.match(selectMenu, /--pc-pop-hover-bg/);
+  assert.match(selectMenu, /--pc-pop-shadow/);
 
   const injected = manifest.content_scripts.flatMap((c) => c.js || []);
   assert.ok(
