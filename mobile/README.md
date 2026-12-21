@@ -116,6 +116,7 @@ npm run pack:mobile:android -- --channel=snapshot   # 默认 release variant + s
 npm run pack:mobile:android -- --channel=release    # 默认 release variant + release 通道；另出 out/android/release/oss/
 # 透传 variant / gradle / 更新说明 / offline：
 # npm run pack:mobile:android -- --channel=snapshot --variant=release --gradle=<path> --notes="修了 xxx" --offline
+# 上传 OSS（仓库根执行；--dry-run 只校验并打印上传计划）：npm run publish:mobile:android -- --channel=snapshot|release
 
 # 本地调试 APK（非发布、不启用远程升级，改代码需重装，离线可跑；在 mobile/ 执行）：
 cd mobile && npm run apk:dev
@@ -219,7 +220,7 @@ mobile/android/<channel>/pocketcc-<ver>-<sha8>.apk.bin   # snapshot 发布件（
 
 客户端（`PccUpdater`）：冷启动/回前台 12h 节流自动检查，「检查更新」手动直达；Wi-Fi 静默下载、移动网络先确认；流式下载边下边算 sha256，再校验**包名 + 签名证书**与本机一致，最后拉起系统安装器（用户点一次「安装」，无 root 无法静默安装）。「稍后」按发布身份记账，同身份不再自动打扰。
 
-发布纪律：`npm run pack:mobile:android -- --channel=snapshot|release`（仓库根执行）生成 `mobile/out/android/<通道>/oss/`，先传发布件、后传 `apk.json`（清单必须 `no-cache`，发布件可长缓存）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
+发布纪律：`npm run pack:mobile:android -- --channel=snapshot|release`（仓库根执行）生成 `mobile/out/android/<通道>/oss/`，再 `npm run publish:mobile:android -- --channel=<...>` 上传（先发布件、后 `apk.json`；清单 `no-cache`，发布件 `immutable` + `x-oss-forbid-overwrite`，上传后逐项回读校验；凭据见根 README「发布与上传」）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
 
 ## 已知边界
 

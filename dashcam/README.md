@@ -353,7 +353,7 @@ Get-Content store/rec/*/*.ndjson | ForEach-Object { ($_ | ConvertFrom-Json).cmd 
 
 ### 打包脚本
 
-本地与 GitHub Actions 两个入口都只生成/拉取待上传件，**不直连 OSS、不自动上传**；产物在 `dashcam/out/<channel>/<target>/`：
+本地与 GitHub Actions 两个入口都只生成/拉取待上传件，**不直连 OSS、不自动上传**；上传走 `npm run publish:dashcam -- --channel=<channel> [--targets=all]`（见根 README「发布与上传」）。产物在 `dashcam/out/<channel>/<target>/`：
 
 - `oss/`：归档文件（Windows `.zip`、macOS/Linux `.tar.gz`）与签名清单 `latest.json`。
 - `portable/`：解压后的绿色目录内容（Windows/Linux 为 `pocketcc-dashcam(.exe)`、`pocketcc-dashcam-cli(.exe)` 与 `README.txt`；macOS 为 `pocketcc-dashcam.app`、`pocketcc-dashcam-cli` 与 `README.txt`）；归档时会整体放入顶层目录 `pocketcc-dashcam/`。
@@ -377,7 +377,7 @@ npm run pack:dashcam:local -- --channel=snapshot --notes="修复说明"
 npm run pack:dashcam:github -- --channel=snapshot --targets=all --notes="修复说明"
 ```
 
-脚本会校验 `gh` 已登录，触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，等待 `gh run watch` 完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。失败时返回非零并打印 run 地址；上传 OSS 仍需按各 target 的 `upload-instructions.txt` 手动执行（先归档，最后 `latest.json`）。
+脚本会校验 `gh` 已登录，触发 `.github/workflows/dashcam-build.yml` 的 `workflow_dispatch`，等待 `gh run watch` 完成后把每个 target 的 artifact 下载到 `dashcam/out/<channel>/<target>/`。失败时返回非零并打印 run 地址；上传 OSS 走 `npm run publish:dashcam -- --channel=<channel> --targets=all`（顺序同各 target 的 `upload-instructions.txt`：先归档，最后 `latest.json`）。
 
 - `--targets`：`core`（缺省）= `win-x64,mac-arm64,mac-x64,linux-x64`；`all` = 全部 7 个（另含 `win-arm64`、`linux-arm64`、`mac-universal`）；也可填逗号分隔的子集。
 - `--notes`：写入 `latest.json` 的更新说明。

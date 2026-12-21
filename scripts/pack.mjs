@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// 仓库统一发布打包入口：所有模块共用 `npm run pack:<模块>[:<平台|模式>] -- --channel=<snapshot|release>`。
-// pack 默认只产出本地待上传/分发件，不连接也不上传 OSS；仅 dashcam:github 经 gh 触发 Actions 并下载产物；dev 调试构建不走这里。
-//   npm run pack:extension -- --channel=snapshot [--shell-only|--no-shell] ...
-//   npm run pack:mobile:android -- --channel=snapshot [--notes=...] [--offline] ...
-//   npm run pack:dashcam:local -- --channel=snapshot [--notes=...]
-//   npm run pack:dashcam:github -- --channel=snapshot --targets=all [--notes=...]
+// 仓库统一发布打包入口：所有模块共用 `npm run pack:<模块>[:<变体>] -- --channel=<snapshot|release>`。
+// pack 默认只产出本地待上传/分发件，不连接也不上传 OSS（上传走 npm run publish:*，见 scripts/oss-upload.mjs）；dev 调试构建不走这里。
+//   npm run pack:extension:remote -- --channel=snapshot [--notes=...]        # 远程体 + latest.json（需签名密钥）
+//   npm run pack:extension:shell  -- --channel=snapshot [--notes=...]        # 壳目录 + 壳 zip + shell.json（免密钥）
+//   npm run pack:mobile:android   -- --channel=snapshot [--notes=...] [--offline]
+//   npm run pack:dashcam:local    -- --channel=snapshot [--notes=...]
+//   npm run pack:dashcam:github   -- --channel=snapshot --targets=all [--notes=...]
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,22 +31,39 @@ function mobileHelp(platform) {
 
 透传选项：${spec.options}
 产物：${spec.outputs}
+上传：npm run publish:mobile:${platform} -- --channel=<...>
 本地调试包（非发布）仍需在 mobile/ 下运行 npm run apk:dev。`;
 }
 
 const HELP = {
-  extension: `扩展发布打包
+  extension: `扩展发布打包（需指定变体）
 
 用法：
-  npm run pack:extension -- [--channel=snapshot|release] [选项]
+  npm run pack:extension:remote -- [--channel=snapshot|release] [选项]
+  npm run pack:extension:shell  -- [--channel=snapshot|release] [选项]
 
-模式：
-  默认            远程体 + latest.json + 壳目录 + 壳 zip + shell.json（需签名密钥）
-  --shell-only    只出壳目录（不需要任何密钥）
-  --no-shell      只出远程体 + latest.json（不产壳 zip/shell.json，仍需签名密钥）
+变体：
+  :remote  只出远程体 + latest.json（需签名密钥）
+  :shell   只出壳：壳目录 + 壳 zip + shell.json（不需要任何密钥，不碰 latest.json 与远程体正文）
 
-透传选项：--notes=<text> --dry-run --sign-key=<path> --oss-dir=<dir> 等 publish-oss 参数
 产物：extension/out/<channel>/{oss,pocketcc-extension}`,
+  'extension:remote': `扩展远程体打包
+
+用法：
+  npm run pack:extension:remote -- [--channel=snapshot|release] [选项]
+
+产物：extension/out/<channel>/oss/{pocketcc-remote-<ver>.js, latest.json}
+透传选项：--notes=<text> --dry-run --sign-key=<path> --oss-dir=<dir> 等 publish-oss 参数
+上传：npm run publish:extension:remote -- --channel=<...>`,
+  'extension:shell': `扩展壳打包
+
+用法：
+  npm run pack:extension:shell -- [--channel=snapshot|release] [选项]
+
+产物：extension/out/<channel>/pocketcc-extension/ 与 oss/{pocketcc-extension-<ver>.zip, shell.json}
+不需要任何密钥；不碰 latest.json 与远程体正文。
+透传选项：--notes=<text> --shell-notes=<text> --dry-run --pkg-dir=<dir> 等 publish-oss 参数
+上传：npm run publish:extension:shell -- --channel=<...>`,
   ...Object.fromEntries(
     Object.keys(MOBILE_PLATFORMS).map((platform) => [`mobile:${platform}`, mobileHelp(platform)]),
   ),
@@ -56,7 +74,7 @@ const HELP = {
 
 选项：--notes=<text> --min=<ver> --oss-base=<url> --build-id=<id> --sign-key=<path> --skip-remote-check
 产物：dashcam/out/<channel>/<target>/{oss,portable,upload-instructions.txt}
-本命令不直连 OSS；上传需手动执行，先传归档，最后传 latest.json。`,
+上传：npm run publish:dashcam -- --channel=<...> --targets=all`,
   'dashcam:github': `dashcam GitHub Actions 打包（本机触发远程构建并下载产物）
 
 用法：
@@ -65,13 +83,15 @@ const HELP = {
 选项：--targets=core|all|<逗号分隔 target>（缺省 core） --notes=<text> --ref=<branch|tag>（缺省 main）
       --print-matrix 仅打印矩阵 --dry-run 只打印 gh 命令 --no-wait 只触发不等待不下载
 说明：经 gh 触发 .github/workflows/dashcam-build.yml，成功后下载产物到 dashcam/out/<channel>/<target>/；
-      上传 OSS 仍手动（先归档，最后 latest.json）。前提：gh 已登录、工作流已在默认分支、Secret UPDATE_SIGN_KEY_PEM 已配置。`,
+      上传走 npm run publish:dashcam -- --channel=<...> --targets=all。前提：gh 已登录、工作流已在默认分支、
+      Secret UPDATE_SIGN_KEY_PEM 已配置。`,
 };
 
 /** 打印入口用法。 */
 function usage(mod) {
   console.log('统一发布打包入口（只产出待上传/分发件，不上传 OSS）');
-  console.log('  npm run pack:extension -- --channel=snapshot|release [选项]');
+  console.log('  npm run pack:extension:remote -- --channel=snapshot|release [选项]');
+  console.log('  npm run pack:extension:shell  -- --channel=snapshot|release [选项]');
   for (const platform of Object.keys(MOBILE_PLATFORMS)) {
     console.log(`  npm run pack:mobile:${platform} -- --channel=snapshot|release [选项]`);
   }
@@ -142,6 +162,18 @@ function main() {
     }
     die(`dashcam 打包需指定模式：${cmds.join(' / ')}`);
   }
+  if (mod === 'extension') {
+    if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+      usage(mod);
+      process.exit(0);
+    }
+    die(
+      'extension 发布打包需指定变体：npm run pack:extension:remote（远程体）或 npm run pack:extension:shell（壳）',
+    );
+  }
+  if (mod.startsWith('extension:') && !HELP[mod]) {
+    die(`未知 extension 变体：${mod.slice('extension:'.length) || '(空)'}（可用：remote / shell）`);
+  }
   if (mod.startsWith('dashcam:') && !HELP[mod]) {
     die(`未知 dashcam 模式：${mod.slice('dashcam:'.length) || '(空)'}（可用：local / github）`);
   }
@@ -162,21 +194,16 @@ function main() {
   }
   const { channel, rest } = splitChannel(rawArgs);
 
-  if (mod === 'extension') {
-    let shellOnly = false;
-    let noShell = false;
-    const passthrough = [];
+  if (mod === 'extension:remote' || mod === 'extension:shell') {
     for (const arg of rest) {
-      if (arg === '--shell-only') shellOnly = true;
-      else if (arg === '--no-shell') noShell = true;
-      else if (arg === '--shell') continue;
-      else passthrough.push(arg);
+      if (arg === '--no-shell' || arg === '--shell-only' || arg === '--shell') {
+        die(
+          `已移除 ${arg}：改用 npm run pack:extension:remote（原 --no-shell）或 npm run pack:extension:shell（原 --shell-only / 发壳）`,
+        );
+      }
     }
-    if (shellOnly && noShell) die('--shell-only 与 --no-shell 不能同时使用');
-    const base = [...passthrough, `--channel=${channel}`];
-    if (shellOnly) run('scripts/package-release.mjs', base);
-    else if (noShell) run('scripts/publish-oss.mjs', base);
-    else run('scripts/publish-oss.mjs', ['--shell', ...base]);
+    const mode = mod === 'extension:remote' ? 'remote' : 'shell';
+    run('scripts/publish-oss.mjs', [...rest, `--channel=${channel}`, `--mode=${mode}`]);
     return;
   }
 
