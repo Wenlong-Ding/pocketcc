@@ -36,11 +36,13 @@
  *   当场收掉同类型全部流程 + 滤掉同类型待派项，后续该类型的发车卡不再建流程（跨类型互不影响，跨日自动失效）。
  * 被拒退避："目标被占/限流"类拒绝按指数退避再试（队满与上限各有专路、不走这里），否则会被拒的坐标每秒重派一遍。
  *
- * 当日次数口径（定稿）：到账计 21653 FLOAT_PARADE_REWARD_LUCKY_BAG（花车奖励不走 3416 邮件，报文实证），
- *   只认 synType=2 增量（synType=1 登录全量同步避开），按 marchId 去重（key 与 8852 marchIdStr 同源，实证 100% 对应），
- *   同一去重事件计「到账总 + 分类型到账」（归属表反查；面板分类型以成功到账为准，非派遣）；
- *   派遣计 902 受理分类型（仅内部对账不上面板）；加速消耗计 920 受理（code=0 即扣道具，resp 空 {}）逐道具分计 520001/520002；
- *   core/daily-stats 日账跨页持久；面板「今日」只读列表一种一行（到账总/分类型到账/加速逐道具），0 的行隐藏，未读回前显示 '—'。
+ * 当日次数口径（定稿）：到账面板读游戏权威日计数 UserData.getItemDropReceivedNumData()（经 gameData.itemDropReceivedNum，
+ *   登录全量 + 10053 增量、含手动/跨页/前序领取；与 WorldItemDropPop.getInfoLimit 同源），逐类型读、任一读不到整组回退本地日账；
+ *   本地到账账仍由 21653 FLOAT_PARADE_REWARD_LUCKY_BAG 维护（只认 synType=2 增量，synType=1 登录全量避开；
+ *   num 是数组须逐元素按 marchId+箱序号去重，归属表反查分类型），作权威不可读时的回退与日志对账；
+ *   派遣计 902 受理分类型（仅内部对账不上面板）；加速消耗取本地日账（maybeAccelerate 920 受理即 bump accel520001/accel520002）；
+ *   core/daily-stats 日账跨页持久；面板「今日」为单行 text 标准格式 `芯10/弹0 · 加速 普0/高1`
+ *   （规范见 extension/docs/daily-status.md），未读回前显示 '—'。
  *   实证来源：dashcam store 全量扫描（.reviewtmp/daily-mail-probe.mjs / daily-float-probe.mjs）。
  */
 import {
@@ -53,7 +55,7 @@ import {
 import { createLog } from '../../../core/log.js';
 import { game } from '../../../core/game.js';
 import { reactor } from '../../../core/reactor.js';
-import { l10n } from '../../../core/game-api.js';
+import { gameData, gameConf, l10n } from '../../../core/game-api.js';
 import { payloadOf } from '../../../core/net-payload.js';
 import { march } from '../../../core/march.js';
 import { item } from '../../../core/item.js';
@@ -100,29 +102,59 @@ const ERR_QUEUE_FULL = 'world_130516';
 const ERR_RATE_LIMIT = 'march_time_control_info001';
 
 /**
+ * @type {number} 单类花车每日可领取上限的兜底值（DataConfig 缺配/读不到时使用）。
+ * 权威上限按类型读 DataConfig（WorldItemDropPop.getInfoLimit 实证：芯片祝福 250908001、新年弹珠 5400291），
+ * 见 floatLimit(floatId)；真机日志佐证：2026-11-29 当日第 10 箱到账后 902 回 mysterioustriangle_10（今日剩余次数不足）。
+ */
+const FLOAT_DAILY_LIMIT = 10;
+
+/**
  * 花车活动配置表：DROP（投放/查询用）与 GET（派遣用）是**配对关系**，必须成对写死。
  * 源码里三组恰好都是 +1（256/257 芯片祝福、285/286 圣诞弹珠、287/288 新年弹珠），
  * 但那是命名约定不是推导依据，禁止写成 dropType + 1。
+ * short=面板「今日」分项短名（规范见 extension/docs/daily-status.md）；
+ * entityType=WorldMapEntityType.*_ITEMDROP_BUILD，作 UserData.getItemDropReceivedNumData 的键；
+ * limitCfg=WorldItemDropPop.getInfoLimit 同源的 DataConfig 上限 id。
  * @type {object[]}
  */
 const FLOATS = [
-  { id: 'CHIP_BLESSING', label: '芯片祝福', dropType: 256, getType: 257 },
-  { id: 'NEWYEAR2026_PINBALL', label: '2026新年弹珠', dropType: 287, getType: 288 },
+  {
+    id: 'CHIP_BLESSING',
+    label: '芯片祝福',
+    short: '芯',
+    dropType: 256,
+    getType: 257,
+    entityType: 259,
+    limitCfg: 250908001,
+  },
+  {
+    id: 'NEWYEAR2026_PINBALL',
+    label: '2026新年弹珠',
+    short: '弹',
+    dropType: 287,
+    getType: 288,
+    entityType: 287,
+    limitCfg: 5400291,
+  },
 ];
 
 /** @type {Object<number,object>} dropType → 配置项；聊天卡 extra.marchType 与 8852 请求都只认 DROP 值，故以它建索引 */
 const FLOAT_BY_DROP = {};
 for (var i = 0; i < FLOATS.length; i++) FLOAT_BY_DROP[FLOATS[i].dropType] = FLOATS[i];
 
+/** @type {Object<string,object>} floatId → 配置项；今日状态/上限查询按 floatId 取类型元数据 */
+const FLOAT_BY_ID = {};
+for (var fidx = 0; fidx < FLOATS.length; fidx++) FLOAT_BY_ID[FLOATS[fidx].id] = FLOATS[fidx];
+
 /** @type {Object<number,boolean>} getType 集合副本：MarchTools 符号缺失时的活动行军归属回退判据 */
 var GET_TYPE_FALLBACK = {};
 for (var g = 0; g < FLOATS.length; g++) GET_TYPE_FALLBACK[FLOATS[g].getType] = true;
 
-/** @type {import('../../../core/daily-stats.js').DailyLedger} 当日日账（arrive=21653 到账按 marchId 去重 / arrive_<floatId>=同事件分类型到账 / send_<floatId>=902 受理分类型（仅内部对账） / accel520001、accel520002=920 受理逐道具） */
+/** @type {import('../../../core/daily-stats.js').DailyLedger} 当日日账（arrive=21653 到账按 marchId+箱序号逐箱去重 / arrive_<floatId>=同事件分类型到账（两者均为权威不可读时的回退与日志对账） / send_<floatId>=902 受理分类型（仅内部对账） / accel520001、accel520002=扩展自动加速 920 受理逐道具） */
 const dailyLedger = createDailyLedger('pocketcc.daily.floatCar');
 
 /** @type {Map<string,string>} 到账归属表：聊天卡 marchIdStr → floatId（21653 rewardedLuckyBags 的 key 与 8852 marchIdStr 同源）；
- *  供日志对账与分类型到账计数；跨 pause/resume 保留（到账可能晚于收摊），超容量 FIFO 淘汰 */
+ *  供日志对账与回退日账分类型计数；跨 pause/resume 保留（到账可能晚于收摊），超容量 FIFO 淘汰 */
 var marchFloat = new Map();
 
 /** @type {number} 归属表容量上限（聊天卡量级有限，防无界增长） */
@@ -826,6 +858,66 @@ function isCapReached(floatId) {
 }
 
 /**
+ * 某类花车的今日到账权威计数（UserData.getItemDropReceivedNumData，登录全量 + 10053 增量，含手动/跨页领取）。
+ * 权威不可读（未登录/符号漂移/字段缺失）时回退本地日账分类型到账。
+ * @param {string} floatId 花车类型 id
+ * @returns {number}
+ */
+function floatTodayArrive(floatId) {
+  var f = FLOAT_BY_ID[floatId];
+  if (f) {
+    var auth = gameData.itemDropReceivedNum(f.entityType);
+    if (auth != null) return auth;
+  }
+  return dailyLedger.get('arrive_' + floatId);
+}
+
+/**
+ * 今日到账总数：逐类型读权威计数并求和；任一类权威不可读则整组回退本地日账总到账。
+ * @returns {number}
+ */
+function totalTodayArrive() {
+  var sum = 0;
+  for (var i = 0; i < FLOATS.length; i++) {
+    var n = gameData.itemDropReceivedNum(FLOATS[i].entityType);
+    if (n == null) return dailyLedger.get('arrive');
+    sum += n;
+  }
+  return sum;
+}
+
+/**
+ * 某类花车的每日可领取上限（权威优先）：DataConfig（WorldItemDropPop.getInfoLimit 同源配置 id），
+ * 读不到/非正数回退实证兜底常量 FLOAT_DAILY_LIMIT。
+ * @param {string} floatId 花车类型 id
+ * @returns {number}
+ */
+function floatLimit(floatId) {
+  var f = FLOAT_BY_ID[floatId];
+  if (f) {
+    var v = Number(gameConf.dataConfig(f.limitCfg));
+    if (v > 0) return v;
+  }
+  return FLOAT_DAILY_LIMIT;
+}
+
+/**
+ * 该花车类型今日领取进度（日志展示用）：今日领取到账取权威日计数（不可读回退本地分类型到账），
+ * 与已受理派遣取较大值；还可领取=上限-今日领取（上限按类型读 DataConfig）；服务器已判满则还可领取恒 0。
+ * @param {string} floatId 花车类型 id（未知传空串，今日领取取各类权威之和，不可读整组回退总到账）
+ * @returns {{today:number, remain:number}}
+ */
+function floatProgress(floatId) {
+  var limit = floatLimit(floatId);
+  if (floatId && isCapReached(floatId)) return { today: limit, remain: 0 };
+  var arrive = floatId ? floatTodayArrive(floatId) : totalTodayArrive();
+  var sent = floatId ? dailyLedger.get('send_' + floatId) : 0;
+  var today = Math.max(arrive, sent);
+  var remain = Math.max(0, limit - today);
+  return { today: today, remain: remain };
+}
+
+/**
  * 记下"该类型今日已满"，并当场收掉同类型的全部在飞流程与待派项：
  * 上限是类型级的，再探下去每台车只会得到同一个拒绝，纯属空转。
  * 只动同类型——其他花车类型的上限各自独立
@@ -844,12 +936,15 @@ function markCapReached(flow, data) {
       closed++;
     }
   }
+  var prog = floatProgress(flow.floatId);
   log.info(
-    'float type daily pickup limit reached. float=%s;date=%s;resp=%s;why=%s;flows closed=%d;pending left=%d',
+    'float type daily pickup limit reached. float=%s;date=%s;resp=%s;why=%s;today=%d;remain=%d;flows closed=%d;pending left=%d',
     flow.floatId,
     todayStr(),
     respText(data),
     whyText(data),
+    prog.today,
+    prog.remain,
     closed,
     pendingPickups.length,
   );
@@ -917,10 +1012,32 @@ function onChatPush(msg) {
 }
 
 /**
+ * 21653 rewardedLuckyBags[marchId].num 归一为箱序号字符串数组：源码 updateParadeFloatsRewarded 对 num 调 forEach，
+ * 即 num 是数组（多箱一次推送时含多个序号）；每个序号是一箱，必须逐元素去重计数（join 合并成一个 key 会少计）。
+ * 兼容单值/空值，去空去重保序。
+ * @param {*} num num 字段原文
+ * @returns {string[]}
+ */
+export function luckyBagOrds(num) {
+  var raw = Array.isArray(num) ? num : num == null ? [] : [num];
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var v = raw[i];
+    if (v == null) continue;
+    var s = String(v).trim();
+    if (!s || seen[s]) continue;
+    seen[s] = true;
+    out.push(s);
+  }
+  return out;
+}
+
+/**
  * 21653 花车拾取奖励到账推送：只认 synType=2 增量（synType=1 是登录全量同步，非当日新增，避开）。
  * 业务体已由 net 剥到 ev.data（pbAckV2 内层）。rewardedLuckyBags 的 key 是花车 marchId（与 8852 marchIdStr
- *   同源，整趟共享），num 是该趟内到账箱序号（实证 [1]→[2]→[3]→[4] 逐箱递增）；故按 marchId+箱序号去重，
- *   每箱计一次「到账总 + 分类型到账」（面板分类型行以成功到账为准）；归属未知只计总。listener 本身永不 throw，不驱动时间轮。
+ *   同源，整趟共享），num 是该趟内到账箱序号数组（源码实证：num 为数组；实测 [1]→[2]→[3]→[4] 逐箱递增）；
+ *   故逐箱按 marchId+箱序号去重，每箱计一次「到账总 + 分类型到账」（归属未知只计总）。listener 本身永不 throw，不驱动时间轮。
  * @param {object} ev net.on 事件 {cmd, data}（data 为内层业务体 {synType, rewardedLuckyBags}）
  */
 function onLuckyBagPush(ev) {
@@ -932,17 +1049,21 @@ function onLuckyBagPush(ev) {
   var ids = Object.keys(bags);
   for (var i = 0; i < ids.length; i++) {
     var marchId = ids[i];
-    var num = bags[marchId] && bags[marchId].num;
-    var ord = Array.isArray(num) ? num.join(',') : String(num == null ? '' : num);
+    var ords = luckyBagOrds(bags[marchId] && bags[marchId].num);
     var floatId = marchFloat.get(marchId);
     var keys = floatId ? ['arrive', 'arrive_' + floatId] : ['arrive'];
-    if (!dailyLedger.countOnce(marchId + '#' + ord, keys)) continue;
-    log.info(
-      'cmd 21653 lucky bag arrived. marchId=%s;num=%s;float=%s',
-      marchId,
-      ord,
-      floatId || 'unknown',
-    );
+    for (var j = 0; j < ords.length; j++) {
+      if (!dailyLedger.countOnce(marchId + '#' + ords[j], keys)) continue;
+      var prog = floatProgress(floatId || '');
+      log.info(
+        'cmd 21653 lucky bag arrived. marchId=%s;num=%s;float=%s;today=%d;remain=%d',
+        marchId,
+        ords[j],
+        floatId || 'unknown',
+        prog.today,
+        prog.remain,
+      );
+    }
   }
 }
 
@@ -1034,12 +1155,13 @@ async function onProbe(flow, payload) {
     if (res.key && !seenEmptyKeys.has(res.key)) {
       seenEmptyKeys.add(res.key);
       log.info(
-        'new 8852 empty reason. marchId=%s;period=%d;code=%d;resp=%s;why=%s',
+        'new 8852 empty reason. marchId=%s;period=%d;code=%d;resp=%s;why=%s;float=%s',
         flow.marchId,
         k,
         res.code,
         res.resp,
         res.why,
+        flow.floatId,
       );
     } else {
       log.debug('no box for this parade. marchId=%s;period=%d;code=%d', flow.marchId, k, res.code);
@@ -1347,9 +1469,10 @@ async function onPickup(item) {
     var raw = payloadOf(ret);
     var mi = (raw && (raw.marchInfo || (raw.data && raw.data.marchInfo) || raw)) || {};
     var hasId = mi.marchId != null;
+    var progOk = floatProgress(flow.floatId);
     // 埋点①：应答自带出发/到达时刻，返程两字段此刻必为 0（回城 push 合并后才有值，见 SlotModel 迭代打点）
     log.info(
-      'pick up march started. marchId=%s;x=%d;y=%d;code=%d;marchId64=%s;marchStart=%s;marchArrive=%s;retArrive=%s',
+      'pick up march started. marchId=%s;x=%d;y=%d;code=%d;marchId64=%s;marchStart=%s;marchArrive=%s;retArrive=%s;float=%s;today=%d;remain=%d',
       item.marchId,
       item.x,
       item.y,
@@ -1358,6 +1481,9 @@ async function onPickup(item) {
       mi.marchStartTime != null ? mi.marchStartTime : '-',
       mi.marchArrive != null ? mi.marchArrive : '-',
       mi.returnArriveTime != null ? mi.returnArriveTime : '0',
+      flow.floatId,
+      progOk.today,
+      progOk.remain,
     );
     if (!hasId) {
       // 应答形态与预期不符：吐一次原始结构，定位 marchId/回程时刻的真实路径（真机参数观测用）
@@ -1378,25 +1504,35 @@ async function onPickup(item) {
     if (accelEnabled && accelTargetSec > 0) {
       var arriveSec = +mi.marchArrive;
       if (arriveSec > 0) {
-        maybeAccelerate(String(mi.marchId), arriveSec, item.getType).catch(function (err) {
-          log.warn('speed up threw. marchId=%s', mi.marchId, err);
-        });
+        maybeAccelerate(String(mi.marchId), arriveSec, item.getType, flow.floatId).catch(
+          function (err) {
+            log.warn('speed up threw. marchId=%s', mi.marchId, err);
+          },
+        );
       }
     }
     return;
   }
 
   var errKey = rejectErrKey(ret.data);
+  var progRej = floatProgress(flow.floatId);
+  if (errKey === ERR_FLOAT_DAILY_LIMIT) {
+    progRej.today = floatLimit(flow.floatId);
+    progRej.remain = 0;
+  }
   // 服务器对成形领车请求的结构化拒绝（限流/目标被占/队满/日限额等）属预期业务态 → info；
   // 未知键首遇仍由下方 1051 的 warn 单独报警（新枚举发现机制），不丢信号。
   log.info(
-    'pick up march rejected. marchId=%s;x=%d;y=%d;code=%d;resp=%s;why=%s',
+    'pick up march rejected. marchId=%s;x=%d;y=%d;code=%d;resp=%s;why=%s;float=%s;today=%d;remain=%d',
     item.marchId,
     item.x,
     item.y,
     ret.code,
     respText(ret.data),
     whyText(ret.data),
+    flow.floatId,
+    progRej.today,
+    progRej.remain,
   );
 
   // 路由表按 errKey 分派（队满不进 rejects/熔断，上限走熔断，其余走退避）
@@ -1688,8 +1824,9 @@ async function waitArriveDrop(marchIdStr, prevArrive) {
  * @param {string} marchIdStr 拾取行军 id（902 应答 marchInfo.marchId，string 防 Int64）
  * @param {number} arriveSec 该行军当前段到达时刻（服务器 epoch 秒）
  * @param {number} [getType] 该拾取行军类型（用于加速后重排 slotFree 腾位打点）
+ * @param {string} [floatId] 该行车队花车类型 id（仅日志展示用）
  */
-async function maybeAccelerate(marchIdStr, arriveSec, getType) {
+async function maybeAccelerate(marchIdStr, arriveSec, getType, floatId) {
   if (!accelEnabled) return; // 面板未勾选「启用行军加速」：不消耗任何道具
   var target = accelTargetSec | 0;
   if (target <= 0) return;
@@ -1718,24 +1855,25 @@ async function maybeAccelerate(marchIdStr, arriveSec, getType) {
     var ret = await march.speedUp(marchIdStr, { itemId: itemId });
     if (!ret || !ret.ok) {
       log.info(
-        'speed up rejected, stop. marchId=%s;itemId=%d;code=%d',
+        'speed up rejected, stop. marchId=%s;itemId=%d;code=%d;float=%s',
         marchIdStr,
         itemId,
         ret && ret.code,
+        floatId || '',
       );
       break;
     }
     applied++;
-    // 920 受理即扣道具（resp 空 {}，code=0）：逐道具计当日加速消耗
     dailyLedger.bump('accel' + itemId);
     log.info(
-      'speed up pickup march. marchId=%s;itemId=%d;remain=%ds;after~=%ds;target=%ds;shot=%d',
+      'speed up pickup march. marchId=%s;itemId=%d;remain=%ds;after~=%ds;target=%ds;shot=%d;float=%s',
       marchIdStr,
       itemId,
       Math.round(remain),
       Math.round(remain * (itemId === advanced ? 0.5 : 0.75)),
       target,
       applied,
+      floatId || '',
     );
     var newArrive = await waitArriveDrop(marchIdStr, arrive);
     if (!(newArrive > 0)) break; // 行军消失
@@ -1848,25 +1986,92 @@ function pause() {
 }
 
 /**
- * 面板「今日」只读列表行集（infogrid fd.rows）：一种一行、0 的行隐藏。
- * 分类型行以成功到账为准（21653 去重归型），非 902 派遣；加速行=920 受理逐道具消耗；
- * 到账总含归属未知的到账（聊天卡缺失时只计总），与分类型行天然对账。
- * @returns {Array<Array<string|number>>}
+ * 面板「今日」状态行快照（纯函数，供面板与单测）：到账按类型读权威计数（auth.byId[floatId]），
+ * 任一类权威不可读（null/非数）则整组回退本地日账分类型到账（ledger.arriveBy）；加速消耗取本地日账（扩展自动加速逐道具）。
+ * ledger 为 null（本地日账未读回）返回 null → 面板显示 '—'。
+ * @param {{byId:Object<string,number|null>}|null} auth 已采集的权威到账读数
+ * @param {{arriveBy:Object<string,number>, normal:number, advanced:number}|null} ledger 本地日账读数
+ * @returns {{byId:Object<string,number>, normal:number, advanced:number}|null}
  */
-function dailyRows() {
-  if (!dailyLedger.loaded()) return [];
-  var rows = [];
-  var arrive = dailyLedger.get('arrive');
-  if (arrive > 0) rows.push(['到账', arrive]);
-  for (var i = 0; i < FLOATS.length; i++) {
-    var n = dailyLedger.get('arrive_' + FLOATS[i].id);
-    if (n > 0) rows.push([FLOATS[i].label, n]);
+export function todaySnapshot(auth, ledger) {
+  if (!ledger) return null;
+  var useAuth = !!(auth && auth.byId);
+  if (useAuth) {
+    for (var i = 0; i < FLOATS.length; i++) {
+      var a = auth.byId[FLOATS[i].id];
+      if (a == null || !Number.isFinite(Number(a))) {
+        useAuth = false;
+        break;
+      }
+    }
   }
-  var normal = dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL);
-  if (normal > 0) rows.push(['加速·普通', normal]);
-  var advanced = dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED);
-  if (advanced > 0) rows.push(['加速·高级', advanced]);
-  return rows;
+  var byId = {};
+  for (var j = 0; j < FLOATS.length; j++) {
+    var id = FLOATS[j].id;
+    var raw = useAuth ? auth.byId[id] : ledger.arriveBy && ledger.arriveBy[id];
+    var n = Number(raw) || 0;
+    byId[id] = n > 0 ? Math.floor(n) : 0;
+  }
+  return {
+    byId: byId,
+    normal: Math.max(0, Math.floor(Number(ledger.normal) || 0)),
+    advanced: Math.max(0, Math.floor(Number(ledger.advanced) || 0)),
+  };
+}
+
+/**
+ * 面板「今日」状态行标准文案（规范见 extension/docs/daily-status.md）：
+ * `<分型到账短名值>/… · 加速 普n/高m`，分项固定顺序、0 值照写不隐藏；快照为 null 时 '—'。
+ * @param {{byId:Object<string,number>, normal:number, advanced:number}|null} snap todaySnapshot 结果
+ * @returns {string}
+ */
+export function todayText(snap) {
+  if (!snap) return '—';
+  var arrive = FLOATS.map(function (f) {
+    return f.short + snap.byId[f.id];
+  }).join('/');
+  return arrive + ' · 加速 普' + snap.normal + '/高' + snap.advanced;
+}
+
+/**
+ * 采集今日状态快照：先踢日账懒加载（读回成功会 poke 面板），未读回返回 null（面板各行显示 '—'）；
+ * 读回后权威到账逐类型采集（gameData.itemDropReceivedNum）并配本地加速账交给 todaySnapshot。
+ * @returns {{byId:Object<string,number>, normal:number, advanced:number}|null}
+ */
+function todaySnap() {
+  dailyLedger.ensureLoaded();
+  if (!dailyLedger.loaded()) return null;
+  var auth = { byId: {} };
+  var arriveBy = {};
+  for (var i = 0; i < FLOATS.length; i++) {
+    auth.byId[FLOATS[i].id] = gameData.itemDropReceivedNum(FLOATS[i].entityType);
+    arriveBy[FLOATS[i].id] = dailyLedger.get('arrive_' + FLOATS[i].id);
+  }
+  return todaySnapshot(auth, {
+    arriveBy: arriveBy,
+    normal: dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL),
+    advanced: dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED),
+  });
+}
+
+/**
+ * 状态区单项到账值：快照未读回 '—'，0 照写 '0'。
+ * @param {string} floatId FLOATS[].id
+ * @returns {string}
+ */
+function todayArriveValue(floatId) {
+  var snap = todaySnap();
+  return snap ? String(snap.byId[floatId]) : '—';
+}
+
+/**
+ * 状态区单项加速消耗值：快照未读回 '—'，0 照写 '0'。
+ * @param {'normal'|'advanced'} kind 加速档
+ * @returns {string}
+ */
+function todayAccelValue(kind) {
+  var snap = todaySnap();
+  return snap ? String(snap[kind]) : '—';
 }
 
 /**
@@ -1884,26 +2089,42 @@ reactor.register({
   defaults: { enabled: false, accelEnabled: false, accelTargetSec: 0 },
   fields: [
     {
-      // 今日统计列表化：一种一行、0 的行隐藏；分类型以成功到账为准（用户定稿），非派遣
-      key: '_dailyInfo',
-      type: 'infogrid',
-      label: '今日',
-      columns: [
-        {
-          label: '项目',
-          title: '到账=今日成功到账总；类型行=该类型成功到账；加速=道具消耗枚数',
-        },
-        {
-          label: '次数',
-          align: 'right',
-          title: '到账按 marchId 去重（21653 synType=2）；0 的行不显示',
-        },
-      ],
-      rows: dailyRows,
-      emptyText: function () {
-        return dailyLedger.loaded() ? '今日无到账与加速' : '—';
+      // 状态区（规范见 extension/docs/daily-status.md）：每项今日数据独立一行，0 照写、未读回 '—'；
+      // 到账读游戏权威日计数（gameData.itemDropReceivedNum，含手动/跨页），不可读整组回退本地日账；加速取本地日账逐道具（扩展自动加速）
+      key: '_todayChip',
+      type: 'text',
+      label: '今日芯片祝福',
+      status: true,
+      get: function () {
+        return todayArriveValue('CHIP_BLESSING');
       },
-      hint: '分类型以成功到账为准（非派遣）；0 的行不显示。',
+    },
+    {
+      key: '_todayPinball',
+      type: 'text',
+      label: '今日新年弹珠',
+      status: true,
+      get: function () {
+        return todayArriveValue('NEWYEAR2026_PINBALL');
+      },
+    },
+    {
+      key: '_todayAccelAdv',
+      type: 'text',
+      label: '今日高级加速',
+      status: true,
+      get: function () {
+        return todayAccelValue('advanced');
+      },
+    },
+    {
+      key: '_todayAccelNormal',
+      type: 'text',
+      label: '今日普通加速',
+      status: true,
+      get: function () {
+        return todayAccelValue('normal');
+      },
     },
     {
       // 花车空投已抽为独立 feature 卡片：卡片主体默认收起（点标题行展开），故「行军加速」段不再自带折叠，避免双层折叠

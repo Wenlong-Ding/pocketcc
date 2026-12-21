@@ -135,6 +135,29 @@ function fastSteps() {
   return steps;
 }
 
+function hasChrome() {
+  const explicit = process.env.CHROME_PATH || process.env.CHROME_BIN;
+  if (explicit && existsSync(explicit)) return true;
+  const candidates = [];
+  if (process.platform === 'win32') {
+    for (const base of [
+      process.env.PROGRAMFILES,
+      process.env['PROGRAMFILES(X86)'],
+      process.env.LOCALAPPDATA,
+    ]) {
+      if (!base) continue;
+      candidates.push(join(base, 'Google/Chrome/Application/chrome.exe'));
+      candidates.push(join(base, 'Microsoft/Edge/Application/msedge.exe'));
+    }
+  } else if (process.platform === 'darwin') {
+    candidates.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+    candidates.push('/Applications/Chromium.app/Contents/MacOS/Chromium');
+  } else {
+    candidates.push('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser');
+  }
+  return candidates.some((p) => existsSync(p));
+}
+
 function fullSteps() {
   return [
     step('lint (eslint)', BIN.eslint, ['.'], 180000),
@@ -148,6 +171,9 @@ function fullSteps() {
     step('arch (slice fns)', 'scripts/check-slice-fns.mjs', [], 120000),
     { name: 'test (node --test)', cmd: process.execPath, args: ['--test'], timeoutMs: 600000 },
     step('ui snapshot (--check)', 'scripts/ui-snapshot.mjs', ['--check'], 120000),
+    hasChrome()
+      ? step('ui audit (--check)', 'scripts/ui-audit.mjs', ['--check'], 240000)
+      : skip('ui audit (--check)', '未找到 Chrome/Chromium（可设 CHROME_PATH 指定浏览器）'),
     step('build (esbuild dev)', 'esbuild.config.mjs', [], 180000),
   ];
 }

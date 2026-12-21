@@ -482,6 +482,46 @@ test('无队伍先查 info 再 create；超时后按 10s 节拍对账，每拍�
   assert.equal(cmds(rig, P.teams).length, 0);
 });
 
+test('队长清单为空：仍自动建队自己开车（无队员单人对局），且不审批任何人', async (t) => {
+  const handlers = {
+    [P.info]: { ok: true, code: 0, data: {} },
+    [P.create]: OK,
+    [P.applyList]: { ok: true, code: 0, data: { apply: [{ uid: long(UID_A) }] } },
+  };
+  const rig = await boot(t, {
+    cfg: { mode: 'leader', uids: [], autoMarch: false },
+    handlers,
+  });
+  assert.deepEqual(
+    rig.sent.map((row) => row.cmd),
+    [P.info, P.create],
+    '空清单队长模式必须建队，不能整拍空转',
+  );
+
+  // 建队成功后权威 info 返回本队：申请有人但清单为空 → 一个都不审批
+  handlers[P.info] = {
+    ok: true,
+    code: 0,
+    data: { team: ownTeam('920000000000000113', '180000000000113') },
+  };
+  await rig.step(10000);
+  assert.ok(cmds(rig, P.applyList).length >= 1, '队长兜底轮询仍在');
+  assert.equal(cmds(rig, P.approve).length, 0, '空清单不得审批任何人');
+  assert.equal(cmds(rig, P.create).length, 1, '已在队伍不重建');
+});
+
+test('队员清单为空：无队长可申请，零发包停摆', async (t) => {
+  const rig = await boot(t, {
+    cfg: { mode: 'member', uids: [] },
+    handlers: {
+      [P.info]: { ok: true, code: 0, data: {} },
+      [P.teams]: { ok: true, code: 0, data: { team: [] } },
+    },
+  });
+  await rig.step(60000);
+  assert.equal(rig.sent.length, 0, '空清单队员模式不发任何组队包');
+});
+
 test('已在队伍不重新 create/apply；队长切队员模式亦不越权申请', async (t) => {
   const team = ownTeam('920000000000000102', '180000000000102');
   const rig = await boot(t, {

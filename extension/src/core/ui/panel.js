@@ -1,7 +1,8 @@
-// 面板骨架：菜单树 → 卡片/pane 的渲染，以及只读文本刷新 / 全量控件回写 / 条件字段显隐 / 菜单树查询。
+// 面板骨架（PC 与移动端共用同一套）：标题栏 + 类别 TAB（桌面左栏 / 窄屏顶部横滑）+ 右侧类别 pane，
+// 以及只读文本刷新 / 全量控件回写 / 条件字段显隐 / 菜单树查询。
 // 从 core/ui.js 迁出。字段 HTML 委托给 fields，动态控件装配委托给 field-types 各 module（assemble/sync 钩子，widgets.js T5 退役）。
 import { configs, findFeature } from '../registry.js';
-import { MENU } from '../menu.js';
+import { MENU, menuForHost } from '../menu.js';
 import { list as hotkeyList } from '../hotkeys.js';
 import { gameData } from '../game-api.js';
 import {
@@ -14,76 +15,55 @@ import {
 } from '../update.js';
 import { CHANNEL_NAME } from '../constants.js';
 import { SHELL_REMIND } from '../shell-remind.js';
-import { hostKind } from '../host.js';
+import { hostKind, dashcamAvailable } from '../host.js';
 import { runSource, updateSnapshot } from '../update-client.js';
 import { escAttr, findFieldDescriptor } from './dom.js';
+import { LOG_LEVELS, LOG_LEVEL_LABELS, normalizeLogLevel } from '../log-level.js';
 import { cardHead, buildFieldsHTML, refreshFieldBox } from './fields.js';
 import { getTypeModule, assembleTypeModules, syncTypeModules } from './field-types/index.js';
 import { assembleCtx } from './field-types/ctx.js';
 import { availabilityOf } from './availability.js';
 
 /**
- * 左 TAB 的活动闸门注册表：menu.js 类别节点的 `gate` 名 -> 判据（返回假则该 TAB 不可点）。
+ * 左树一级类别的活动闸门注册表：menu.js 类别节点的 `gate` 名 -> 判据（返回假则该类别及其二级项不可点）。
  * 判据与各 feat 的活动闸严格同源（cq26 家族一律走 gameData.cq26IsOpen()），面板只镜像引擎事实、
  * 不自造中间态：符号漂移 / 子包未载导致投影不可得时 cq26IsOpen() 本身就是 false，与 feat 侧
- * 「活动闸未开 → 一个包都不发」同一口径，不会出现在 TAB 可点而引擎什么都不干的分裂态。
+ * 「活动闸未开 → 一个包都不发」同一口径，不会出现在类别可点而引擎什么都不干的分裂态。
  * @type {Object<string,()=>boolean>}
  */
 const TAB_GATES = {
   cq26Open: () => gameData.cq26IsOpen(),
 };
 
-/**
- * 世界态展示中文名（Kind 场景档 / Place 地图）：仅供面板头部状态胶囊展示，口径对齐
- * core/world/state.js 枚举注释与逆向报告 §2.2 定谳表。展示文案归 UI 层（world/state 只输出事实维度）。
- * 未知枚举回退原值（宁可显英文符号也不要空白，便于版本漂移肉眼可察）。
- */
-const KIND_ZH = {
-  homeland: '本服常态',
-  pab: '异能秘境',
-  wushuang: '无双峡谷',
-  kvk_c4: '天梯·四国',
-  kvk_c8: '天梯·八国',
-  kvk_c8s2: '天梯·八国S2',
-  csb: '跨服天梯',
-  cnc: '征服者·异能',
-  cnc25: '征服者2025',
-  adp_war: '联盟对决',
-  unknown: '未知场景',
-};
-const PLACE_ZH = {
-  base: '自己城内',
-  base_other: '别人城内',
-  world: '大地图',
-  world_old: '旧大地图',
-  battle: '战斗演出',
-  sphere: '征服者球体',
-  transition: '转场',
-  boot: '登录中',
-  other: '其它场景',
-  off: '未就绪',
-};
+/** 当前宿主可见菜单树：移动触控扩展宿主隐藏依赖本机 dashcam 的系统功能，桌面/Android 保持完整 MENU */
+const HOST_MENU = menuForHost(MENU, { dashcam: dashcamAvailable() });
+/** 日志设置行禁用态类名（渲染与运行期同步共用） */
+const CLS_DISABLED = 'is-disabled';
+/** 运行日志卡头启用开关提示（渲染与运行期同步共用） */
+const DASHCAM_ENABLE_TIP = '开启后上送系统日志并录制报文到本机';
+const DASHCAM_UNAVAIL_TIP = '当前宿主无本机 dashcam，系统日志实时上报不可用';
 
 /**
- * 由世界态快照算头部状态胶囊的展示数据（纯函数，不碰 DOM、不采新态）。
- * @param {{kind:string, place:string, reason?:string, raw?:{scene?:string}}} st worldState.current() 快照
- * @returns {{inner:string, warn:boolean, title:string}} inner=胶囊内 HTML（Kind·Place），warn=落 unknown/off 时置真报警，title=悬停原始口径
+ * 静态菜单索引（HOST_MENU 在模块加载时建一次；MENU 是常量，按宿主能力裁剪后同样只读）：
+ *   MENU_INDEX：id → 菜单节点，findMenuNode 查表 O(1)，免去每次递归遍历；
+ *   NODE_FEATURE_IDS：类别/组 id → 其下全部 feature id 数组，countEnabled 直接查 configs 不再递归收集分配。
  */
-export function buildWorldStatus(st) {
-  const kind = KIND_ZH[st.kind] || st.kind || '—';
-  const place = PLACE_ZH[st.place] || st.place || '—';
-  const warn = st.kind === 'unknown' || st.place === 'off';
-  const inner =
-    `<span class="pc-wk">${escAttr(kind)}</span>` +
-    '<span class="pc-wdot">·</span>' +
-    `<span class="pc-wp">${escAttr(place)}</span>`;
-  const scene = (st.raw && st.raw.scene) || '-';
-  const title = `Kind=${st.kind || '-'} Place=${st.place || '-'} scene=${scene} reason=${st.reason || '-'}`;
-  return { inner, warn, title };
-}
+const MENU_INDEX = new Map();
+const NODE_FEATURE_IDS = new Map();
+(function buildMenuIndex() {
+  const walk = (node) => {
+    if (!MENU_INDEX.has(node.id)) MENU_INDEX.set(node.id, node);
+    if (node.kind === 'feature') return [node.id];
+    const ids = [];
+    for (const ch of node.children || []) ids.push(...walk(ch));
+    NODE_FEATURE_IDS.set(node.id, ids);
+    return ids;
+  };
+  for (const c of HOST_MENU) walk(c);
+})();
 
 /**
- * 由钻石总量快照算头部钻石胶囊的展示数据（纯函数，不碰 DOM）。
+ * 由钻石总量快照算标题栏钻石胶囊的展示数据（纯函数，不碰 DOM）。
  * total=null（余额读不到）显 —，不拿 0 冒充；title 悬停展示「余额 + 背包道具」拆解。
  * @param {{base:number|null, bag:number, total:number|null}} d gameData.diamondTotal() 快照
  * @returns {{text:string, title:string}}
@@ -115,6 +95,17 @@ export function refreshFieldVisibility(root) {
     }
     if (el.hidden !== !on) el.hidden = !on;
   });
+  // 状态区全部条件行均被隐藏时整块收起，不留空圆角盒
+  root.querySelectorAll('.pc-statuszone').forEach((zone) => {
+    let visible = false;
+    for (const child of zone.children) {
+      if (!child.hidden) {
+        visible = true;
+        break;
+      }
+    }
+    zone.hidden = !visible;
+  });
   root.querySelectorAll('.pc-fsec[data-sec]').forEach((head) => {
     let visible = false;
     for (
@@ -132,20 +123,25 @@ export function refreshFieldVisibility(root) {
 }
 
 /**
- * 组卡片：主闸门 checkbox（pc-gen）+ 展开=子项 checkbox 列表（pc-en）。子项详细参数不展示。
+ * 组卡片：主闸门 checkbox（pc-gen）+ 组启用计数（on/total）+ 展开=子项勾选网格。
  * 子项声明 `inlineStatus: true` 时，把 descriptor 中第一个 type:'text' 字段的 get() 返回值
  *   内联到开关行（左标签 · 中状态值 · 右 checkbox），不展开 pc-subfields 块。
  * @param {object} node menu.js 组节点
+ * @param {boolean} [open] 卡片初始是否展开
  * @returns {string}
  */
-function renderGroupCard(node) {
+function renderGroupCard(node, open = false) {
   const gc = configs[node.id] || { enabled: false };
   const chk = `<input type="checkbox" class="pc-gen" data-gid="${node.id}" aria-label="启用 ${escAttr(node.label)}（自动化组总开关）" ${gc.enabled ? 'checked' : ''}>`;
-  const rows = (node.children || [])
+  const n = countEnabled(node);
+  const cnt = `<span class="pc-gcount" data-gid="${node.id}" title="已启用 ${n.on}/${n.total}">${n.on}/${n.total}</span>`;
+  const cells = (node.children || [])
     .map((ch) => {
       const c = configs[ch.id] || { enabled: false };
       const f = findFeature(ch.id);
-      // inlineStatus: 将第一个 text 字段的值内联到开关行
+      const label = ch.label || (f && f.label) || ch.id;
+      const lab = `<span class="pc-clabel" title="${escAttr(label)}">${label}</span>`;
+      // inlineStatus: 将第一个 text 字段的值内联到勾选行
       if (ch.inlineStatus && f && f.fields && f.fields.length) {
         const fd = f.fields.find((x) => x.type === 'text');
         let val = '';
@@ -157,39 +153,88 @@ function renderGroupCard(node) {
           }
         }
         return (
-          `<label class="pc-row"><span>${ch.label || (f && f.label) || ch.id}</span>` +
-          `<span class="pc-fval" data-fid="${ch.id}" data-fkey="${fd ? fd.key : ''}">${val}</span>` +
+          `<label class="pc-cell">${lab}` +
+          `<span class="pc-fval" data-fid="${ch.id}" data-fkey="${fd ? fd.key : ''}" title="${escAttr(val)}">${val}</span>` +
           `<input type="checkbox" class="pc-en" data-id="${ch.id}" ${c.enabled ? 'checked' : ''}></label>`
         );
       }
-      const head =
-        `<label class="pc-row"><span>${ch.label || (f && f.label) || ch.id}</span>` +
+      const cell =
+        `<label class="pc-cell">${lab}` +
         `<input type="checkbox" class="pc-en" data-id="${ch.id}" ${c.enabled ? 'checked' : ''}></label>`;
-      // 组内子项一般只出 checkbox；若个别子项声明了 showFields，则紧随其开关行展开该功能的详细字段（通用备用能力），
-      //   number/checkbox 控件由 wirePanel 的全局面板委托统一接好（按 data-id 定位功能），无需在此单独绑定
+      // 组内子项一般只出 checkbox；若个别子项声明了 showFields，则紧随其勾选行展开该功能的详细字段（通用备用能力），
+      //   number/checkbox 控件由 wirePanel 的全局面板委托统一接好（按 data-id 定位功能），无需在此单独绑定。
+      //   含子字段的格子跨两列（.pc-cellwide），避免详细字段被网格切成半宽。
       if (ch.showFields && f && f.fields && f.fields.length) {
-        return head + `<div class="pc-subfields">${buildFieldsHTML(ch.id, f)}</div>`;
+        const sub = `<div class="pc-subfields">${buildFieldsHTML(ch.id, f)}</div>`;
+        return `<div class="pc-cellwide">${cell}${sub}</div>`;
       }
-      return head;
+      return cell;
     })
     .join('');
+  const body = cells ? `<div class="pc-grid">${cells}</div>` : '<div class="pc-empty">无子项</div>';
   return (
-    `<div class="pc-sec" data-gid="${node.id}">` +
-    cardHead(node.label, chk, true) +
-    `<div class="pc-sec-body" hidden>${rows || '<div class="pc-empty">无子项</div>'}</div></div>`
+    `<div class="pc-sec${open ? ' open' : ''}" data-gid="${node.id}">` +
+    cardHead(node.label, chk, true, cnt, open) +
+    `<div class="pc-sec-body"${open ? '' : ' hidden'}>${body}</div></div>`
   );
 }
 
+/** 行内「唤出」按钮的悬停说明基线（各浮层功能共用，运行时同步置灰态时同源） */
+const PANEL_OPEN_TIP = {
+  chatWindow: '唤出聊天浮层并收起面板',
+  globalMap: '唤出全局地图浮层并收起面板',
+  quickJump: '唤出镜头跳转浮层并收起面板',
+  dashcam: '唤出行为日志浮窗并收起面板',
+};
+
 /**
- * 行内「唤出」按钮 HTML：feature 声明了 panelOpen 才出（聊天窗口/全局地图/镜头跳转）。
- * 手机无物理键盘，快捷键唤不出浮层——按钮给触屏一条路（点击调 panelOpen，由 feat 开浮层并收起面板）。
- * @param {object|undefined} f feature descriptor
+ * 行内「唤出」/快捷键是否可用：行为日志浮窗独立于 dashcam 开关与等级，其余跟随各功能 enabled。
  * @param {string} fid 功能 id
+ * @param {object|undefined} f feature descriptor
+ * @returns {boolean}
+ */
+function panelOpenActive(fid, f) {
+  if (!f || typeof f.panelOpen !== 'function') return false;
+  if (fid === 'dashcam') return true;
+  return !!(configs[fid] && configs[fid].enabled);
+}
+
+/**
+ * 「唤出」按钮悬停说明：启用时带快捷键，停用时提示需先启用（不响应点击）。
+ * @param {string} fid 功能 id
+ * @param {object|undefined} f feature descriptor
+ * @param {boolean} active 是否可用
+ * @param {string} [title] 覆盖基线说明
  * @returns {string}
  */
-function panelOpenBtn(f, fid) {
+function panelOpenTip(fid, f, active, title) {
+  const base = title || PANEL_OPEN_TIP[fid] || '唤出浮层并收起面板';
+  const hotkey = (f && f.panelHotkey) || '';
+  const withKey = hotkey ? `（${hotkey}）` : '';
+  if (active) return `${base}${withKey}`;
+  return hotkey ? `需先启用本功能${withKey}` : `${base}（需先启用本功能）`;
+}
+
+/**
+ * 行内「唤出」按钮 HTML + 快捷键键帽：feature 声明了 panelOpen 才出（聊天窗口/全局地图/镜头跳转/运行日志）。
+ * 手机无物理键盘，快捷键唤不出浮层——按钮给触屏一条路（点击调 panelOpen，由 feat 开浮层并收起面板）。
+ * 未勾选启用时按钮置灰禁用且不响应；旁边展示对应快捷键便于对照。
+ * @param {object|undefined} f feature descriptor
+ * @param {string} fid 功能 id
+ * @param {string} [title] 悬停说明
+ * @returns {string}
+ */
+function panelOpenBtn(f, fid, title) {
   if (!f || typeof f.panelOpen !== 'function') return '';
-  return `<button type="button" class="pc-sec-open" data-fid="${escAttr(fid)}" title="唤出浮层并收起面板（需先启用本功能）">唤出</button>`;
+  const active = panelOpenActive(fid, f);
+  const hotkey = f.panelHotkey || '';
+  const tip = panelOpenTip(fid, f, active, title);
+  return (
+    `<span class="pc-sec-ops">` +
+    `<button type="button" class="pc-sec-open" data-fid="${escAttr(fid)}" title="${escAttr(tip)}"${active ? '' : ' disabled'}>唤出</button>` +
+    (hotkey ? `<kbd class="pc-sec-key">${escAttr(hotkey)}</kbd>` : '') +
+    `</span>`
+  );
 }
 
 /**
@@ -197,24 +242,33 @@ function panelOpenBtn(f, fid) {
  * @param {object} node menu.js 功能节点
  * @returns {string}
  */
-function renderFeatureCard(node) {
+function renderFeatureCard(node, open = false) {
   const fid = node.id;
   const c = configs[fid] || { enabled: false };
   const f = findFeature(fid);
   const expandable = !!node.showFields && !!f;
   const label = node.label || (f && f.label) || fid;
   const chk = `<input type="checkbox" class="pc-en" data-id="${fid}" aria-label="启用 ${escAttr(label)}" ${c.enabled ? 'checked' : ''}>`;
-  const head = cardHead(label, chk, expandable, panelOpenBtn(f, fid));
+  const head = cardHead(label, chk, expandable, panelOpenBtn(f, fid), open);
   if (!expandable) return `<div class="pc-sec" data-fid="${fid}">${head}</div>`;
   const fields = buildFieldsHTML(fid, f);
   return (
-    `<div class="pc-sec" data-fid="${fid}">${head}` +
-    `<div class="pc-sec-body" hidden>${fields || '<div class="pc-empty">无可调参数</div>'}</div></div>`
+    `<div class="pc-sec${open ? ' open' : ''}" data-fid="${fid}">${head}` +
+    `<div class="pc-sec-body"${open ? '' : ' hidden'}>${fields || '<div class="pc-empty">无可调参数</div>'}</div></div>`
   );
 }
 
-/** @type {string} 战斗模式总开关挂载的类别 id（全局面板态，不属 feat；作为该类别第一项卡片） */
-const MODE_PANE_ID = 'battle';
+/** 战斗模式（全局面板态，不属 feat、不落盘、F8 与图标/门控同源同步）：作为战斗设置类别首项叶子 */
+const COMBAT_ITEM = { id: 'combatMode', kind: 'combat', label: '战斗模式' };
+/** 系统卡片与内联确认图标（线性 SVG，stroke=currentColor 跟随主题/选中态） */
+const SIDE_ACT_ICONS = {
+  alert:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.4 3.1 19.6h17.8z"/><path d="M12 10v4.3"/><circle cx="12" cy="16.9" r=".7" fill="currentColor" stroke="none"/></svg>',
+  check:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.2"/></svg>',
+  file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',
+};
 
 /**
  * 战斗设置首项：战斗模式总开关卡片。
@@ -266,15 +320,12 @@ function renderHotkeysCard(node) {
   });
   return (
     `<div class="pc-sec open" data-hk="1">` +
-    cardHead(node.label || '快捷键一览', '', true) +
+    cardHead(node.label || '快捷键一览', '', true, '', true) +
     `<div class="pc-sec-body">${body || '<div class="pc-empty">暂无快捷键</div>'}</div></div>`
   );
 }
 
-/** @type {string} 挂「登出 / 换号」按钮的类别 id（账号级操作，归入系统设置） */
-const LOGOUT_PANE_ID = 'system';
-
-// ───────────── 升级通道展示（四层提示中的两层：面板横幅 + 「系统」tab 只读行）─────────────
+// ───────────── 升级通道展示（四层提示中的两层：面板横幅 + 系统设置「软件更新」只读卡）─────────────
 /** 运行来源中文口径（快照 runningFrom / 壳交接 from 共用） */
 const SOURCE_ZH = { cache: '已下载的新版', baseline: '包内基线', none: '未就绪', unknown: '未知' };
 
@@ -411,12 +462,76 @@ export function buildUpdateBanner(snap, cfg) {
 }
 
 /**
- * 升级区卡体内容（只读行 + 开关 + 两个手动入口），卡片壳与重绘共用一份。
+ * 更新区/横幅同源的「已就绪可刷新」判据（排除已停用与验签失败；不看「稍后」）。
+ * @param {object|null} s 后台快照
+ * @returns {boolean}
+ */
+export function updateCanReload(s) {
+  if (!s) return false;
+  return (
+    !!s.pendingId &&
+    !s.revoked &&
+    !isIntegrityReason(s.reason) &&
+    shouldPromptUpdate({ state: s.state, pendingId: s.pendingId, dismissedId: '' })
+  );
+}
+
+/** 行内二次确认动作栏（复用 .pc-btn 网格，不再弹独立对话框） */
+function inlineActs(confirmAct, confirmLabel, variant) {
+  return (
+    `<div class="pc-upd-btns pc-inlineacts">` +
+    `<button type="button" class="pc-btn pc-upd-cancel" data-upd-act="cancel">取消</button>` +
+    `<button type="button" class="pc-btn pc-btn-primary"${variant ? ` data-variant="${variant}"` : ''} data-upd-act="${confirmAct}">${escAttr(confirmLabel)}</button>` +
+    `</div>`
+  );
+}
+
+/**
+ * 升级区卡体内容（只读行 + 开关 + 手动入口 / 行内刷新·清除确认），卡片壳与重绘共用一份。
+ * view='main' 主态；'reload' 刷新二次确认 / 'clear' 清除已下载包二次确认均在卡内原位展开，不再弹对话框。
  * @param {object} s 后台快照
  * @param {{ver:string, from:string, degraded:boolean, shellVer:string}} r 壳交接的运行来源
+ * @param {'main'|'reload'|'clear'} [view] 视图
  * @returns {string}
  */
-function updateSysBody(s, r) {
+export function updateSysBody(s, r, view = 'main') {
+  const runVer = r.ver || revision();
+  const curVer = runVer ? `v${identityOf(runVer, s.runningSha)}` : '—';
+  const pendingVer = s.pendingId ? `v${s.pendingId}` : '';
+  const canReload = updateCanReload(s);
+  if (view === 'reload') {
+    return (
+      `<div class="pc-inlineconfirm" data-upd-view="reload">` +
+      `<div class="pc-inlineq">确认刷新页面？</div>` +
+      `<div class="pc-dlgver">` +
+      `<div class="pc-dlgver-item"><small>当前运行</small><b>${escAttr(curVer)}</b></div>` +
+      `<span class="pc-dlgver-arr" aria-hidden="true">→</span>` +
+      `<div class="pc-dlgver-item"><small>刷新后</small><b>${escAttr(pendingVer || '新版')}</b></div>` +
+      `</div>` +
+      dlgBanner(
+        'warn',
+        SIDE_ACT_ICONS.alert,
+        '页面将重新加载',
+        '在途行军、自动任务与当前连接会短暂中断；刷新完成后任务恢复运行。',
+      ) +
+      inlineActs('reload-ok', '确认刷新') +
+      `</div>`
+    );
+  }
+  if (view === 'clear') {
+    return (
+      `<div class="pc-inlineconfirm" data-upd-view="clear">` +
+      `<div class="pc-inlineq">确认清除已下载包？</div>` +
+      dlgBanner(
+        'warn',
+        SIDE_ACT_ICONS.alert,
+        '将删除本地已下载的新版包',
+        '下次检查更新会重新下载；不影响当前正在运行的版本。',
+      ) +
+      inlineActs('clear-ok', '确认清除', 'warn') +
+      `</div>`
+    );
+  }
   const row = (label, value, title) =>
     `<div class="pc-urow">${'<span class="pc-ulab">' + escAttr(label) + '</span>'}` +
     `<span class="pc-uv"${title ? ` title="${escAttr(title)}"` : ''}>${escAttr(value)}</span></div>`;
@@ -448,7 +563,6 @@ function updateSysBody(s, r) {
   const shellTarget = shellUpd ? shellUpd.ver : remind ? remind.ver : '';
   // 本次页面执行的远程体：版本号 + 正文摘要。壳交接缺 r.ver 时回退正文自身的构建版本，
   // 至少答得出「跑的是哪一版」；来源写「未知」，不把缺交接伪装成未就绪。
-  const runVer = r.ver || revision();
   const running = runVer
     ? `v${identityOf(runVer, s.runningSha)}（${r.ver ? fromZh : SOURCE_ZH.unknown}${r.degraded ? '，本次已回退本地版本' : ''}）`
     : SOURCE_ZH.none;
@@ -477,7 +591,20 @@ function updateSysBody(s, r) {
     (s.runningSha ? `；完整摘要 ${s.runningSha}` : '');
   const readyTitle =
     '下次刷新会执行的远程体（缓存与基线取高）' + (s.readySha ? `；完整摘要 ${s.readySha}` : '');
+  let statusBanner = '';
+  if (s.revoked || isIntegrityReason(s.reason)) {
+    const v = updateBannerView(s);
+    if (v) statusBanner = dlgBanner('warn', SIDE_ACT_ICONS.alert, v.text);
+  } else if (canReload) {
+    statusBanner = dlgBanner(
+      'ready',
+      SIDE_ACT_ICONS.check,
+      `发现新版 ${pendingVer}`,
+      `新版 ${pendingVer} 已下载完成，刷新页面即生效；在途任务会短暂中断。`,
+    );
+  }
   return (
+    statusBanner +
     row('壳版本', shellIdent + (shellTarget ? ` · 可升 v${shellTarget}` : ''), shellTitle) +
     (shellUpd && shellUpd.notes ? noteRow('壳更新说明', shellUpd.notes) : '') +
     (remind && remind.notes ? noteRow('壳更新说明', remind.notes) : '') +
@@ -502,7 +629,10 @@ function updateSysBody(s, r) {
         ? `<button class="pc-btn pc-upd-remind" type="button"${remind.url ? ` data-url="${escAttr(remind.url)}"` : ''}>下载新壳 v${escAttr(remind.ver)}</button>`
         : '') +
     '<button class="pc-btn" id="pc-upd-check" type="button">检查更新</button>' +
-    '<button class="pc-btn" id="pc-upd-clear" type="button">清除已下载包</button>' +
+    '<button class="pc-btn" id="pc-upd-clear" type="button" data-upd-act="clear-ask">清除已下载包</button>' +
+    (canReload
+      ? '<button class="pc-btn pc-btn-primary" id="pc-upd-reload" type="button" data-upd-act="reload-ask">立即刷新</button>'
+      : '') +
     '</div>'
   );
 }
@@ -518,21 +648,37 @@ export function buildUpdateSys(snap, src) {
   return (
     '<div class="pc-sec" data-upd="1">' +
     cardHead('软件更新', '', false) +
-    `<div class="pc-sec-body" data-upd-body="1">${updateSysBody(snap || {}, src || {})}</div></div>`
+    `<div class="pc-sec-body" data-upd-body="1" data-upd-view="main">${updateSysBody(snap || {}, src || {}, 'main')}</div></div>`
   );
 }
 
 /**
- * 就地重绘升级区卡体（状态广播到达时调用）。只换 body 内容、不换卡片壳：
- * 标题行的折叠监听与升级按钮的事件委托都不因重绘而丢失。
+ * 切换升级区卡体视图（主态 / 行内刷新确认 / 行内清除确认）：就地换 body，不弹对话框。
+ * reload 态若最新快照已不再具备刷新条件（如待生效被清掉/版本停用），自动回退主态。
  * @param {Element} panel 面板根元素
- * @returns {boolean} 是否真的重绘了（系统 pane 尚未构建时为 false）
+ * @param {'main'|'reload'|'clear'} view 目标视图
+ * @returns {boolean} 是否真的切换了旧版升级区卡体（系统 pane 尚未构建时为 false）
+ */
+export function setUpdateSysView(panel, view) {
+  const body = panel && panel.querySelector('[data-upd-body]');
+  if (!body) return false;
+  const snap = updateSnapshot() || {};
+  const next = view === 'reload' && !updateCanReload(snap) ? 'main' : view || 'main';
+  body.dataset.updView = next;
+  body.innerHTML = updateSysBody(snap, runSource(), next);
+  return true;
+}
+
+/**
+ * 就地重绘升级区卡体（状态广播到达时调用）：只换 body 内容、不换卡片壳；
+ * 保留当前行内确认视图（reload 条件失效时由 setUpdateSysView 回退主态）。
+ * @param {Element} panel 面板根元素
+ * @returns {boolean} 是否真的重绘了旧版升级区卡体（系统 pane 尚未构建时为 false）
  */
 export function rerenderUpdateSys(panel) {
   const body = panel.querySelector('[data-upd-body]');
   if (!body) return false;
-  body.innerHTML = updateSysBody(updateSnapshot() || {}, runSource());
-  return true;
+  return setUpdateSysView(panel, body.dataset.updView || 'main');
 }
 
 /**
@@ -554,52 +700,318 @@ export function buildSettingsSys() {
     '<button class="pc-btn" id="pc-cfg-import" type="button">导入设置</button>' +
     '</div>' +
     '<input type="file" class="pc-cfg-file" accept="application/json,.json" aria-label="选择设置备份文件" hidden>' +
+    '<div class="pc-cfg-confirm" data-cfg-confirm="1" hidden></div>' +
     '<div class="pc-cfg-status" data-cfg-status="1" role="status" aria-live="polite"></div>' +
     '</div></div>'
   );
 }
 
 /**
- * 一个类别 = 右栏一个 pane，children 里 group/feature 分别渲染成卡片
- * @param {object} cat menu.js 类别节点
- * @param {boolean} active 是否为当前可见 pane
+ * 设置导入行内确认区 HTML（不再弹独立对话框）：文件信息 + 同名覆盖提示 + 跨账号危险提示 + 取消/确认。
+ * @param {{fileName?:string, exportedAt?:string, items?:number, crossUid?:string|number, curUid?:string|number}|null} pending 待确认备份
  * @returns {string}
  */
-function renderCategoryPane(cat, active) {
-  const cards = (cat.children || [])
-    .map((n) =>
-      n.kind === 'group'
-        ? renderGroupCard(n)
-        : n.kind === 'hotkeys'
-          ? renderHotkeysCard(n)
-          : renderFeatureCard(n),
-    )
-    .join('');
-  const modeCard = cat.id === MODE_PANE_ID ? renderCombatCard() : '';
-  const extra =
-    cat.id === LOGOUT_PANE_ID
-      ? `${buildUpdateSys(updateSnapshot(), runSource())}${buildSettingsSys()}<button class="pc-btn pc-btn-danger" id="pc-logout">登出 / 换号</button>`
-      : '';
-  return `<div class="pc-pane" id="pc-pane-${cat.id}" role="tabpanel" aria-labelledby="pc-tab-${cat.id}" tabindex="0" data-pane="${cat.id}"${active ? '' : ' hidden'}>${modeCard}${cards || '<div class="pc-empty">无内容</div>'}${extra}</div>`;
+export function renderImportConfirm(pending) {
+  if (!pending) return '';
+  const when = pending.exportedAt ? `备份于 ${String(pending.exportedAt).slice(0, 10)} · ` : '';
+  const items = Number(pending.items) || 0;
+  const cross = pending.crossUid
+    ? dlgBanner(
+        'danger',
+        SIDE_ACT_ICONS.alert,
+        '这份备份来自其他账号',
+        `备份账号 ${pending.crossUid} · 当前账号 ${pending.curUid}，请确认不是误选文件。`,
+      )
+    : '';
+  return (
+    `<div class="pc-inlineconfirm" data-import-confirm="1">` +
+    `<div class="pc-inlineq">确认导入设置？</div>` +
+    `<div class="pc-dlgfile"><span class="pc-dlgfile-ico">${SIDE_ACT_ICONS.file}</span><div class="pc-dlgfile-main">` +
+    `<div class="pc-dlgfile-name">${escAttr(pending.fileName || '')}</div>` +
+    `<div class="pc-dlgfile-meta">${escAttr(when + `共 ${items} 项设置`)}</div></div></div>` +
+    dlgBanner(
+      'warn',
+      SIDE_ACT_ICONS.alert,
+      '同名项将覆盖当前账号的对应设置',
+      '导入后即时生效；备份中不存在的设置保持不动。',
+    ) +
+    cross +
+    `<div class="pc-upd-btns pc-inlineacts">` +
+    `<button type="button" class="pc-btn" data-cfg-act="cancel-import">取消</button>` +
+    `<button type="button" class="pc-btn pc-btn-primary" data-variant="warn" data-cfg-act="import-ok">确认导入</button>` +
+    `</div></div>`
+  );
 }
 
 /**
- * 面板主体 HTML：标题 + 头部胶囊行（世界态/钻石）+ TAB 条/内容区
- * （战斗模式开关不在这里：它是战斗设置 pane 的第一张卡片，标题行不再和它抢宽度）
+ * 弹窗提示条（绿=就绪 / 橙=注意 / 红=危险）
+ * @param {'ready'|'warn'|'danger'} tone 语气
+ * @param {string} icon SVG
+ * @param {string} title 主句
+ * @param {string} [small] 副句
+ * @returns {string}
+ */
+function dlgBanner(tone, icon, title, small) {
+  return (
+    `<div class="pc-dlgbanner" data-tone="${tone}">${icon}<div>` +
+    `<b>${escAttr(title)}</b>${small ? `<small>${escAttr(small)}</small>` : ''}</div></div>`
+  );
+}
+
+/**
+ * 统计一个菜单节点下已启用的功能数（左树类别小计 / 组叶子小计用）
+ * @param {object} node menu.js 节点（category 或 group）
+ * @returns {{on:number, total:number}} 已启用数与功能总数
+ */
+function countEnabled(node) {
+  const ids = NODE_FEATURE_IDS.get(node.id) || [];
+  let on = 0;
+  for (const id of ids) if (configs[id] && configs[id].enabled) on++;
+  return { on, total: ids.length };
+}
+
+/**
+ * 一个类别的叶子项清单（类别 pane 内卡片顺序）：战斗设置首位插入「战斗模式」。
+ * 「软件更新 / 设置备份」不占叶子，由系统 pane 尾部内联卡渲染。
+ * @param {object} cat menu.js 类别节点
+ * @returns {Array<object>} 叶子节点数组（menu 节点或面板自建伪节点）
+ */
+function categoryLeaves(cat) {
+  const out = [];
+  if (cat.id === 'battle') out.push(COMBAT_ITEM);
+  for (const n of cat.children || []) out.push(n);
+  return out;
+}
+
+/**
+ * 聊天窗口快捷切换栏多选定义：[配置键, 频道值, 完整标签, 摘要缩写]。
+ * 底层 config keys（quickWorld/quickAlliance/...）保持不变，仅面板交互收敛为多选下拉 + 缩写摘要。
+ * @type {Array<[string,string,string,string]>}
+ */
+const CHAT_QUICK_DEFS = [
+  ['quickWorld', 'world', '世界', '世'],
+  ['quickAlliance', 'alliance', '联盟', '联'],
+  ['quickPm', 'pm', '私聊', '私'],
+  ['quickCross', 'cross', '跨服', '跨'],
+  ['quickGroup', 'group', '群聊', '群'],
+];
+/** 消息时间戳格式示例文案（#chatTimeHint 随下拉联动） */
+const CHAT_TIME_HINTS = {
+  none: '示例：消息仅显示正文，不附加时间戳。',
+  time: '示例：12:30:45 消息正文（仅时间）。',
+  datetime: '示例：2026-12-20 12:30:45 消息正文（日期时间）。',
+};
+
+/**
+ * 频道值（world/alliance/pm/cross/group）→ 聊天窗口快捷切换栏配置键
+ * @param {string} value 多选下拉项 value
+ * @returns {string|null}
+ */
+export function chatQuickKey(value) {
+  const def = CHAT_QUICK_DEFS.find(([, v]) => v === value);
+  return def ? def[0] : null;
+}
+
+/**
+ * 由聊天窗口配置派生时间戳格式枚举：!showTime→none；showTime&&!showDate→time；showTime&&showDate→datetime。
+ * @param {object} c configs.chatWindow
+ * @returns {'none'|'time'|'datetime'}
+ */
+function chatTimeFormat(c) {
+  if (!c || !c.showTime) return 'none';
+  return c.showDate ? 'datetime' : 'time';
+}
+
+/**
+ * 聊天窗口定制卡：快捷切换栏多选下拉（缩写摘要）+ 消息时间戳格式下拉 + 动态示例。
+ * 不透明度属系统配置（defaults.opacity 保留供浮层使用），不渲染给玩家。
+ * @returns {string}
+ */
+function chatCard() {
+  const c = configs.chatWindow || {};
+  const chk = `<input type="checkbox" class="pc-en" data-id="chatWindow" aria-label="启用 聊天窗口"${c.enabled ? ' checked' : ''}>`;
+  const openBtn = panelOpenBtn(findFeature('chatWindow'), 'chatWindow');
+  const quickOn = CHAT_QUICK_DEFS.filter(([key]) => !!c[key]).map(([, , , short]) => short);
+  const quickSum = quickOn.length ? quickOn.join('/') : '未选择';
+  const fmt = chatTimeFormat(c);
+  const opts = CHAT_QUICK_DEFS.map(
+    ([key, value, label]) =>
+      `<label class="pc-msel-opt"><input type="checkbox" class="pc-quickchk" value="${escAttr(value)}"${c[key] ? ' checked' : ''}><span>${escAttr(label)}</span></label>`,
+  ).join('');
+  const body =
+    `<div class="pc-row ms-mselrow">` +
+    `<span>快捷切换栏</span>` +
+    `<div class="pc-msel" id="chatQuick" data-open="0">` +
+    `<button type="button" class="pc-msel-btn" aria-haspopup="listbox" aria-expanded="false" title="选择聊天浮层快捷切换栏要显示的频道（可多选）">` +
+    `<span class="pc-msel-sum" id="chatQuickSum">${escAttr(quickSum)}</span><span class="pc-msel-caret" aria-hidden="true">▾</span>` +
+    `</button>` +
+    `<div class="pc-msel-panel" role="group" aria-label="快捷切换栏频道" hidden>${opts}</div>` +
+    `</div>` +
+    `</div>` +
+    `<label class="pc-row"><span>时间戳格式</span>` +
+    `<select class="pc-fsel ms-chatsel" id="chatTimeFmt" aria-label="消息时间戳显示格式" title="消息时间戳格式">` +
+    `<option value="none"${fmt === 'none' ? ' selected' : ''}>不显示</option>` +
+    `<option value="time"${fmt === 'time' ? ' selected' : ''}>仅时间</option>` +
+    `<option value="datetime"${fmt === 'datetime' ? ' selected' : ''}>日期时间</option>` +
+    `</select>` +
+    `</label>` +
+    `<div class="pc-fnote" id="chatTimeHint">${escAttr(CHAT_TIME_HINTS[fmt] || CHAT_TIME_HINTS.none)}</div>`;
+  return (
+    `<div class="pc-sec ms-chatcard" data-fid="chatWindow">` +
+    cardHead('聊天窗口', chk, true, openBtn, false) +
+    `<div class="pc-sec-body" hidden>${body}</div></div>`
+  );
+}
+
+/**
+ * 运行日志卡（系统设置内功能项）：系统日志设置（等级 / 实时上报与端口）+ 行为日志操作（清空）。
+ * 系统日志只输出到 Console 与 dashcam，不提供面板内诊断视图；卡头 checkbox 驱动 configs.dashcam.enabled
+ * （系统日志实时上报总开关）。行为日志是独立子系统：不受该开关与日志等级影响，浮窗经「唤出」或 Ctrl+L 打开。
+ * 无本机 dashcam 宿主（iOS Orion 等）禁用卡头开关、实时上报与端口并显示说明；行为日志与浮窗保持可用。
+ * @returns {string}
+ */
+function dashcamCard() {
+  const dc = configs.dashcam || {};
+  const avail = dashcamAvailable();
+  const on = avail && !!dc.enabled;
+  const port = dc.port != null ? dc.port : 7391;
+  const level = normalizeLogLevel(dc.minLvl);
+  const levelOpts = LOG_LEVELS.map(
+    (l) =>
+      `<option value="${l}"${l === level ? ' selected' : ''}>${escAttr(LOG_LEVEL_LABELS[l] || l)}</option>`,
+  ).join('');
+  const chkTitle = avail ? DASHCAM_ENABLE_TIP : DASHCAM_UNAVAIL_TIP;
+  const chk = `<input type="checkbox" class="pc-en" id="pc-dash-realtime" data-id="dashcam" aria-label="启用 系统日志（实时上报）" title="${escAttr(chkTitle)}"${on ? ' checked' : ''}${avail ? '' : ' disabled'}>`;
+  const fn = (name, title, hint, ctrl) =>
+    `<div class="ms-dashfn" data-fn="${name}"><div class="ms-dashfn-main"><span class="ms-dashfn-title">${title}</span><span class="ms-dashfn-hint">${hint}</span></div>${ctrl}</div>`;
+  const levelRow = fn(
+    'level',
+    '日志等级',
+    '系统日志采集不低于所选等级，默认调试（含调度细节）',
+    `<label class="ms-dashfn-ctrl" title="只采集不低于该等级的系统日志"><select class="pc-dashlvl" id="pc-dash-lvl" aria-label="日志等级">${levelOpts}</select></label>`,
+  );
+  const rtRowCls = `ms-dashfn ms-dashfn-realtime${avail ? '' : ' ' + CLS_DISABLED}`;
+  const rtTitle = avail ? '' : DASHCAM_UNAVAIL_TIP;
+  const portDisabled = !avail;
+  const realtimeRow =
+    `<div class="${rtRowCls}" data-fn="realtime"${rtTitle ? ` title="${escAttr(rtTitle)}"` : ''}>` +
+    `<div class="ms-dashfn-row">` +
+    `<div class="ms-dashfn-main"><span class="ms-dashfn-title">实时上报</span><span class="ms-dashfn-hint">上送系统日志并录制报文到本机 127.0.0.1（由卡片右上角开关控制）</span></div>` +
+    `</div>` +
+    `<label class="ms-portrow${portDisabled ? ' ' + CLS_DISABLED : ''}">` +
+    `<span>端口</span>` +
+    `<input type="number" class="ms-portin" id="pc-dash-port" data-id="dashcam" data-key="port" min="1" max="65535" step="1" value="${escAttr(port)}" inputmode="numeric" aria-label="实时上报端口" title="本机 dashcam 端口（1-65535，默认 7391）"${portDisabled ? ' disabled' : ''}>` +
+    `</label>` +
+    `</div>`;
+  const systemSection =
+    `<div class="ms-dashsec" data-dash-sec="system">` +
+    `<div class="ms-dashsec-title">系统日志</div>` +
+    `<div class="ms-dashsec-hint">面向排查：仅输出到浏览器 Console 与 dashcam，不提供面板内诊断视图。</div>` +
+    `<div class="ms-dashfnlist" role="group" aria-label="系统日志设置">` +
+    levelRow +
+    realtimeRow +
+    `</div>` +
+    `</div>`;
+  const behaviorSection =
+    `<div class="ms-dashsec" data-dash-sec="behavior">` +
+    `<div class="ms-dashsec-title">行为日志</div>` +
+    `<div class="ms-dashsec-hint">独立记录业务动作，供人工核对；不受系统日志等级与实时上报开关影响，自动保存在本机并轮转回收，可在浮窗（Ctrl+L）查看。</div>` +
+    `<div class="ms-dashbeh" data-beh="1">` +
+    `<button type="button" class="pc-btn pc-btn-danger ms-behclear" id="pc-beh-clear" data-beh-act="ask">清空行为日志</button>` +
+    `<div class="ms-behconfirm" data-beh-confirm="1" hidden>` +
+    `<span class="ms-behconfirm-text">将清空本机已保存的行为日志与当日去重状态，无法恢复。</span>` +
+    `<div class="ms-behconfirm-acts">` +
+    `<button type="button" class="pc-btn" data-beh-act="cancel">取消</button>` +
+    `<button type="button" class="pc-btn pc-btn-danger" data-beh-act="clear">确认清空</button>` +
+    `</div></div>` +
+    `</div>` +
+    `</div>`;
+  const body =
+    `<div class="ms-host-ios"><div class="ms-dash-iosnote">当前宿主无本机 dashcam 服务：系统日志实时上报不可用；行为日志仍保存在本机并可在浮窗查看。</div></div>` +
+    systemSection +
+    behaviorSection;
+  const openBtn = panelOpenBtn(findFeature('dashcam'), 'dashcam');
+  return (
+    `<div class="pc-sec ms-dashcard" data-fid="dashcam">` +
+    cardHead('运行日志', chk, true, openBtn, false) +
+    `<div class="pc-sec-body ms-dashbody" hidden>${body}</div></div>`
+  );
+}
+
+/**
+ * 叶子卡片组装：按节点 kind 选择组卡 / 快捷键 / 战斗模式 / 功能卡。
+ * @param {object} node 叶子节点
+ * @param {boolean} [open] 卡片初始是否展开（默认收起）
+ * @returns {string}
+ */
+function renderLeafCard(node, open = false) {
+  switch (node.kind) {
+    case 'group':
+      return renderGroupCard(node, open);
+    case 'hotkeys':
+      return renderHotkeysCard(node);
+    case 'combat':
+      return renderCombatCard();
+    default:
+      if (node.id === 'chatWindow') return chatCard();
+      if (node.id === 'dashcam') return dashcamCard();
+      return renderFeatureCard(node, open);
+  }
+}
+
+/**
+ * 类别 pane：一个类别一个 pane，按 categoryLeaves 顺序（战斗设置首位为战斗模式）用 renderLeafCard
+ * 组装折叠卡片，默认收起；系统设置卡片之后追加内联软件更新 / 设置备份卡（刷新/清除/导入确认均在卡内完成）。
+ * @param {object} cat menu.js 类别节点
+ * @param {boolean} active 是否当前可见
+ * @returns {string}
+ */
+function renderCategoryPane(cat, active) {
+  const cards = categoryLeaves(cat)
+    .map((n) => renderLeafCard(n))
+    .join('');
+  const extra =
+    cat.id === 'system' ? buildUpdateSys(updateSnapshot(), runSource()) + buildSettingsSys() : '';
+  const body = cards + extra;
+  return `<div class="pc-pane" id="pc-pane-${cat.id}" role="tabpanel" aria-labelledby="pc-tab-${cat.id}" tabindex="0" data-pane="${cat.id}"${active ? '' : ' hidden'}>${body || '<div class="pc-empty">无内容</div>'}</div>`;
+}
+
+/**
+ * 标题栏：标题、钻石胶囊、主题/收起按钮。PC 与移动端共用。
+ * @returns {string}
+ */
+function renderTitlebar() {
+  return `
+      <div class="pc-titlebar">
+        <div class="pc-tb-title">口袋控制中心<span class="pc-sub">POCKETCC</span></div>
+        <div class="pc-gem" id="pc-gem"></div>
+        <div class="pc-tb-tools">
+          <button class="pc-tbclose pc-tbtheme" id="pc-theme" type="button" title="切换主题（跟随系统/深色/浅色）" aria-label="切换主题"></button>
+          <button class="pc-tbclose" id="pc-winclose" type="button" title="收起面板（Esc）" aria-label="收起面板">×</button>
+        </div>
+      </div>`;
+}
+
+/**
+ * 面板主体 HTML（PC 与移动端共用单一骨架）：标题栏 + 更新横幅 +
+ * 类别 TAB（图标 + 标签 + 计数，桌面左栏 / 窄屏顶部横滑）+ 各类别 pane。
  * @returns {string}
  */
 export function buildPanelHTML() {
-  const tabs = MENU.map(
-    (c, i) =>
-      `<button class="pc-tab${i === 0 ? ' active' : ''}" id="pc-tab-${c.id}" data-tab="${c.id}" role="tab" aria-controls="pc-pane-${c.id}" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? 0 : -1}">${c.label}</button>`,
-  ).join('');
-  const panes = MENU.map((c, i) => renderCategoryPane(c, i === 0)).join('');
+  const tabs = HOST_MENU.map((c, i) => {
+    const n = countEnabled(c);
+    const count = `${n.on}/${n.total}`;
+    return (
+      `<button class="pc-tab${i === 0 ? ' active' : ''}" id="pc-tab-${c.id}" data-tab="${c.id}" role="tab" aria-controls="pc-pane-${c.id}" aria-selected="${i === 0 ? 'true' : 'false'}" tabindex="${i === 0 ? 0 : -1}">` +
+      `<span class="pc-ticon" aria-hidden="true">${c.icon || ''}</span>` +
+      `<span class="pc-tlabel">${c.label}</span>` +
+      `<span class="pc-tcount">${count}</span>` +
+      '</button>'
+    );
+  }).join('');
+  const panes = HOST_MENU.map((c, i) => renderCategoryPane(c, i === 0)).join('');
   return `
-      <h3>口袋控制中心<span class="pc-sub">POCKETCC</span></h3>
-      <div class="pc-headrow">
-        <div class="pc-world" id="pc-world"></div>
-        <div class="pc-gem" id="pc-gem"></div>
-      </div>
+      ${renderTitlebar()}
       <div id="pc-upd-banner"></div>
       <div class="pc-tabs">
         <div class="pc-tabscroll">
@@ -610,17 +1022,16 @@ export function buildPanelHTML() {
 }
 
 /**
- * 切换左 TAB：只换右栏 pane 的可见性，并刷一次该 pane 的只读 text 字段。
- * wirePanel 的点击与活动闸门回退（refreshTabGates）共用本入口，避免两处各抄一份切换逻辑而跑偏。
+ * 类别 TAB 切换：只换右栏 pane 的可见性，并刷一次该 pane 的只读 text 字段。
  * @param {Element} panel 面板根
- * @param {string} id 类别 id（menu.js category.id）
+ * @param {string} id 类别 id
  */
 export function activateTab(panel, id) {
   panel.querySelectorAll('.pc-tab').forEach((t) => {
     const on = t.dataset.tab === id;
     t.classList.toggle('active', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
-    t.tabIndex = on ? 0 : -1; // 漫游 tabindex：同一时刻只有当前 TAB 可 Tab 到（方向键在其间移动）
+    t.tabIndex = on ? 0 : -1;
   });
   panel.querySelectorAll('.pc-pane').forEach((p) => {
     p.hidden = p.dataset.pane !== id;
@@ -630,20 +1041,16 @@ export function activateTab(panel, id) {
 }
 
 /**
- * 重算带 gate 的左 TAB 可点态：活动未开启的 TAB 置 disabled（原生不可点）并在 title 说明原因。
- * 判据求值抛错按**可点**处理（与 refreshFieldVisibility 的 showIf 同规矩）：宁可多给一次可点，
- *   也不因 UI 判据炸掉一整类入口。
- * 当前激活的 TAB 被关时（活动中途退场且面板开着）回退到第一个仍可点的 TAB，别把右栏停在看不见的 pane 上。
- * 不开轮询：挂载 + 开面板 + 功能侧 UI_REFRESH（面板可见）三处调用即够 —— 活动开关由人在游戏里触发，
- *   最迟下次展开面板就会跟上。
+ * 重算类别 TAB 的 gate 可点态：活动未开启的类别置 disabled，
+ * 当前选中项属于被关类别时回退到第一个仍可选的项。
  * @param {Element} panel 面板根
  */
-export function refreshTabGates(panel) {
+export function refreshTreeGates(panel) {
   let activeDisabled = false;
   panel.querySelectorAll('.pc-tab').forEach((tab) => {
     const node = findMenuNode(tab.dataset.tab);
     const fn = node && node.gate ? TAB_GATES[node.gate] : null;
-    if (!fn) return; // 无闸门的常规类别、以及判据未注册的闸门名：保持可点
+    if (!fn) return;
     let open;
     try {
       open = !!fn();
@@ -651,12 +1058,36 @@ export function refreshTabGates(panel) {
       open = true;
     }
     tab.disabled = !open;
-    tab.title = open ? '' : `${tab.textContent.trim()}活动未开启`;
+    const label = tab.querySelector('.pc-tlabel') || tab;
+    tab.title = open ? '' : `${label.textContent.trim()}活动未开启`;
     if (!open && tab.classList.contains('active')) activeDisabled = true;
   });
   if (!activeDisabled) return;
   const fallback = panel.querySelector('.pc-tab:not([disabled])');
   if (fallback) activateTab(panel, fallback.dataset.tab);
+}
+
+/**
+ * 重算类别 TAB 与组卡片头的启用计数（on/total）。
+ * @param {Element} panel 面板根
+ */
+export function refreshTreeCounts(panel) {
+  panel.querySelectorAll('.pc-tab').forEach((tab) => {
+    const node = findMenuNode(tab.dataset.tab);
+    const el = tab.querySelector('.pc-tcount');
+    if (!node || !el) return;
+    const n = countEnabled(node);
+    const next = `${n.on}/${n.total}`;
+    if (el.textContent !== next) el.textContent = next;
+  });
+  panel.querySelectorAll('.pc-gcount[data-gid]').forEach((el) => {
+    const node = findMenuNode(el.dataset.gid);
+    if (!node) return;
+    const n = countEnabled(node);
+    const next = `${n.on}/${n.total}`;
+    if (el.textContent !== next) el.textContent = next;
+    el.title = `已启用 ${next}`;
+  });
 }
 
 /**
@@ -670,7 +1101,7 @@ export function refreshTabGates(panel) {
 export function refreshFeatureAvailability(panel) {
   panel.querySelectorAll('.pc-en').forEach((cb) => {
     const a = availabilityOf(findFeature(cb.dataset.id));
-    const host = cb.closest('.pc-row') || cb.closest('.pc-sec');
+    const host = cb.closest('.pc-row') || cb.closest('.pc-cell') || cb.closest('.pc-sec');
     if (!host) return;
     host.classList.toggle('pc-off', a.off);
     host.title = a.off ? `${a.reason}（仍可启用并提前配置，开启后自动生效）` : '';
@@ -726,7 +1157,7 @@ export function rerenderFeatureCard(root, fid, rewire) {
  * 函数式 options 的下拉（select.pc-fsel）同拍重算选项集/置灰并保留已选值：选项随活动数据变
  *   （如异能秘境「参赛场次」周日置灰），只刷文本会让面板开着时置灰永不自愈。
  * 这些都是「值随数据变、行结构不变」的格：只改文本，绝不整块重刷（itemlist 的拖拽/勾选监听绑在行节点上）。
- * 面板打开 / 卡片展开 / 切 TAB / 功能侧 ui.refresh 时调用，无需定时器（避免常驻轮询）。
+ * 面板打开 / 卡片展开 / 切换功能项 / 功能侧 ui.refresh 时调用，无需定时器（避免常驻轮询）。
  * @param {Element} root 扫描范围（面板或单个 pane/body）
  */
 export function refreshTexts(root) {
@@ -742,11 +1173,18 @@ export function refreshTexts(root) {
     const mod = getTypeModule(fd.type);
     if (mod && typeof mod.refreshText === 'function') {
       mod.refreshText(span, { f, fd, c: configs[f.id] });
+      if (span.parentElement && span.parentElement.classList.contains('pc-cell')) {
+        span.title = span.textContent;
+      }
       return;
     }
     if (!fd.get) return;
-    const next = String(fd.get(configs[f.id]) || '');
+    const v = fd.get(configs[f.id]);
+    const next = v == null ? '' : String(v);
     if (span.textContent !== next) span.textContent = next;
+    if (span.parentElement && span.parentElement.classList.contains('pc-cell')) {
+      span.title = next;
+    }
   });
   // 函数式 options 的下拉：按当前配置重算选项集/文案/disabled，保留已选值（静态数组是常量，跳过）。
   //   子下拉（.pc-ftri）由所属容器整块重刷，不在此列；正在操作的下拉不打断（与 rerenderFeatureCard 焦点闸同口径）。
@@ -776,7 +1214,91 @@ export function refreshTexts(root) {
 }
 
 /**
- * 降级补载后把全部控件回写为新 configs 的态（只改值不重建，保留折叠/TAB 展开态），末尾刷 text 字段。
+ * 同步自定义卡片控件（聊天窗口多选下拉/时间格式示例、运行日志卡的日志等级/实时上报/端口状态、
+ * 「唤出」按钮可用态与快捷键提示，并在功能停用时自动关闭已打开浮层）。
+ * 不写配置、不发包，只按当前 configs 与宿主能力刷新展示态；wirePanel 初始化与 syncControls 补载回写时调用。
+ * @param {Element} panel 面板根元素
+ * @returns {void}
+ */
+export function syncCustomControls(panel) {
+  if (!panel) return;
+  const chat = configs.chatWindow || {};
+  const quick = panel.querySelector('#chatQuick');
+  if (quick) {
+    const on = [];
+    quick.querySelectorAll('.pc-quickchk').forEach((cb) => {
+      const def = CHAT_QUICK_DEFS.find(([, value]) => value === cb.value);
+      if (def) {
+        cb.checked = !!chat[def[0]];
+        if (cb.checked) on.push(def[3]);
+        return;
+      }
+      if (cb.checked) on.push(cb.value);
+    });
+    const text = on.length ? on.join('/') : '未选择';
+    const sum = quick.querySelector('#chatQuickSum');
+    if (sum) sum.textContent = text;
+    const btn = quick.querySelector('.pc-msel-btn');
+    if (btn) btn.title = `已选：${text}（点击展开/收起多选）`;
+  }
+  const timeSel = panel.querySelector('#chatTimeFmt');
+  const timeHint = panel.querySelector('#chatTimeHint');
+  if (timeSel || timeHint) {
+    const fmt = chatTimeFormat(chat);
+    if (timeSel) timeSel.value = fmt;
+    if (timeHint) timeHint.textContent = CHAT_TIME_HINTS[fmt] || CHAT_TIME_HINTS.none;
+  }
+  const avail = dashcamAvailable();
+  const dc = configs.dashcam || {};
+  const lvlSel = panel.querySelector('#pc-dash-lvl');
+  if (lvlSel) lvlSel.value = normalizeLogLevel(dc.minLvl);
+  const rt = panel.querySelector('#pc-dash-realtime');
+  const port = panel.querySelector('#pc-dash-port');
+  const rtRow = panel.querySelector('.ms-dashfn[data-fn="realtime"]');
+  if (rt) {
+    if (!avail) {
+      rt.disabled = true;
+      rt.checked = false;
+      rt.title = DASHCAM_UNAVAIL_TIP;
+      if (rtRow) {
+        rtRow.classList.add(CLS_DISABLED);
+        rtRow.title = DASHCAM_UNAVAIL_TIP;
+      }
+    } else {
+      rt.disabled = false;
+      rt.checked = !!dc.enabled;
+      rt.title = DASHCAM_ENABLE_TIP;
+      if (rtRow) {
+        rtRow.classList.remove(CLS_DISABLED);
+        rtRow.title = '';
+      }
+    }
+    if (port) {
+      if (dc.port !== undefined) port.value = dc.port;
+      port.disabled = !avail;
+      const portRow = port.closest('.ms-portrow');
+      if (portRow) portRow.classList.toggle(CLS_DISABLED, !avail);
+    }
+  }
+  panel.querySelectorAll('.pc-sec-open[data-fid]').forEach((btn) => {
+    const fid = btn.dataset.fid;
+    const f = findFeature(fid);
+    if (!f || typeof f.panelOpen !== 'function') return;
+    const active = panelOpenActive(fid, f);
+    btn.disabled = !active;
+    btn.title = panelOpenTip(fid, f, active);
+    if (!active && typeof f.panelClose === 'function') {
+      try {
+        f.panelClose();
+      } catch (e) {
+        /* 关闭浮层失败不阻断面板控件同步 */
+      }
+    }
+  });
+}
+
+/**
+ * 降级补载后把全部控件回写为新 configs 的态（只改值不重建，保留折叠/树展开态），末尾刷 text 字段。
  * @param {Element} panel 面板根元素
  */
 export function syncControls(panel) {
@@ -798,10 +1320,12 @@ export function syncControls(panel) {
     if (v !== undefined) input.value = v;
   });
   panel.querySelectorAll('select.pc-fsel').forEach((sel) => {
+    if (!sel.dataset.id) return; // 自定义下拉（#chatTimeFmt）不走通用 configs 回写，由 syncCustomControls 负责
     const v = configs[sel.dataset.id][sel.dataset.key];
     if (v !== undefined) sel.value = String(v);
   });
   panel.querySelectorAll('input.pc-fstr').forEach((input) => {
+    if (!input.dataset.id) return;
     const v = configs[input.dataset.id][input.dataset.key];
     if (v !== undefined) input.value = v;
   });
@@ -818,6 +1342,8 @@ export function syncControls(panel) {
   //   标量 UID 行只回显示态名字/UID（__pcUidRefresh，输入态下不打断编辑、绝不重绑）。四者 DOM 集互斥，序无关。
   syncTypeModules(panel, assembleCtx);
   refreshTexts(panel);
+  syncCustomControls(panel);
+  refreshTreeCounts(panel); // 配置整块补载后 TAB/组卡片计数跟着刷新（组闸门槛、enabled 都可能已变）
 }
 
 /**
@@ -826,17 +1352,7 @@ export function syncControls(panel) {
  * @returns {object|null}
  */
 export function findMenuNode(id) {
-  let hit = null;
-  const walk = (nodes) =>
-    nodes.some((n) => {
-      if (n.id === id) {
-        hit = n;
-        return true;
-      }
-      return !!(n.children && walk(n.children));
-    });
-  walk(MENU);
-  return hit;
+  return MENU_INDEX.get(id) || null;
 }
 
 /**

@@ -5,7 +5,7 @@
  * 本模块驱动 net.stream 逐条收 entry，序列化成 NDJSON 缓冲，按 flushSec 定时经
  * window.postMessage 转给 bridge(ISOLATED) → background service worker → POST 到本地 dashcam 接收器。
  *
- * 挂载性：面板「报文录制」勾选 → registry apply 调 start(cfg)；取消 → stop()。
+ * 挂载性：运行日志卡头「实时上报」开关（configs.dashcam.enabled）→ registry apply 调 start(cfg)；关闭 → stop()。
  *   关时不注册任何 stream、net 的发送/入站 hook 不挂（wantSendHooks 判 streams/collectors/log 均假），
  *   hot path 零开销；开时仅 tap 缓冲 + 定时批量 POST，派发路径不受影响。
  * 失败纪律：无接收器 / 序列化异常一律 try/catch 吞掉 + 限频告警，绝不阻断游戏真实收发。
@@ -317,5 +317,5 @@ export let netCollectApi = null;
   window.pocketcc = window.pocketcc || {};
   window.pocketcc.netCollect = api;
   netCollectApi = api; // 具名导出：与 window 同源，供 import { netCollectApi } 使用
-  // 不自启：由 registry 的 netRecord internal 功能经面板开关驱动 start/stop
+  // 不自启：由 registry 的 dashcam internal 功能经面板实时上报开关驱动 start/stop
 })();

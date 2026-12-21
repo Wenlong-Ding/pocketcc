@@ -1410,7 +1410,8 @@ function fmtLeft(sec) {
 }
 
 /**
- * 面板状态行：优先本模块权威快照，其次游戏侧缓存 mainData（功能未启用时也能看），都没有回未探测。
+ * 状态区「列车状态」：优先本模块权威快照，其次游戏侧缓存 mainData（功能未启用时也能看），都没有回未探测。
+ *   保留上下车/乘客/到站结算信息（这些不进单独状态行，避免信息丢失）。
  * @returns {string}
  */
 function stateText() {
@@ -1419,19 +1420,15 @@ function stateText() {
     var md = gameData.cq26TrainMainData(); // ACL 已投影成标量，不持游戏对象图
     if (!md || !md.state) return '未探测（启用后自动读，或点下方按钮）';
     return (
-      '游戏缓存\n状态 ' +
+      '游戏缓存 · 状态 ' +
       md.state +
-      ' 已上车 ' +
+      ' · 已上车 ' +
       (md.selfOn === 1 ? '是' : '否') +
-      '\n今日可掠 ' +
-      md.lootNum +
-      '/' +
-      md.allLootNum +
       '\n基础奖励 ' +
       (md.baseRewardGet === 1 ? '已领' : '未领') +
-      ' 可翻卡 ' +
+      ' · 可翻卡 ' +
       md.shareHave +
-      '次'
+      ' 次'
     );
   }
   var label =
@@ -1448,16 +1445,6 @@ function stateText() {
   lines.push(
     '上车 ' + (s.selfOn === 1 ? '已上' : '未上') + ' 乘客 ' + s.userNumber + ' 被掠 ' + s.lootedNum,
   );
-  lines.push(
-    '今日可掠 ' +
-      s.dailyUsed +
-      '/' +
-      s.dailyMax +
-      ' 奖档 ' +
-      s.rewardGrade +
-      ' 已刷 ' +
-      s.refreshNum,
-  );
   if (s.settleState === ST_REWARD) {
     lines.push(
       '到站结算 基础奖励 ' +
@@ -1469,6 +1456,30 @@ function stateText() {
     );
   }
   return lines.join('\n');
+}
+
+/**
+ * 状态区「今日可掠」：已掠 / 今日上限（优先本模块快照，其次游戏缓存，未读回 '—'）。
+ * @returns {string}
+ */
+function todayLootText() {
+  var s = snap;
+  if (s) return s.dailyUsed + '/' + s.dailyMax;
+  var md = gameData.cq26TrainMainData();
+  if (!md || !md.state) return '—';
+  return md.lootNum + '/' + md.allLootNum;
+}
+
+/**
+ * 状态区「今日奖档」：当前奖档 + 已刷次数（服务端无刷新次数上限字段，不编造分母）。
+ * @returns {string}
+ */
+function todayGradeText() {
+  var s = snap;
+  if (s) return '奖档 ' + s.rewardGrade + ' · 已刷 ' + s.refreshNum;
+  var md = gameData.cq26TrainMainData();
+  if (!md || !md.state) return '—';
+  return '奖档 ' + md.rewardGrade + ' · 已刷 ' + md.refreshNum;
 }
 
 /**
@@ -1499,9 +1510,23 @@ function buildFields() {
       key: '_state',
       type: 'text',
       label: '列车状态',
+      status: true,
       multiline: true,
-      inline: true,
       get: stateText,
+    },
+    {
+      key: '_todayLoot',
+      type: 'text',
+      label: '今日可掠',
+      status: true,
+      get: todayLootText,
+    },
+    {
+      key: '_todayGrade',
+      type: 'text',
+      label: '今日奖档',
+      status: true,
+      get: todayGradeText,
     },
     {
       key: 'probeBtn',

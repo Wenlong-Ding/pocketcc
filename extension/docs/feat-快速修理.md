@@ -1,6 +1,6 @@
 # feat · 快速修理（`quickRepair`）
 
-> 代码：引擎 [`src/core/repair/`](../src/core/repair/)（index.js 快照/决策/发包/去重；`model/` 纯判据 classify·schema·entries·gates·kinds；`venues/` 三场地适配器 base·csb·ava·shared）· feat [`src/feats/player/quick-repair/index.js`](../src/feats/player/quick-repair/index.js)（面板 descriptor + 自动循环；引擎与 feat 启用态解耦，战备坞经 `core/repair-capability` 按需读取/执行）· 面板：战斗设置 → **快速修理** · 形态：`createCycle` 电平调和 + push 即时唤醒（与 `armory-material` / `potion-craft` 同族「只读+发包」日常 feat）。
+> 代码：引擎 [`src/core/repair/`](../src/core/repair/)（index.js 快照/决策/发包/去重；`model/` 纯判据 classify·schema·entries·gates·kinds；`venues/` 三场地适配器 base·csb·ava·shared）· feat [`src/feats/battle/quick-repair/index.js`](../src/feats/battle/quick-repair/index.js)（面板 descriptor + 自动循环；引擎与 feat 启用态解耦，战备坞经 `core/repair-capability` 按需读取/执行）· 面板：战斗设置 → **快速修理** · 形态：`createCycle` 电平调和 + push 即时唤醒（与 `armory-material` / `potion-craft` 同族「只读+发包」日常 feat）。
 > 报文实证：印石日常真人实录·清批场（普通医院·真人一笔 `amount=9` 清空 15 条在修）· 印石日常真人实录·逐枚场（逐笔 1 枚 ×34，10120 队列 endTime 差分坐实时间池）· 印石日常真人实录·跨服场（`510000 amount=43 param:"1|0"`）· 普通无双真人实录（无双战场）。
 
 ---

@@ -15,8 +15,8 @@
  * 用法：
  *   node migrate-store.js            # dry-run：只打印计划与校验数，不落任何改动
  *   node migrate-store.js --apply    # 真正执行改名/合并/重写索引/删旧
- * 迁移前务必确认 dashcam server 已停止（否则会与运行中的 .part/索引写入打架）。
- * 纯 node:fs/node:path，ESM，无三方依赖，与 server.js 一致。
+ * 迁移前务必确认 dashcam 接收服务已停止（否则会与运行中的 .part/索引写入打架）。
+ * 纯 node:fs/node:path，ESM，无三方依赖；布局与 Rust 接收端（crates/dashcam-core/src/store.rs）一致。
  */
 import fs from 'node:fs';
 import path from 'node:path';

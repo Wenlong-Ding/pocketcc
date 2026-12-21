@@ -10,13 +10,14 @@
 //   组关 → 子项功能 enabled=false 逐个 pause；组开 → 恢复各子项 intentEnabled（用户意图，组关不丢失）。
 //   组的 enabled 存于 configs[group.id]（存储键由本文件声明），不进 reactor。
 // 布局对应：联盟集结/快捷战斗/自动重连都是 category 下的 feature 卡片（不再多套一层 group，避免重复路径）；
-//   网络日志/事件日志与自动重连/后台保活（两个引擎级开关）在系统设置下平级。新增 feat 须挂进本树，否则不出现在面板。
+//   运行日志收口在系统设置内：卡片放系统日志设置与行为日志清空，独立行为日志浮窗由「唤出」/Ctrl+L 开合；旧网络/事件日志已移除。
 
 /**
  * @typedef {object} MenuNode 菜单节点
  * @property {string} id 节点 id（类别/组/功能）
  * @property {string} kind 节点类型：category | group | feature | hotkeys
  * @property {string} [label] 展示标签（category/group 自带；feature 为面板标签覆写）
+ * @property {string} [icon] 类别的侧栏图标（内联 SVG 字符串，panel 侧栏渲染用）
  * @property {MenuNode[]} [children] 子节点（category -> 卡片，group -> 子项）
  * @property {boolean} [showFields] feature 为真时面板渲染 descriptor 的详细字段
  * @property {boolean} [inlineStatus] 组内子项为真时，把 descriptor 第一个 type:'text' 字段的 get()
@@ -50,6 +51,7 @@ export const MENU = [
     id: 'player',
     kind: 'category',
     label: CATEGORIES.player,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c.7-3.9 3.8-6 7.5-6s6.8 2.1 7.5 6"/></svg>',
     children: [
       // 玩家个人日常：只出 checkbox 的周期型玩法归基础设置组；需要可调参数与独立开关的抽为与本组平级的 feature 卡片
       {
@@ -101,6 +103,7 @@ export const MENU = [
     id: 'alliance',
     kind: 'category',
     label: CATEGORIES.alliance,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 2.8v5.1c0 4.3-2.8 7.9-7 9.6-4.2-1.7-7-5.3-7-9.6V5.8z"/></svg>',
     children: [
       // 联盟协作日常：只出 checkbox 的捐献/助力类归基础设置组；带独立参数的抽为平级 feature 卡片
       {
@@ -127,6 +130,7 @@ export const MENU = [
     id: 'activity',
     kind: 'category',
     label: CATEGORIES.activity,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4"/><path d="M6 4h12l-2.6 4L18 12H6"/></svg>',
     children: [
       // 活动玩法：定时开窗与拾取/夺宝类玩法归此；只出 checkbox 的收进基础设置组，带独立参数的抽为平级 feature 卡片
       {
@@ -167,6 +171,7 @@ export const MENU = [
     id: 'cq26',
     kind: 'category',
     label: CATEGORIES.cq26,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M4.2 7.5l15.6 9"/><path d="M19.8 7.5l-15.6 9"/></svg>',
     gate: 'cq26Open', // 赛季活动：未开启（含符号投影不可得）时整个 TAB 不可点，与 cq26 各 feat 的活动闸同口径
     children: [
       // CQ26 玩法：无可调参数、只出开关的四项收进基础设置组（组内子项 inlineStatus 将只读状态值内联到开关行）；
@@ -198,6 +203,7 @@ export const MENU = [
     id: 'battle',
     kind: 'category',
     label: CATEGORIES.battle,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4.5l11 11"/><path d="M19.5 4.5l-11 11"/><path d="M4.5 19.5l3.2-3.2"/><path d="M19.5 19.5l-3.2-3.2"/></svg>',
     children: [
       // 快捷战斗：除总开关外还有「城皮切换」区段（两张皮 + 待机档），需详细参数区才能渲染并落盘
       { id: 'quickAttack', kind: 'feature', label: '快捷战斗', showFields: true },
@@ -212,23 +218,51 @@ export const MENU = [
     id: 'system',
     kind: 'category',
     label: CATEGORIES.system,
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.9 5.9l2.1 2.1M16 16l2.1 2.1M18.1 5.9L16 8M8 16l-2.1 2.1"/></svg>',
     children: [
       { id: 'chatWindow', kind: 'feature', label: '聊天窗口', showFields: true },
       { id: 'globalMap', kind: 'feature', label: '全局地图', showFields: true },
       { id: 'quickJump', kind: 'feature', label: '镜头跳转', showFields: true },
+      // 运行日志：独立行为日志浮窗（Ctrl+L），卡片提供系统日志设置（等级/实时上报/端口）与行为日志清空
+      { id: 'dashcam', kind: 'feature', label: '运行日志', showFields: true },
       { id: 'reconnect', kind: 'feature', label: '自动重连', showFields: true },
       // 定时刷新：单 feat 两档勾选（每日零点 / 每周一），共用一条 cycle，周一同刻只刷新一次
       { id: 'scheduledRefresh', kind: 'feature', label: '定时刷新', showFields: true },
       { id: 'keepAlive', kind: 'feature', label: '后台保活', showFields: true },
-      { id: 'netLog', kind: 'feature', label: '网络日志' },
-      { id: 'eventLog', kind: 'feature', label: '事件日志' },
-      { id: 'netRecord', kind: 'feature', label: '报文录制', showFields: true },
-      { id: 'logRecord', kind: 'feature', label: '日志上送', showFields: true },
       // 只读信息卡：渲染 core/hotkeys.js 注册表的当前全部绑键（非 feature，不可开关、不进存储）
       { id: 'hotkeyGuide', kind: 'hotkeys', label: '快捷键一览' },
     ],
   },
 ];
+
+/**
+ * 仅依赖本机 dashcam sink、无该能力宿主需整项隐藏的菜单功能 id。
+ * 当前运行日志在系统设置内且 iOS 保留只读入口（实时上报由 UI 禁用），无整项需隐藏；
+ * 保留集合与 menuForHost 纯函数语义供后续新增仅桌面能力入口使用。
+ * @type {Set<string>}
+ */
+const DASHCAM_ONLY_MENU_IDS = new Set();
+
+/**
+ * 按宿主能力裁剪菜单树：返回新数组/新节点，不修改 MENU 常量。
+ * 无本机 dashcam 的宿主（iOS Orion 等移动浏览器扩展）隐藏 DASHCAM_ONLY_MENU_IDS 内的功能；
+ * 当前该集合为空，系统设置内的运行日志卡在所有宿主均保留（iOS 由面板降级为只读日志）。
+ * @param {MenuNode[]} nodes 菜单树
+ * @param {{dashcam?: boolean}} [opts] dashcam=false 时剔除仅依赖本机 dashcam 的功能
+ * @returns {MenuNode[]}
+ */
+export function menuForHost(nodes, opts) {
+  const dashcam = !opts || opts.dashcam !== false;
+  const walk = (list) =>
+    (list || [])
+      .map((node) => {
+        if (!dashcam && node.kind === 'feature' && DASHCAM_ONLY_MENU_IDS.has(node.id)) return null;
+        if (!node.children) return node;
+        return Object.assign({}, node, { children: walk(node.children) });
+      })
+      .filter(Boolean);
+  return walk(nodes);
+}
 
 /**
  * 递归收集一个节点下的全部功能叶子 id（group 收集其子项，feature 收集自身）
@@ -253,7 +287,7 @@ export function allMenuItemIds() {
 
 /**
  * 面板中「渲染了详细字段」的功能 id 集合（feature 卡片 showFields=true）。
- * 未在此集合的面板功能（日常任务各项、快捷战斗、网络/事件日志）= 只出 checkbox、详细参数不展示，
+ * 不在集合内的功能（组子项、未声明详细字段的卡片）= 只出 checkbox、详细参数不展示，
  * registry 据此决定：这些功能的详细参数不读写 local，一律用 descriptor 默认值。
  * @returns {Set<string>} 功能 id 集合
  */

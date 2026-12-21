@@ -183,9 +183,7 @@ test('time=0 且 attempts=0：滞后恢复后正常挑战、不判已满', async
 
 test('time=0 且 attempts>0：真正完成，落日戳', async () => {
   respond = (cmd) =>
-    cmd === 1661
-      ? { ok: true, code: 0, data: { time: 1 } }
-      : { ok: true, code: 0, data: '{}' };
+    cmd === 1661 ? { ok: true, code: 0, data: { time: 1 } } : { ok: true, code: 0, data: '{}' };
   await feat.cycleRun();
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   assert.ok((await feat.cycleRun()) > 0);
@@ -298,12 +296,12 @@ test('完整五次循环：日戳只由服务器 time=0 落定', async () => {
 test('面板显示今日剩余并落盘；刷新回读后首拍即可见', async () => {
   const spec = reactor.list().find((s) => s.id === 'sandboxDrill');
   const field = spec.fields.find((f) => f.key === '_sandboxInfo');
-  assert.equal(field.get({}), '待查询');
+  assert.equal(field.get({}), '—');
   await feat.cycleRun();
   assert.equal(field.get({}), '4/5');
   assert.equal(stamps.get('sandboxDrill.remain').remain, 4);
   feat.resetForTest();
-  assert.equal(field.get({}), '待查询');
+  assert.equal(field.get({}), '—');
   await feat.loadStampForTest();
   assert.equal(field.get({}), '4/5');
 });
@@ -337,9 +335,7 @@ test('海军霸主未解锁时回退陆军，读不到开关按放行', async ()
 
 test('刷新后 loadStamp 不恢复日戳，首拍重新查 1661；跨日自动解禁', async () => {
   respond = (cmd) =>
-    cmd === 1661
-      ? { ok: true, code: 0, data: { time: 1 } }
-      : { ok: true, code: 0, data: '{}' };
+    cmd === 1661 ? { ok: true, code: 0, data: { time: 1 } } : { ok: true, code: 0, data: '{}' };
   await feat.cycleRun();
   respond = () => ({ ok: true, code: 0, data: { time: 0 } });
   await feat.cycleRun();

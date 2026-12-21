@@ -703,7 +703,14 @@ export default {
             );
         }
       }
-      rep.check('20015 移除后不得再领奖（防 radar_key_106 循环）', '领奖时序', pass, fail, 0, fails);
+      rep.check(
+        '20015 移除后不得再领奖（防 radar_key_106 循环）',
+        '领奖时序',
+        pass,
+        fail,
+        0,
+        fails,
+      );
     }
 
     // ── 维度：完成即领（HARD）凡观测到 state=4 的实例，其后必须出现同 id 的 3508 ──────

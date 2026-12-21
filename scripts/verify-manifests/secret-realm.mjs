@@ -102,6 +102,9 @@ export default {
     'dashcam/store/rec/14179309129759/dashcam-rec-20261115T200249-异能秘境-我是队长.ndjson',
     // 1128 场（27 连败无退避的 P0-3 现场 + L1-1 本体计数波 79 条样本）：警告判据覆盖与秒回锚点的唯一数据源
     'dashcam/store/rec/15596140531952/dashcam-rec-20261128T205535-异能秘境-我是队长.ndjson',
+    // 1220 场（问题 5/6/7 现场 + 新版平铺 ok 位录制器首个默认样本）：威胁判据 L1-1（107 样本）、
+    //   BOSS 停车坪/星枢配对、8521 攻打 state21 样本；含拾取 6 处存量历史违例（4 快照超龄 + 2 发前复检修复前漏出）
+    'dashcam/store/rec/14179309129759/dashcam-rec-20261220T194624-march-info+push-tileinfo.ndjson',
   ],
   engineMods: {
     'pilot.js': ['PilotEngine'],
@@ -290,6 +293,8 @@ export default {
       return s ? s.groups : null;
     };
     const feedPosAt = (t) => snapshotAt(S.feedPos, t) || null;
+    // 21521 回读快照可信年龄上限（回读稀疏：超龄无法判定发包时在位与否 → 记无法判定、不判负；BOSS 攻打与拾取同口径）
+    const baseStaleMs = 15000;
 
     // ── 维度：数据格式（载荷字段形态）─────────────────────────────
     {
@@ -419,7 +424,6 @@ export default {
       let staleTransit = 0; // 在 BOSS 邻域但回读 marchState≠ARRIVED（21521 滞后）
       let offBoss = 0; // 非 BOSS 邻域发起：旧版可发、现版 176 闸拦 → SOFT 观察不判负
       const offPt = new Map(); // 攻打时非-176 的 pointType 直方图
-      const baseStaleMs = 15000; // 21521 回读快照可信年龄上限
       const lf = [];
       for (const w of writes) {
         if (w.cmd !== CMD_MARCH_MOVE) continue;
@@ -714,27 +718,53 @@ export default {
 
     // ── 维度：拾取（8527/8533/8538 仅停泊在位发起；rId 十进制串）──────
     {
+      // 录制日期护栏（同 159995 短黑 PARAM_BLACK_FIX_TS 先例「存量历史违例不当回归判负」）：
+      //   pickup 等完 cmd 槽后复检 #tileGate 的修复落于 2026-12-21；此前开录的录制运行时尚无复检，
+      //   等待期间离点仍会发出 8527/8538（服务器 158 拒）属历史行为 → 仅报量不判负。
+      const PICKUP_RECHECK_FIX_TS = Date.parse('2026-12-21T00:00:00+08:00');
+      const legacyRec = !!(S.minTs && S.minTs < PICKUP_RECHECK_FIX_TS);
       let parkedOk = 0;
       let parkedBad = 0;
+      let staleSkip = 0;
+      let legacyBad = 0;
       let skip = 0;
       const fails = [];
       for (const w of writes) {
         if (w.cmd !== CMD_RESOURCE_GET && w.cmd !== CMD_DROP_GET && w.cmd !== CMD_RESOURCE_GET_BUFF)
           continue;
-        const b = baseAt(w.t);
+        const snap = snapshotAt(S.baseSnaps, w.t);
+        const b = snap ? snap.info : null;
         if (!b) {
+          skip++;
+          continue;
+        }
+        // 快照超龄（21521 回读稀疏）→ 无法判定发包时是否在位，不判负（同 BOSS 攻打口径）
+        const age = w.t - snap.ts;
+        if (!Number.isFinite(age) || age > baseStaleMs) {
+          staleSkip++;
           skip++;
           continue;
         }
         // 资源/掉落拿取要求已停泊（marchState=ARRIVED）；8527/8533 目标点=当前 startPoint
         if (Number(b.marchState) === NM_ARRIVED) parkedOk++;
-        else {
+        else if (legacyRec) {
+          legacyBad++;
+          skip++;
+        } else {
           parkedBad++;
           if (fails.length < 3)
             fails.push(`cmd${w.cmd} 发出时 marchState=${b.marchState}（未抵达）`);
         }
       }
-      rep.check('8527/8533/8538 拾取仅在停泊在位时发起', '拾取', parkedOk, parkedBad, skip, fails);
+      rep.check('8527/8533/8538 拾取仅在停泊在位时发起', '拾取', parkedOk, parkedBad, skip, [
+        ...fails,
+        ...(staleSkip
+          ? [`${staleSkip} 次因 21521 快照超龄(>${baseStaleMs}ms)无法判定在位（不判负）`]
+          : []),
+        ...(legacyBad
+          ? [`录制早于 #pipe 发前复检修复(2026-12-21)：历史未在位发送 ${legacyBad} 次仅报量不判负`]
+          : []),
+      ]);
 
       // rId 十进制字符串格式
       let ridOk = 0;

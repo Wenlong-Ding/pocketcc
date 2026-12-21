@@ -13,12 +13,13 @@
  *
  * 安全约定（与 migrate-store.js 一致）：
  *   - 默认 dry-run 只打印计划；加 --apply 才动文件。
- *   - 执行前务必确认 dashcam server 已停止（本脚本 apply 时会自动探测端口，占用则拒绝执行）。
+ *   - 执行前务必确认 dashcam 接收服务已停止（本脚本 apply 时会自动探测 DASHCAM_PORT / 默认 7391，占用则拒绝执行）。
  *   - 纯 node:fs / node:path / node:net，无三方依赖；ESM。
  *   - 分片合并 / .part 转正均先写出目标并回读校验行数，通过后才删源（tmp + rename 原子写 index）。
  *
- * 命名与派生算法逐字复刻 server.js（sanitize/deriveSlug/resolveName/NOISE_NAMES/NAME_PREFIX_RE），
- *   若 server.js 改了落盘格式，须同步本文件（与 lib/rec.js「只认格式」同理）。
+ * 命名与派生算法与 Rust 接收端（crates/dashcam-core/src/{store,naming}.rs）保持一致
+ *   （sanitize/deriveSlug/resolveName/NOISE_NAMES/NAME_PREFIX_RE），若接收端改了落盘格式，须同步本文件
+ *   （与 lib/rec.js「只认格式」同理）。
  *
  * 用法：
  *   node repair-store.js merge     [--uid=<uid>] [--apply]
@@ -43,7 +44,7 @@ const CMD = positionals[0];
 const OUT = process.env.DASHCAM_OUT || path.join(__dirname, 'store');
 const PORT = Number(process.env.DASHCAM_PORT) || 7391;
 
-// ── 常量与命名工具（复刻 server.js） ─────────────────────────────────
+// ── 常量与命名工具（与 Rust 接收端保持一致） ──────────────────────────
 const REC_SUB = 'rec';
 const LOG_SUB = 'log';
 const REC_PREFIX = 'dashcam-rec-';
@@ -61,7 +62,7 @@ const NOISE_NAMES = new Set([
 ]);
 const NAME_PREFIX_RE = /^(GET|REQ|CMD|C2S|SEND)_/;
 
-/** 净化字符串作文件名/目录名（逐字复刻 server.js sanitize）：[\\w.-] 保留、..→_、多下划线折叠、截断。 */
+/** 净化字符串作文件名/目录名（同 Rust naming::sanitize）：[\\w.-] 保留、..→_、多下划线折叠、截断。 */
 function sanitize(raw, max) {
   const s = String(raw == null ? '' : raw)
     .replace(/\.\./g, '_')
@@ -70,12 +71,12 @@ function sanitize(raw, max) {
     .replace(/^[._]+|[._]+$/g, '');
   return (s || '').slice(0, max || 120);
 }
-/** 命令名 → slug 片段（同 server.js slugPiece）：剥前缀、小写、截 24、下划线转连字符。 */
+/** 命令名 → slug 片段（同 Rust naming::slug_piece）：剥前缀、小写、截 24、下划线转连字符。 */
 function slugPiece(name) {
   const stripped = String(name).replace(NAME_PREFIX_RE, '');
   return sanitize(stripped.toLowerCase(), 24).replace(/_/g, '-');
 }
-/** 报文内容派生主题 slug（同 server.js deriveSlug）：非噪声按计数降序取 2 段，'+' 连接。 */
+/** 报文内容派生主题 slug（同 Rust naming::derive_slug）：非噪声按计数降序取 2 段，'+' 连接。 */
 function deriveSlug(nameCounts) {
   const ranked = [...nameCounts.entries()]
     .filter(([name]) => name && !NOISE_NAMES.has(name))
@@ -88,7 +89,7 @@ function deriveSlug(nameCounts) {
   }
   return pieces.join('+').slice(0, 48);
 }
-/** 定稿名冲突则追加 -NN（同 server.js resolveName），返回 {name, file}。 */
+/** 定稿名冲突则追加 -NN（同 Rust store resolve_name），返回 {name, file}。 */
 function resolveName(dir, startLocal, note, slug) {
   const base = REC_PREFIX + [startLocal, note, slug].filter(Boolean).join('-');
   let name = base + '.ndjson';
@@ -128,7 +129,7 @@ function countNdjsonLines(p) {
   for (let i = 0; i < buf.length; i++) if (buf[i] !== 0x0a && (i === 0 || buf[i - 1] === 0x0a)) n++;
   return n;
 }
-/** name -> 计数（键 = name 或 dir:cmd，同 server.js 统计口径）。 */
+/** name -> 计数（键 = name 或 dir:cmd，同 Rust 接收端统计口径）。 */
 function tallyNames(objs) {
   const m = new Map();
   for (const e of objs) {
@@ -374,7 +375,7 @@ async function finalize() {
     const start = Number(String(sessionId).split('-')[1]);
     const lastTs = objs.length ? Math.max(...objs.map((e) => e.ts)) : NaN;
     const nameCounts = tallyNames(objs);
-    const slug = note ? '' : deriveSlug(nameCounts); // 与 server.js finalizeSession 同口径
+    const slug = note ? '' : deriveSlug(nameCounts); // 与 Rust 接收端定稿同口径
     const top = topOf(nameCounts);
     const { name: finalName } = resolveName(uidDir, startLocal, note, slug);
     const end = Number.isFinite(lastTs) ? lastTs : Date.now();

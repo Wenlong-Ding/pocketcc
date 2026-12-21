@@ -132,12 +132,7 @@ import {
   CMD_LEGEND_ASK,
   CMD_LEGEND_CURE,
   CMD_LEGEND_SPEED,
-  PUSH_ORDER_QUEUES,
-  PUSH_CROSS_QUEUE_ADD,
   PUSH_AVA_HOSPITAL_CHANGE,
-  PUSH_TM_HOSPITAL_CHANGE,
-  PUSH_MASTER_HOSPITAL_CHANGE,
-  PUSH_LEGEND_HOSPITAL_CHANGE,
 } from './constants.js';
 // 领域模型（P1 拆出，纯判据无副作用；本文件保留同名导出以满足既有单测口径）
 import { classifyUnit } from './model/classify.js';
@@ -1472,8 +1467,8 @@ async function execAction(act) {
     return 'rejected';
   }
   rejectStreak = 0;
-  // 钻石花销记入当天日账（服务器日界归日）：面板「今日已用」实时读它；「钻石日上限」>0 时下一拍预算按此扣减。
-  //   不限（cap=0）也照记——否则「今日已用」恒为 0，面板看不出当天花了多少。
+  // 钻石花销记入当天日账（服务器日界归日）：面板「今日」行实时读它；「钻石日上限」>0 时下一拍预算按此扣减。
+  //   不限（cap=0）也照记——否则「已用」恒为 0，面板看不出当天花了多少。
   //   记的是估价（实际扣费由服务器决定），作为软上限足够；日账未读回前 bump 会被补算，不丢计。
   //   战备坞按军种执行由用户逐次确认、不设预算，也不占 quickRepair 的自动日上限额度。
   if (act.goldCost > 0 && !currentIntent) {
@@ -2031,12 +2026,7 @@ export {
   ORDER_TYPE_HEAL,
   CFG_GOLD_PER_MIN,
   CFG_HOSPITAL_PRICE,
-  PUSH_ORDER_QUEUES,
-  PUSH_CROSS_QUEUE_ADD,
   PUSH_AVA_HOSPITAL_CHANGE,
-  PUSH_TM_HOSPITAL_CHANGE,
-  PUSH_MASTER_HOSPITAL_CHANGE,
-  PUSH_LEGEND_HOSPITAL_CHANGE,
 };
 
 // 领域模型直出（配置 schema / 场地适配器与纯判据，供面板与单测引用）
@@ -2061,7 +2051,6 @@ export {
   avaEntries,
   sumLeft,
   isThorBand,
-  waitEstKey,
 } from './model/entries.js';
 export { hospitalByArmy };
 export { KIND } from './model/kinds.js';

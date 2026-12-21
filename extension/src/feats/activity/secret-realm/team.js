@@ -32,6 +32,8 @@
  *   - 只在非秘境战场跑（teamActive 闸）：进图后队伍已定型、派兵已完成，建队/审批/派兵均无意义。
  *   - Int64 只用 String 比较，请求透传原对象；绝不 Number 化。
  *   - 队长只审批勾选白名单；队员只申请勾选白名单队长的可加入队伍。
+ *     清单为空时：队长模式仍自动建队、派兵、出发（没有队员就自己开车，单人对局照常走，
+ *     不审批任何人）；队员模式没有可申请的目标，停摆等清单配置。
  *   - 不自动退队、不准备；默认只派兵，勾选自动出发后由队长在战斗中（activity state=4）发 9486 全队进战场，
  *     未到延迟点/未全员派兵不发。
  *   - 9487 成功后按 teamId+openTime 记账，不因 sendTroops 暂留 false 立即重发。
@@ -529,7 +531,9 @@ export class TeamEngine {
     if (!this.#live()) return OFFSCENE_MS;
     if (!this.#env.teamActive()) return OFFSCENE_MS;
     const c = this.#cfg();
-    if (!c.uids.length) return TEAM_SCAN_MS;
+    // 清单为空只拦队员模式（没有可申请的队长）；队长模式照常建队自己开车——
+    //   无队员也能单人对局，审批仍只认勾选 UID（空清单=不审批任何人）。
+    if (!c.uids.length && c.mode !== 'leader') return TEAM_SCAN_MS;
     const allowed = new Set(c.uids.map((r) => r.uid));
     const p = this.#env.secret.teamProtocols();
     let tc = this.#env.secret.teamContext();
@@ -1002,7 +1006,8 @@ export class TeamEngine {
       );
       return this.#sleepDelay(snap);
     }
-    const wait = GO_RETRY_BACKOFF_MS[Math.min(this.#goAttempts - 1, GO_RETRY_BACKOFF_MS.length - 1)];
+    const wait =
+      GO_RETRY_BACKOFF_MS[Math.min(this.#goAttempts - 1, GO_RETRY_BACKOFF_MS.length - 1)];
     this.#goNextAt = at + wait;
     TeamEngine.#goNote =
       '出发被拒(' +

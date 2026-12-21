@@ -4,7 +4,7 @@
 //   2) world 门控：复用 scene-watcher.worldAllows（Kind/Place + 秘境隔离），与 reactor 停止口径同源；
 //   3) mode 门控：战斗模式下声明 offInCombat 的 feat 被暂停。
 // 只影响面板观感，不改 reactor 启停；用户仍可提前启用/配置，活动开启后自动生效。
-// 判据抛错一律按**可用**放行（同 refreshTabGates 的降级口径）。
+// 判据抛错一律按**可用**放行（同 refreshTreeGates 的降级口径）。
 import { worldAllows } from '../scene-watcher.js';
 import { isCombat } from '../mode.js';
 

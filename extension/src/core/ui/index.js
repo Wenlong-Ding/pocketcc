@@ -2,7 +2,7 @@
 // 从 core/ui.js 迁出。CSS 见 panel-css，坐标原语见 icon-pos，面板骨架见 panel，事件绑定见 wire。
 // 卡片来自 core/menu.js：组卡片（主闸门 + 展开子项 checkbox）/ 功能卡片（启用 checkbox + 可展开详细字段）。
 // 换号（UID 变化）由 player.js 走整页 reload，无需 in-place 刷新；仅登录卡死降级补载时监听 player.configs-reloaded 回写控件。
-import { storage } from '../storage.js';
+import { storage, isStorageContextInvalidated } from '../storage.js';
 import { bus, EVT } from '../bus.js';
 import { getUid } from '../player.js';
 import { configs, findFeature, applyFeature } from '../registry.js';
@@ -13,22 +13,32 @@ import { iconSVG } from './icon-svg.js';
 import { isCombat, setCombatMode } from '../mode.js';
 import { iconSize, POS_KEY } from './consts.js';
 import { PANEL_CSS } from './panel-css.js';
-import { clampPos, rescuePos, readIconPos } from './icon-pos.js';
+import { clampPos, rescuePos, readIconPos, clampPanelPos } from './icon-pos.js';
+import { installPanelDrag } from './panel-drag.js';
 import {
   buildPanelHTML,
   buildUpdateBanner,
   refreshFieldVisibility,
-  refreshTabGates,
+  refreshTreeGates,
+  refreshTreeCounts,
   refreshFeatureAvailability,
   refreshTexts,
   rerenderFeatureCard,
   rerenderUpdateSys,
   syncControls,
-  buildWorldStatus,
   buildDiamondStatus,
 } from './panel.js';
 import { wirePanel, wireControls } from './wire.js';
-import { worldState } from '../world/state.js';
+import { mountTheme } from './theme.js';
+import { mountRunLogOverlay } from './run-log-overlay.js';
+import { dashcamAvailable, isMobileTouchExtHost } from '../host.js';
+import { installMobileTouchUI } from '../mobile-touch.js';
+
+/** 扩展重载后旧页面的存储桥已断：面板顶部只读警告（不自动刷新、不打断游戏进程） */
+const CTX_LOST_BANNER_HTML =
+  '<div class="pc-upd" data-tone="warn" role="alert">' +
+  '<div class="pc-upd-msg">扩展已重载，请刷新页面</div>' +
+  '</div>';
 
 /**
  * 挂载浮动图标与面板（Shadow DOM 隔离）。幂等：已挂载则直接返回。
@@ -81,74 +91,157 @@ export async function mountUI() {
   renderIcon();
   bus.on(EVT.MODE_CHANGE, renderIcon);
 
+  // 行为日志浮窗与全局 Ctrl+L 先挂好：面板卡片「唤出」在 buildPanelHTML 时按 feature.panelOpen 是否存在渲染按钮。
+  // 行为日志独立于运行日志（dashcam）开关与系统日志等级，面板停用不再关闭浮窗。
+  const runLog = mountRunLogOverlay();
+  const dashcamFeature = findFeature('dashcam');
+  if (dashcamFeature) {
+    dashcamFeature.panelOpen = () => {
+      runLog.toggle();
+      bus.emit(EVT.PANEL_CLOSE);
+    };
+  }
   const panel = document.createElement('div');
   panel.id = 'pc-panel';
+  // PC 与移动端共用同一套骨架：570 宽自动高度面板（右侧 pane 400），标题栏 + 类别 TAB（桌面左栏 / 窄屏顶部横滑）+ 类别 pane；
+  // 宽度档位与 TAB 方向由容器宽度 data-size 决定，不再按宿主维护两套壳。
   panel.className = 'pc-panel';
+  panel.dataset.host = dashcamAvailable() ? 'desktop' : 'ios';
   panel.hidden = true;
   panel.innerHTML = buildPanelHTML();
 
   root.appendChild(icon);
   root.appendChild(panel);
   document.body.appendChild(host);
+  // 移动触控扩展宿主（iOS Orion 等）复用与 Android 一致的触控交互层：缩放/图标收敛/自绘下拉。
+  // Android App 由 mobile-ui.js 安装同一份共享模块，并保留返回键/长按原生菜单等壳专有行为。
+  if (isMobileTouchExtHost()) installMobileTouchUI();
 
   wirePanel(panel);
 
+  // 标题栏「收起」按钮（×）：与 Esc/再点图标等价；焦点归还图标，键盘用户不从文档顶重新 Tab
+  const winClose = panel.querySelector('#pc-winclose');
+  if (winClose)
+    winClose.addEventListener('click', () => {
+      closePanel();
+      icon.focus({ preventScroll: true });
+    });
+
+  // 主题：深色/浅色/跟随系统三档（标题栏按钮循环切换，raw 键按设备记忆；颜色由 panel-css 的 token 接管）。
+  // 不 await：先按默认深色跑，读档回来再 apply，不因为一次存储往返阻塞图标/面板事件绑定。
+  mountTheme(panel, panel.querySelector('#pc-theme')).catch(() => {});
+
   /** @type {number} placePanel 之后抑制 ResizeObserver 重锚的截止时刻（hidden 切换会二次触发观察） */
   let roSuppressUntil = 0;
+  /** @type {?{x:number,y:number}} 面板视觉左上角（初始锚定浮动图标，标题栏拖动后为手动位置；PC 无标题栏始终随图标）；null=尚未摆过。 */
+  let panelAnchor = null;
 
-  // 面板内容高度变化（切页签/展开卡片/动态字段）后需重新锚定，否则底边可能越出视口——
-  // 壳里 .pc-pane 上限放宽到近视口高，长页签可把面板撑到越过底部。placePanel 自身的
-  // hidden 切换会二次触发观察，用 roSuppressUntil 抑制窗口防「重锚→观察→重锚」死循环。
-  if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => {
-      if (panel.hidden || Date.now() < roSuppressUntil) return;
-      placePanel();
-    }).observe(panel);
+  /** 可视视口（软键盘弹出/缩放时 visualViewport 比布局视口更准确；不可用时退回 window 尺寸） */
+  function viewportBox() {
+    const vv = window.visualViewport;
+    if (vv && vv.width > 0 && vv.height > 0) {
+      return { x: vv.offsetLeft, y: vv.offsetTop, w: vv.width, h: vv.height };
+    }
+    return { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
   }
 
-  // 窄屏 TAB 条是单行横滑：两端淡蓝小箭头提示哪边还有未露出的类别（纯视觉，不拦截触摸）。
+  /** 把可视视口高度同步给 CSS（--pc-vvh），供面板/弹窗 max-height 在软键盘弹出时同步收缩 */
+  function syncVisualViewport() {
+    const vv = window.visualViewport;
+    if (!vv || !(vv.height > 0)) return;
+    panel.style.setProperty('--pc-vvh', `${Math.round(vv.height)}px`);
+  }
+
+  /** 容器宽度档位写到 panel[data-size]：面板 CSS 以它为准做响应式重排，不依赖视口媒体查询 */
+  function syncPanelSize() {
+    if (panel.hidden) return;
+    const w = panel.offsetWidth;
+    if (!w) return;
+    // 按面板实际宽度分档：570 设计宽（lg ≥481 走左 TAB，窄屏横滑 TAB）
+    const size = w < 340 ? 'xs' : w <= 430 ? 'sm' : w <= 480 ? 'md' : 'lg';
+    if (panel.dataset.size !== size) panel.dataset.size = size;
+  }
+
+  // 标题栏拖动：按住标题栏移动面板并读写 panelAnchor 视觉坐标（scale 换算由 applyPanelAnchor 负责），
+  // 手动拖动后不再随图标回锚；未拖动时由 placePanel 锚定浮动图标。
+  const panelDrag = installPanelDrag(panel, {
+    viewport: viewportBox,
+    anchor: {
+      read: () => panelAnchor,
+      write: (p) => {
+        panelAnchor = { x: p.x, y: p.y };
+        applyPanelAnchor();
+      },
+      zoom: panelZoom,
+    },
+  });
+
+  // 窄屏 TAB 条是单行横滑，两端淡蓝小箭头提示哪边还有未露出的类别（纯视觉，不拦截触摸）。
   // 面板 hidden 时布局为零量不到溢出，故除 scroll 事件外，开面板/resize 后还要主动重算一次。
   const tabScroll = panel.querySelector('.pc-tabscroll');
   const tabbar = panel.querySelector('.pc-tabbar');
-  /** 按横滑位置切换两端箭头：哪边还有内容就亮哪边（桌面纵向 TAB 无横向溢出，永不亮） */
-  function syncTabMore() {
+  let syncTabMore = () => {
     if (!tabScroll || !tabbar) return;
     const max = tabbar.scrollWidth - tabbar.clientWidth;
     const x = tabbar.scrollLeft;
     tabScroll.classList.toggle('pc-more-l', max > 1 && x > 1);
     tabScroll.classList.toggle('pc-more-r', max > 1 && x < max - 1);
-  }
+  };
   if (tabbar) tabbar.addEventListener('scroll', syncTabMore, { passive: true });
 
+  // 面板内容高度变化（切页签/展开卡片/动态字段）后重新锚定浮动图标，避免面板脱离图标或底边越出视口——
+  // placePanel 自身的 hidden 切换会二次触发观察，用 roSuppressUntil 抑制窗口防「重锚→观察→重锚」死循环。
+  // 手动拖动过的面板保留用户位置，仅把越界边钳回视口；同时监听面板宽度同步 data-size 与 TAB 横滑箭头。
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      syncPanelSize();
+      if (panel.hidden || Date.now() < roSuppressUntil) return;
+      if (panelDrag.moved()) panelDrag.apply();
+      else placePanel();
+      syncTabMore();
+    }).observe(panel);
+  }
+
+  // 可视视口变化（移动端软键盘弹出/收起、地址栏伸缩、捏合缩放）：同步高度上限并钳回越界边；
+  // 桌面端窗口缩放仍走下面的 resize 监听与 ResizeObserver。
+  syncVisualViewport();
+  if (window.visualViewport) {
+    let vvRaf = 0;
+    const onViewportChange = () => {
+      syncVisualViewport();
+      if (vvRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(vvRaf);
+      vvRaf = requestAnimationFrame(() => {
+        vvRaf = 0;
+        if (panel.hidden) return;
+        syncPanelSize();
+        if (panelDrag.moved()) panelDrag.apply();
+        else clampPanelAnchor();
+        syncTabMore();
+      });
+    };
+    window.visualViewport.addEventListener('resize', onViewportChange);
+    window.visualViewport.addEventListener('scroll', onViewportChange, { passive: true });
+  }
+
   refreshFieldVisibility(panel); // 条件字段（fd.showIf）初始态：按当前配置把不该出现的行收起
-  refreshTabGates(panel); // 活动型 TAB（CQ26印石）初始可点态；游戏符号未就绪时下面开面板还会再核一次
+  refreshTreeGates(panel); // 活动型类别（CQ26印石）初始可点态；游戏符号未就绪时下面开面板还会再核一次
   refreshFeatureAvailability(panel); // 功能卡片/子项的可用性（场景/战斗模式/活动闸）初始置灰态
+  refreshTreeCounts(panel); // 类别 TAB 与组卡片头启用计数（on/total）初始态
 
   // 战斗模式复选框随模式广播同步（含下面的 F8 热键切换，避免图标翻了但面板未跟着变）
   bus.on(EVT.MODE_CHANGE, () => {
     const cb = panel.querySelector('#pc-combat');
     if (cb) cb.checked = isCombat();
+    refreshTreeCounts(panel); // 类别/组启用计数同步
     if (!panel.hidden) refreshFeatureAvailability(panel); // 战斗态翻转会暂停 offInCombat 功能，卡片跟着置灰
   });
 
-  // 世界态胶囊：展示当前 Kind(场景)·Place(地图)。world.change 只在四维翻转才广播（常驻 2s 兜底轮询本就在跑，
-  // 不新增轮询），故订阅它刷新即可；面板未展开时元素仍在 DOM，更新照常生效。
-  function renderWorldStatus() {
-    const el = panel.querySelector('#pc-world');
-    if (!el) return;
-    const s = buildWorldStatus(worldState.current());
-    el.innerHTML = s.inner;
-    el.classList.toggle('warn', s.warn);
-    el.title = s.title;
-  }
-  renderWorldStatus();
-  bus.on(EVT.WORLD_CHANGE, renderWorldStatus);
-  // 世界态翻转同时改变 feat 的可用性（场景/地图不匹配即被 world 门控暂停），面板开着就地重算置灰态
+  // 世界态翻转改变 feat 的可用性（场景/地图不匹配即被 world 门控暂停），面板开着就地重算置灰态
   bus.on(EVT.WORLD_CHANGE, () => {
     if (!panel.hidden) refreshFeatureAvailability(panel);
   });
 
-  // 钻石胶囊：纯本地读（余额 + 背包钻石道具货值），零网络请求。数值变化无广播源，
+  // 钻石胶囊（标题栏）：纯本地读（余额 + 背包钻石道具货值），零网络请求。数值变化无广播源，
   // 故展开期间 2s 轻刷（与世界态兜底轮询同频），收起零轮询；展开/世界态翻转时立即现读兜底。
   let gemTimer = null;
   function renderDiamonds() {
@@ -169,12 +262,14 @@ export async function mountUI() {
     const src = runSource();
     // 「本次跑了哪份、是不是降级跑的基线」只有壳知道（后台只知道本地最优），故这一维从交接信息补口径
     const note = src.degraded && src.ver ? `；本次已回退到本地版本 v${src.ver}` : '';
-    if (slot) slot.innerHTML = buildUpdateBanner(updateSnapshot(), { note });
+    const ctxLost = isStorageContextInvalidated() ? CTX_LOST_BANNER_HTML : '';
+    if (slot) slot.innerHTML = ctxLost + buildUpdateBanner(updateSnapshot(), { note });
     rerenderUpdateSys(panel);
     renderIcon();
   }
   renderUpdateUI();
   bus.on(EVT.UPDATE_STATE, renderUpdateUI);
+  bus.on(EVT.STORAGE_CONTEXT_INVALIDATED, renderUpdateUI);
 
   // F8 热键：战斗 / 日常 切换（setCombatMode 广播 mode.change → 图标/复选框/reactor 门控重算自动跟进）。
   // 必须用 window 捕获阶段（capture:true）：游戏自己也会处理 keydown 并在冒泡阶段 stopPropagation，
@@ -234,7 +329,7 @@ export async function mountUI() {
     }
     if (panel.hidden) return;
     refreshTexts(panel);
-    refreshTabGates(panel); // 功能侧推面板时顺带核一次活动闸门（cq26 家族任何一拍 pokePanel 都能把 TAB 灰/亮带回实时态）
+    refreshTreeGates(panel); // 功能侧推面板时顺带核一次活动闸门（cq26 家族任何一拍 pokePanel 都能把类别灰/亮带回实时态）
     refreshFeatureAvailability(panel); // 活动开/关也常由功能侧 pokePanel 播报，卡片置灰态同拍跟上
   });
 
@@ -261,9 +356,13 @@ export async function mountUI() {
       pos = clampPos({ x: nvw - rightGap - iconPx, y: pos.y }); // 新视口过窄时贴左/右缘兜底
       lastVW = nvw;
       applyPos(rescuePos(pos));
+      // 未手动拖动时重新锚定浮动图标（图标已按右缘重算）；手动拖动过则保持用户位置并钳回视口；
+      // 同时同步面板宽度档位与 TAB 横滑箭头。
       if (!panel.hidden) {
-        placePanel();
-        syncTabMore(); // 视口宽变→TAB 条溢出状态/箭头跟着变
+        syncPanelSize();
+        if (panelDrag.moved()) panelDrag.apply();
+        else placePanel();
+        syncTabMore();
       }
       storage.set(POS_KEY, pos); // x 语义已随视口平移，同步存档
     }, 120);
@@ -306,35 +405,72 @@ export async function mountUI() {
     panel.hidden = wasHidden;
     panel.style.visibility = prevVis;
     const zoom = m ? Math.abs(parseFloat(m[1])) || 1 : 1;
+    const vp = viewportBox();
     const vw = pw * zoom; // 视觉宽
     const vh = ph * zoom; // 视觉高
     // 水平：面板视觉右缘对齐图标右缘，夹在屏内
-    const vLeft = Math.max(8, Math.min(rect.right - vw, window.innerWidth - vw - 8));
+    const vLeft = Math.max(vp.x + 8, Math.min(rect.right - vw, vp.x + vp.w - vw - 8));
     // 垂直：优先图标上方 12px，放不下改下方 12px；上/下都放不下时钉回可见区（宁可与图标轻微重叠也要整块可见）
     let vTop = rect.top - vh - 12;
-    if (vTop < 8) vTop = rect.bottom + 12;
-    vTop = Math.max(8, Math.min(vTop, window.innerHeight - vh - 8));
+    if (vTop < vp.y + 8) vTop = rect.bottom + 12;
+    vTop = Math.max(vp.y + 8, Math.min(vTop, vp.y + vp.h - vh - 8));
+    panelAnchor = { x: vLeft, y: vTop };
     panel.style.left = `${vLeft + vw - pw}px`;
     panel.style.top = `${vTop}px`;
   }
 
-  /** 展开面板并刷一次只读字段 */
+  /** 读面板当前缩放系数（移动壳 transform:scale；桌面为 1）：只读现值，面板必须处于可见态 */
+  function panelZoom() {
+    const m = /^matrix\(([-\d.]+)/.exec(getComputedStyle(panel).transform);
+    return m ? Math.abs(parseFloat(m[1])) || 1 : 1;
+  }
+
+  /** 把 panelAnchor（视觉左上角）写回样式；transform-origin:top right 时换算回布局坐标 */
+  function applyPanelAnchor() {
+    if (!panelAnchor) return;
+    const pw = panel.offsetWidth;
+    const zoom = panelZoom();
+    panel.style.left = `${panelAnchor.x + pw * zoom - pw}px`;
+    panel.style.top = `${panelAnchor.y}px`;
+  }
+
+  /** 视口钳制：只把越界边推回屏内，绝不回锚图标（手动拖动/视口缩放/软键盘后调用） */
+  function clampPanelAnchor() {
+    if (!panelAnchor || panel.hidden) return;
+    const zoom = panelZoom();
+    const next = clampPanelPos(
+      panelAnchor,
+      { w: panel.offsetWidth * zoom, h: panel.offsetHeight * zoom },
+      viewportBox(),
+    );
+    panelAnchor.x = next.x;
+    panelAnchor.y = next.y;
+    applyPanelAnchor();
+  }
+
+  /**
+   * 展开面板并刷一次只读字段：默认按浮动图标当前位置锚定（收起期间图标可能被拖动或视口变化），
+   * 手动拖动过面板（标题栏）则保持用户位置并钳回视口。
+   */
   function openPanel() {
-    placePanel();
-    panel.hidden = false;
+    panel.hidden = false; // 定位/钳制/档位同步都需要可量尺寸
+    syncPanelSize();
+    if (panelDrag.moved()) panelDrag.apply();
+    else placePanel();
     icon.setAttribute('aria-expanded', 'true');
     flushRebuild(); // 收起期间播报过的行集变化，此时才真能重渲染（展开本身不动 DOM 结构）
     refreshTexts(panel);
-    refreshTabGates(panel); // 活动开/退常在面板收起期间发生，展开时按实时判据回算左 TAB 可点态
+    refreshTreeGates(panel); // 活动开/退常在面板收起期间发生，展开时按实时判据回算左树类别可点态
     refreshFeatureAvailability(panel); // 同上：收起期间场景/战斗态/活动闸可能已翻，展开时补核卡片置灰态
-    renderWorldStatus(); // 展开时再核一次世界态（订阅已常驻，此处兜住极早期 world.change 先于挂订阅的窗口）
     renderDiamonds();
     // 升级读数向后台现要一次（4h 一轮的 alarms 之间面板可能已开着）；回执经镜像广播 → renderUpdateUI 自动跟上
     fetchSnapshot();
     if (gemTimer == null) gemTimer = setInterval(renderDiamonds, 2000);
     // 焦点移入面板首个可见可聚焦控件（键盘用户不必从图标一路 Tab 进来）；
-    // 漫游 tabindex 的 inactive TAB（-1）与隐藏 pane 里的控件都跳过，preventScroll 免得带动游戏页滚动。
+    // 隐藏 pane 里的控件跳过（closest('[hidden]')），preventScroll 免得带动游戏页滚动。
+    // 标题栏 × 不计入首个焦点：右键呼出后按 Enter 不该直接收面板。
     for (const el of panel.querySelectorAll('button, input, select, textarea, [tabindex]')) {
+      if (el.classList && el.classList.contains('pc-tbclose')) continue;
       if (el.disabled || el.tabIndex < 0 || el.hidden || el.closest('[hidden]')) continue;
       el.focus({ preventScroll: true });
       break;
@@ -381,6 +517,7 @@ export async function mountUI() {
   let originY = 0;
 
   icon.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return; // 右键不进入拖拽序列（开合交给 contextmenu），中键同理
     dragging = true;
     moved = false;
     startX = e.clientX;
@@ -398,7 +535,7 @@ export async function mountUI() {
     moved = true;
     pos = clampPos({ x: originX + dx, y: originY + dy });
     applyPos(pos);
-    if (!panel.hidden) placePanel();
+    if (!panel.hidden && !panelDrag.moved()) placePanel();
   });
 
   icon.addEventListener('pointerup', (e) => {
@@ -439,4 +576,29 @@ export async function mountUI() {
   document.addEventListener('mousedown', closeIfOutside, true);
   document.addEventListener('touchstart', closeIfOutside, { capture: true, passive: true });
   document.addEventListener('click', closeIfOutside, true);
+
+  // 右键呼出（桌面鼠标）：页面任意处右键 → 面板打开（锚定浮动图标）；在图标上右键 = 开合。
+  // 仅细指针宿主启用：手机/触屏的长按会合成 contextmenu，绑了会与原生 UI 的长按手势打架（安卓长按图标=原生菜单）。
+  const finePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
+  if (finePointer) {
+    icon.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (panel.hidden) openPanel();
+      else closePanel();
+    });
+    // 事件路径穿过 Shadow 边界 = 发生在扩展自己的浮层里（图标/面板/聊天/地图/欢迎页…）：
+    // 各浮层自理（原生右键菜单/自定义动作），此处的页面级呼出不抢
+    document.addEventListener('contextmenu', (e) => {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      for (const n of path) {
+        if (typeof ShadowRoot !== 'undefined' && n instanceof ShadowRoot) return;
+      }
+      // 游戏自己的输入框（聊天输入等）保留原生右键菜单（粘贴/选择），不劫持
+      const t = /** @type {HTMLElement} */ (e.target);
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName || ''))) return;
+      e.preventDefault();
+      openPanel();
+    });
+  }
 }

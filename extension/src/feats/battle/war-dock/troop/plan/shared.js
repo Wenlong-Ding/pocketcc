@@ -432,30 +432,6 @@ export function campAffordable(c, coin, oil) {
 }
 
 /**
- * 指定兵数的基础资源成本（按营地顺序取价；免费立即段不占队列，故不计队列容量）。
- * @param {object} camps camp.forArmy 快照
- * @param {number} n 兵数
- * @returns {{coin:number, oil:number}}
- */
-export function campCostFor(camps, n) {
-  var remain = Math.max(0, Math.floor(Number(n) || 0));
-  var coin = 0;
-  var oil = 0;
-  var list = camps && camps.list;
-  if (!Array.isArray(list)) return { coin: 0, oil: 0 };
-  for (var i = 0; i < list.length && remain > 0; i++) {
-    var c = list[i];
-    var pc = c.produceCoin == null ? 0 : Number(c.produceCoin) || 0;
-    var po = c.produceOil == null ? 0 : Number(c.produceOil) || 0;
-    if (!(pc > 0) && !(po > 0)) continue;
-    coin += remain * (pc > 0 ? pc : 0);
-    oil += remain * (po > 0 ? po : 0);
-    remain = 0;
-  }
-  return { coin: coin, oil: oil };
-}
-
-/**
  * 营地已有队列的剩余秒（getArmyCurCD 同源：首兵 ProductTime-ServerTime，其余每兵 TotalTime）。
  * @param {object} c 营地快照
  * @param {number} now 服务器秒

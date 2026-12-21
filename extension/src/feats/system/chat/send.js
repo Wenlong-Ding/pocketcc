@@ -55,6 +55,7 @@ async function doRevoke(entry) {
     if (ret && ret.ok) {
       S.fns.revokeInPlace(String(entry.id), Date.now()); // 原位转撤回卡，与游戏观感一致（服务器 chatdel 再幂等确认）
       S.overlay.toast('已撤回');
+      log.info('message recalled. key=%s', S.activeKey);
     } else {
       log.info('recall rejected: %s', String(ret && ret.data).slice(0, 200));
       S.overlay.toast(
@@ -185,12 +186,16 @@ async function doSend(text, atList, quoteEntry) {
       S.fns.delOne(localEntry.id);
       var reason =
         typeof (ret && ret.data) === 'string' ? ret.data : payload.msg || payload.message || '';
+      log.info('message send rejected. key=%s', S.activeKey);
       if (S.overlay)
         S.overlay.toast('发送失败：' + locText(String(reason || '服务器拒绝')).slice(0, 40));
+    } else {
+      log.info('message sent. key=%s', S.activeKey);
     }
     return ok;
   } catch (e) {
     S.fns.delOne(localEntry.id);
+    log.warn('message send failed: %s', e && e.message);
     if (S.overlay)
       S.overlay.toast('发送异常：' + (e && e.message ? String(e.message).slice(0, 40) : ''));
     return false;

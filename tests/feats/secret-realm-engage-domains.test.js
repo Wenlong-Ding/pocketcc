@@ -1,6 +1,6 @@
 // 异能秘境「迎敌分域 + 交战锁」专项回归（用户拍板）：
 //   D1 四格矩阵：野外/BOSS × 硬刚/避战——警告验真后只有避战档派 evade，硬刚档原地应战；
-//   D2 交战锁（21523 路径）：正式交战后避战档暂停 evade 奉陪到底；出口② num=0 清锁恢复避战；
+//   D2 交战锁不再由 21523 瞬发（问题 6.1）：无 state=12 瓦片证据时别人瞬发过来当拍即可 evade、不记锁；
 //   D3 交战锁（瓦片 state=12 路径）+ 出口①：连输 2 场 ⓪败退闸接管派发 evade 并清锁；
 //   D4 BOSS 硬刚档败后回攻补记：本体 HOLD 驻留受击不撤 → 被打回商店复活（出口③清锁）→ returnPending 补记 → ②回攻发车；
 //   D5 captureBusy 分域：野外拍宠中受击不再豁免（警告第一优先级）；BOSS 捕获窗仍不打断；
@@ -197,29 +197,23 @@ for (const cell of [
   });
 }
 
-// ── D2 交战锁（21523 路径）+ 出口② ──────────────────────────────────────
-test('D2 交战锁：正式交战后避战档不逃（fight_lock）；num=0 清锁后恢复避战', async (t) => {
+// ── D2 交战锁（21523 路径已废：非终局推不再瞬发记锁）──────────────────────
+test('D2 交战锁不再由 21523 瞬发：没瓦片 state=12 证据时受击当拍即可 evade，不记锁', async (t) => {
   const rig = await boot(t, {
     base: { pointType: C.PAB_RESOURCE },
     tiles: [tile(50, 50, C.PAB_RESOURCE, [], 0, 8), tile(54, 50, C.PAB_TENT, [])],
   });
   try {
-    // 本点非终局 21523 = 正式交战 → 记锁；随后警告验真（warn_pvp_here）
+    // 本点非终局 21523：只记事实账（警告验真确真层用），不记交战锁（问题 6.1）
     rig.eng.onPvpInfo(pvpEv(50, 50, 1, 0, 0));
+    assert.equal(rig.eng.debugState().phase.fightLockKey, '', '21523 不再瞬发记锁');
     rig.eng.onWarnPush({ data: { num: 1 } });
     await rig.wake();
-    assert.equal(rig.eng.debugState().phase.fightLockKey, '50,50', '正式交战记锁');
-    assert.equal(marches(rig.sent).length, 0, '交战锁下避战档暂停 evade');
-    assert.ok(
-      rig.logs.some((s) => s.includes('reason=fight_lock')),
-      '奉陪到底留痕（dashcam 单轨定责）',
-    );
-    // 出口②：威胁解除 → 锁清；再受击（交战前形态）恢复避战
-    rig.eng.onWarnPush({ data: { num: 0 } });
-    assert.equal(rig.eng.debugState().phase.fightLockKey, '', 'num=0 清锁');
-    rig.eng.onWarnPush({ data: { num: 1 } });
-    await rig.wake();
-    assert.equal(marches(rig.sent).length, 1, '锁清后避战档恢复 evade');
+    assert.equal(rig.eng.debugState().phase.fightLockKey, '', '无 state=12 瓦片证据不记锁');
+    const ms = marches(rig.sent);
+    assert.equal(ms.length, 1, '别人瞬发过来：避战档当拍派 evade 立即逃离');
+    assert.deepEqual(ms[0].data, { x: 54, y: 50 }, '落点=就近营帐');
+    assert.ok(!rig.logs.some((s) => s.includes('reason=fight_lock')), '不得落交战中奉陪到底日志');
   } finally {
     rig.eng.stop();
   }
@@ -289,12 +283,12 @@ test('D4 BOSS 硬刚：本体 HOLD 驻留被打回商店复活 → 清锁 + 回�
       rig.logs.some((s) => s.includes('reason=hold')),
       'HOLD 留痕',
     );
-    // 硬刚档受击：不派 evade（本点 21523 验真），交战锁记上
+    // 硬刚档受击：不派 evade（本点 21523 验真）；BOSS 点 1 局定胜负不记交战锁
     rig.eng.onPvpInfo(pvpEv(55, 55, 1, 0, 0));
     rig.eng.onWarnPush({ data: { num: 1 } });
     await rig.wake();
     assert.equal(rig.eng.debugState().phase.threat, true, '本点 21523 验真置威胁');
-    assert.equal(rig.eng.debugState().phase.fightLockKey, '55,55', '正式交战记锁');
+    assert.equal(rig.eng.debugState().phase.fightLockKey, '', 'BOSS 点不记交战锁');
     assert.equal(marches(rig.sent).length, 0, 'BOSS 硬刚档受击不撤');
     // 战败被打回商店复活（reviveNum 0→1，威胁 num=1 仍在）：出口③清锁 + 补记，
     //   硬刚档 quiet=false → ②回攻当拍即消费意图发车（同区空闲平台仍在 → 先回平台落脚）

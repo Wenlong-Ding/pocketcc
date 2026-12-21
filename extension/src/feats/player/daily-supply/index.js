@@ -44,7 +44,7 @@
  *   成功应答后延迟关闭顶层奖励弹窗，避免遮挡后续操作。
  *   日常任务形态：面板出启用开关 + 一行只读当日进度（inlineStatus）。
  *   当日次数口径（定稿）：额度类读服务器权威——分子=effectiveState().times（含手动领取）。
- *   无分母：表 36 行累计间隔>24h，行数不是真实每日上限（用户否决 36 口径），一律显示「今日 N 次」。
+ *   无分母：表 36 行累计间隔>24h，行数不是真实每日上限（用户否决 36 口径），一律显示「N 次」。
  *   不行军不参战，offInCombat:false。生命周期由 reactor 托管，pause 后 alive()=false 自然停摆。
  */
 import { CODE_NOT_SENT, rejectText, safeParse, todayStr } from '../../../core/util.js';

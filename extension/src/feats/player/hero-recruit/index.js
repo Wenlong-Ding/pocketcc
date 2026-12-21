@@ -534,7 +534,7 @@ function pause() {
 /**
  * 向 reactor 注册本功能说明书：地图限定 base/world；领免费属商店动作不参战故不设战斗门控；
  * 面板形态 = 玩家「基础设置」组内子项（menu.js inlineStatus）：行内开关 + 一个只读 text
- * （今日已领 x/应领 y，纯读最近一次 861 快照现算，零额外发包）。
+ * （今日行「已领 x/y」，纯读最近一次 861 快照现算，零额外发包）。
  */
 reactor.register({
   id: 'heroRecruit',
@@ -549,7 +549,7 @@ reactor.register({
   fields: [
     {
       key: 'quota',
-      label: '今日已领',
+      label: '今日',
       type: 'text',
       get: function () {
         return claimQuota(lastInfo, readSkillCap(), nextDayStartSec(), mcfg);

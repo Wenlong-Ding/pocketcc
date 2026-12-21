@@ -152,6 +152,27 @@ test('checkbox 走 module 路径：pc-fchk（T4 已注册）', () => {
   assert.match(buildFieldsHTML('ft-chk', f), /class="pc-fchk"/);
 });
 
+test('checkbox hint：默认整行渲染在开关下方，hintInline 保留城市技能紧凑行', () => {
+  const block = checkboxType.render(
+    null,
+    { key: 'flag', label: '撤田腾队列', hint: '行军队列不足时撤回下田采集行军' },
+    { flag: true },
+    'fid1',
+  );
+  assert.match(block, /<div class="pc-cbhint"><label class="pc-row">/);
+  assert.match(block, /<div class="pc-rnghint">行军队列不足时撤回下田采集行军<\/div>/);
+  assert.ok(!block.includes('pc-frow'));
+  const compact = checkboxType.render(
+    null,
+    { key: 'g', label: '贪婪之触', hint: '冷却到点自动释放', hintInline: true },
+    {},
+    'fid1',
+  );
+  assert.match(compact, /class="pc-row pc-frow"/);
+  assert.match(compact, /class="pc-fhint">冷却到点自动释放</);
+  assert.ok(!compact.includes('pc-cbhint'));
+});
+
 test('无 type 顶层字段落 number module 兜底', () => {
   configs['ft-num'] = { n: 5 };
   const f = { fields: [{ key: 'n', label: '数量', min: 0, step: 1 }] };
@@ -1132,6 +1153,19 @@ test('presetpool events 声明：change(ppsel) + click(增删)', () => {
   assert.equal(ppEv('click').sel, '.pc-ppdel,.pc-ppadd');
 });
 
+test('presetpool 行号用「打野队列N」标识，不再用含义不明的 #N', () => {
+  const html = presetpoolType.render(
+    [1, 2],
+    { label: '打野战斗预设池', max: 8 },
+    { pp: [1, 2] },
+    'fid',
+  );
+  assert.match(html, /<span class="pc-ppslot" title="打野队列顺序">打野队列1<\/span>/);
+  assert.match(html, /<span class="pc-ppslot" title="打野队列顺序">打野队列2<\/span>/);
+  assert.doesNotMatch(html, />#\d+</);
+  assert.match(html, /aria-label="移出打野队列1"/);
+});
+
 test('presetpool 改选正常：写回 + refresh + commit 各一次', () => {
   const list = [1, 2];
   const { ctx, calls } = ppCtx(list, 8);
@@ -1287,6 +1321,30 @@ test('T4 buildFieldsHTML：显式 type:number + zeroUnlimited（0 → 留空 + �
   assert.match(html, /type="number"/);
   assert.match(html, /placeholder="不限"/);
   assert.match(html, /value=""/);
+});
+
+test('T4 buildFieldsHTML：number prefix/suffix 端点常显（完整地址包住可编辑端口）', () => {
+  configs['ft-affix'] = { p: 7391 };
+  const f = {
+    fields: [
+      {
+        key: 'p',
+        type: 'number',
+        label: '本机端口',
+        prefix: 'http://127.0.0.1:',
+        suffix: '/log',
+        min: 1,
+        max: 65535,
+        step: 1,
+      },
+    ],
+  };
+  const html = buildFieldsHTML('ft-affix', f);
+  assert.match(html, /class="pc-row pc-affixrow"/);
+  assert.match(html, /class="pc-affixwrap"/);
+  assert.match(html, />http:\/\/127\.0\.0\.1:</);
+  assert.match(html, />\/log</);
+  assert.match(html, /input type="number" data-id="ft-affix" data-key="p"[^>]*value="7391"/);
 });
 
 // checkbox 事件级
@@ -1495,10 +1553,16 @@ test('string click：stopPropagation', () => {
 // button 事件级
 const btnEv = () => buttonType.events.find((e) => e.on === 'click');
 function btnStub(label) {
+  const cls = new Set();
   const btn = {
     isConnected: true,
     disabled: false,
     textContent: label,
+    classList: {
+      add: (c) => cls.add(c),
+      remove: (c) => cls.delete(c),
+      contains: (c) => cls.has(c),
+    },
     closest: (sel) => (sel === '.pc-fbtn' ? btn : null),
   };
   return btn;
@@ -1557,6 +1621,61 @@ test('button click：onClick 同步抛错 → catch 复原', () => {
   assert.equal(btn.textContent, '刷新');
 });
 
+test('button confirmLabel：首点只武装不触发 onClick，再点一次才执行', async () => {
+  const btn = btnStub('清空全部');
+  let clicked = 0;
+  const fd = {
+    key: 'clear',
+    label: '清空全部',
+    confirmLabel: '再点一次确认',
+    confirmMs: 3000,
+    busyText: '清理中',
+    onClick: () => {
+      clicked++;
+      return Promise.resolve();
+    },
+  };
+  const ev = { target: btn, stopPropagation: () => {} };
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, '再点一次确认');
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 1);
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.textContent, '清理中');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, '清空全部');
+});
+
+test('button confirmLabel：武装后超时自动回退原标签且不执行，重新点击需再次确认', async () => {
+  const btn = btnStub('清空全部');
+  let clicked = 0;
+  const fd = {
+    key: 'clear',
+    label: '清空全部',
+    confirmLabel: '再点一次确认',
+    confirmMs: 20,
+    onClick: () => {
+      clicked++;
+    },
+  };
+  const ev = { target: btn, stopPropagation: () => {} };
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.textContent, '再点一次确认');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(btn.textContent, '清空全部');
+  assert.equal(clicked, 0);
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 0);
+  assert.equal(btn.textContent, '再点一次确认');
+  btnEv().run(ev, { c: {}, fd });
+  assert.equal(clicked, 1);
+});
+
 // text refreshText 钩子 + note 静态
 test('text：无 events，refreshText 按 fd.get 就地重算', () => {
   assert.equal(textType.events, undefined);
@@ -1569,6 +1688,78 @@ test('text refreshText：无 fd.get 不改文本', () => {
   const el = { textContent: 'keep' };
   textType.refreshText(el, { fd: {}, c: {} });
   assert.equal(el.textContent, 'keep');
+});
+
+test('text refreshText：fd.get 返回 0 时刷新为 "0"（不被空值吞掉）', () => {
+  const el = { textContent: '—' };
+  textType.refreshText(el, { fd: { get: () => 0 }, c: {} });
+  assert.equal(el.textContent, '0');
+});
+
+test('text status 行：status:true 走 pc-statusrow，multiline 加 pc-statusblock；0 照写', () => {
+  const fd = { key: '_quota', label: '今日探测', status: true, get: () => 0 };
+  assert.equal(
+    textType.render(null, fd, {}, 'fid1'),
+    '<div class="pc-statusrow"><span class="pc-slabel">今日探测</span><span class="pc-sval pc-fval" data-fid="fid1" data-fkey="_quota">0</span></div>',
+  );
+  const block = textType.render(
+    null,
+    { ...fd, key: '_dmg', label: '各熊个人伤害', multiline: true },
+    {},
+    'fid1',
+  );
+  assert.match(block, /class="pc-statusrow pc-statusblock"/);
+  assert.match(block, /data-fkey="_dmg">0</);
+  assert.equal(
+    textType.render(null, { ...fd, get: () => null }, {}, 'fid1').includes('>0<'),
+    false,
+  );
+});
+
+test('buildFieldsHTML：status 字段集中输出到顶部 pc-statuszone（忽略 section、无状态/设置小标题、showIf 带 data-dep）', () => {
+  configs['ft-zone'] = { plain: true, stat: 'x', cond: 'y' };
+  const f = {
+    fields: [
+      { key: 'plain', type: 'checkbox', label: '设置项', section: '设置段' },
+      {
+        key: 'stat',
+        type: 'text',
+        label: '状态项一',
+        status: true,
+        section: '任意段',
+        get: () => '0',
+      },
+      {
+        key: 'cond',
+        type: 'text',
+        label: '条件状态',
+        status: true,
+        showIf: (c) => !!c.cond,
+        get: () => 'y',
+      },
+    ],
+  };
+  const html = buildFieldsHTML('ft-zone', f);
+  const zoneStart = html.indexOf('<div class="pc-statuszone">');
+  const zoneEnd = html.indexOf('<div class="pc-fsec"', zoneStart);
+  assert.ok(zoneStart >= 0 && zoneEnd > zoneStart, '缺少 pc-statuszone');
+  const zone = html.slice(zoneStart, zoneEnd);
+  assert.ok(zone.includes('data-fkey="stat"'));
+  assert.ok(zone.includes('data-fkey="cond"'));
+  assert.ok(zone.includes('data-dep="cond"'));
+  assert.ok(zone.includes('data-depfid="ft-zone"'));
+  assert.ok(!zone.includes('data-key="plain"'));
+  assert.ok(html.indexOf('data-key="plain"') > zoneEnd, '设置项应在状态区之后');
+  assert.ok(!/>状态</.test(html), '不得输出「状态」小标题');
+  assert.ok(!/>设置</.test(html), '不得输出「设置」小标题');
+});
+
+test('buildFieldsHTML：无 status 字段不渲染空 pc-statuszone', () => {
+  configs['ft-nostatus'] = { flag: true };
+  const html = buildFieldsHTML('ft-nostatus', {
+    fields: [{ key: 'flag', type: 'checkbox', label: '开关' }],
+  });
+  assert.ok(!html.includes('pc-statuszone'));
 });
 
 test('note：无 events，render 输出转义说明横幅', () => {
@@ -1822,6 +2013,11 @@ test('ctrlrow render：表格变体 .pc-hl.pc-ct 带 data-fkey + text 只读格'
   assert.match(html, /data-fkey="row"/);
   assert.match(html, /pc-hlstat/);
   assert.match(html, /data-fkey="done"/);
+  assert.match(
+    html,
+    /grid-template-columns:minmax\(0,1fr\) minmax\(64px,1\.2fr\)/,
+    '只读状态列留足宽度，避免 320 下「剩余 10 次」被胶囊裁切',
+  );
 });
 
 // rallygrid 事件级（数字/勾选/删除四路，容器路径直接命中）

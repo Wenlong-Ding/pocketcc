@@ -45,19 +45,25 @@
   var proto = Object.getPrototypeOf(pm);
 
   // ── 1) 原型 getter 源码 ─────────────────────────────────────
-  ['gatherPresetMarchOpen', 'gatherPresetMarchBattleOpen', 'gatherPresetOpenVipLv', 'gahterSwtichOpen', '_gatherPresetMarchCount', 'gatherPresetMarchData', '_gatherConfig'].forEach(
-    function (k) {
-      var d = Object.getOwnPropertyDescriptor(proto, k);
-      if (!d) {
-        out.getters[k] = 'no-descriptor';
-        return;
-      }
-      out.getters[k] = {
-        get: d.get ? String(d.get).slice(0, 1200) : null,
-        set: d.set ? String(d.set).slice(0, 400) : null,
-      };
-    },
-  );
+  [
+    'gatherPresetMarchOpen',
+    'gatherPresetMarchBattleOpen',
+    'gatherPresetOpenVipLv',
+    'gahterSwtichOpen',
+    '_gatherPresetMarchCount',
+    'gatherPresetMarchData',
+    '_gatherConfig',
+  ].forEach(function (k) {
+    var d = Object.getOwnPropertyDescriptor(proto, k);
+    if (!d) {
+      out.getters[k] = 'no-descriptor';
+      return;
+    }
+    out.getters[k] = {
+      get: d.get ? String(d.get).slice(0, 1200) : null,
+      set: d.set ? String(d.set).slice(0, 400) : null,
+    };
+  });
 
   // ── 2) 数据模型 ─────────────────────────────────────────────
   var gd = pm._gatherPresetMarchData;
@@ -101,7 +107,8 @@
         if (window.__pccUpdLog.length < 10) {
           var keys = e ? Object.keys(e) : [];
           var rec = { t: Date.now(), keys: keys };
-          if (e && e.userExtendPreMarch) rec.userExtendPreMarch = JSON.stringify(e.userExtendPreMarch).slice(0, 800);
+          if (e && e.userExtendPreMarch)
+            rec.userExtendPreMarch = JSON.stringify(e.userExtendPreMarch).slice(0, 800);
           if (e && e.useExtendMarch !== undefined) rec.useExtendMarch = e.useExtendMarch;
           window.__pccUpdLog.push(rec);
         }
@@ -140,11 +147,13 @@
     return null;
   };
   var found = null;
-  ['RequestId', 'NetMsg', 'NetConsts', 'Protocol', 'MsgId', 'NetDefine', 'NetDefines'].forEach(function (n) {
-    if (found) return;
-    var r = enumProbe(n);
-    if (r) found = r;
-  });
+  ['RequestId', 'NetMsg', 'NetConsts', 'Protocol', 'MsgId', 'NetDefine', 'NetDefines'].forEach(
+    function (n) {
+      if (found) return;
+      var r = enumProbe(n);
+      if (r) found = r;
+    },
+  );
   out.enums.requestId = found;
   // 附：NET 实例上是否有请求号缓存表痕迹（只读属性名）
   out.enums.netModuleNames = safe('NET module keys', function () {
@@ -156,7 +165,9 @@
   console.log(json);
   try {
     copy(json);
-    console.log('[probe6] 已复制。钩子已挂：之后正常玩几分钟/切场景，再运行 __pccUpdLog 看服务器是否推过采集预设数据。');
+    console.log(
+      '[probe6] 已复制。钩子已挂：之后正常玩几分钟/切场景，再运行 __pccUpdLog 看服务器是否推过采集预设数据。',
+    );
   } catch (e) {
     /* 手动复制 */
   }

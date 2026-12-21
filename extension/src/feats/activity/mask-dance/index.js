@@ -182,6 +182,12 @@ var probeCache = new Map();
 /** @type {Object<string,string>} 逐道具限额来源（table/fallback）的一次性记日志标记，防每次判定都刷一行 */
 var limitSourceSeen = {};
 
+/** @type {Object<string,boolean>} 今日已播报过「该宝箱已达上限」的道具 id（每个宝箱每天只播一行） */
+var cappedAnnounced = {};
+
+/** @type {string} 今日是否已播报「全部宝箱已达上限」（按日期记，防推送/每轮 cycle 重复播报） */
+var allCappedAnnouncedDay = '';
+
 /** @type {Object<string,boolean>} 已知宝箱道具 id 集（内置假面迷城族 + 运行期学习值） */
 var boxItemIds = {};
 DEFAULT_BOX_ITEMS.split(/[,，\s]+/).forEach(function (t) {
@@ -272,6 +278,8 @@ function rollDayIfNeeded() {
   blacklisted.clear();
   probeCache.clear();
   limitSourceSeen = {};
+  cappedAnnounced = {};
+  allCappedAnnouncedDay = '';
   queue = [];
   queuedKeys.clear();
   persistMirror();
@@ -508,6 +516,41 @@ function itemCapped(itemId) {
 }
 
 /**
+ * 播报「某宝箱今日已达上限」：每个道具每天只播一行（重复撞顶只留 debug），
+ * 日志由此指明具体是哪一个宝箱（藏宝图/机甲/复合资源…），其余宝箱继续照领。
+ * @param {*} itemId 宝箱载体道具 id
+ */
+function announceItemCapped(itemId) {
+  var k = String(itemId);
+  if (cappedAnnounced[k]) {
+    log.debug(
+      'item daily limit already announced. itemId=%s;used=%d;limit=%d',
+      k,
+      claimedByItem(k),
+      dailyLimitOf(k),
+    );
+    return;
+  }
+  cappedAnnounced[k] = true;
+  log.info(
+    'item daily limit reached, skip. itemId=%s;used=%d;limit=%d',
+    k,
+    claimedByItem(k),
+    dailyLimitOf(k),
+  );
+}
+
+/**
+ * 播报「全部宝箱今日已达上限」：每天只播一行（onUserDataPush 与 cycleRun 共用同一闸门，防刷屏）
+ */
+function announceAllCapped() {
+  var day = todayStr();
+  if (allCappedAnnouncedDay === day) return;
+  allCappedAnnouncedDay = day;
+  log.info('all party items capped today (claims=%d), sleep till day roll.', claimedCount());
+}
+
+/**
  * 家族内**每一个**能读到限额的道具是否都已封顶（cycle 的长睡判据）。
  * 逐道具口径下「总量满了」推不出「这个箱子满了」，故只有全族皆满才允许睡到日切；
  * 一条限额都读不到（表未就绪）时返回 false——宁可继续巡检也不误睡掉整天。
@@ -646,7 +689,7 @@ function onUserDataPush(ev) {
     persistMirror();
     log.debug('authoritative state. claims=%d;insts=%d', claimedCount(), mirrorInstIds.length);
   }
-  if (allItemsCapped()) log.info('all party items capped today, idle till day roll.');
+  if (allItemsCapped()) announceAllCapped();
 }
 
 /**
@@ -925,12 +968,7 @@ async function claimOne(cand) {
   // 逐道具日限（与游戏闸门同判据）：撞顶也当日拉黑，否则 10018 会反复喂同一座城刷 901
   if (itemCapped(cr.itemId)) {
     markBlacklist(instId);
-    log.info(
-      'item daily limit reached, skip. itemId=%s;used=%d;limit=%d',
-      String(cr.itemId),
-      claimedByItem(cr.itemId),
-      dailyLimitOf(cr.itemId),
-    );
+    announceItemCapped(cr.itemId);
     return;
   }
   // 本场共享名额（`reward_num - cityReward.num`）**只记日志不拦**：实录证伪了「num 是本场已领次数」
@@ -1043,7 +1081,7 @@ async function cycleRun() {
   rollDayIfNeeded();
   // 长睡判据必须是「全族皆满」：逐道具限额下，某一个道具撞顶不代表其他道具不能领
   if (allItemsCapped()) {
-    log.info('all party items capped today (claims=%d), sleep till day roll.', claimedCount());
+    announceAllCapped();
     return dayRollDelay();
   }
   var cand = nextCandidate();
@@ -1139,7 +1177,7 @@ function pause() {
  * 日常活动形态——面板出启用开关 + 一行只读当日进度（inlineStatus）：
  * 当日次数口径（定稿）：额度类读权威——分子=逐道具 max(danceRec 权威, 镜像) 求和（claimedCount，含手动）。
  * 无分母：游戏限额是逐道具口径（daily_limit 逐条独立），全局求和会编造总上限（用户否决 80 口径），
- * 故一律显示「今日 N 次」。
+ * 故一律显示「N 次」。
  */
 reactor.register({
   id: 'maskDance',

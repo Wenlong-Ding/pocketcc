@@ -1,6 +1,6 @@
 // 异能秘境 1115 队长场十问题修复 · 专项单测（计划 D2/C2/E/B/C1 组）。
 // 覆盖：pickResource 快照新鲜度惩罚（D2）、plans shopStage 让位 BOSS 窗（C2）、
-//   pilot.onPvpInfo 连输 2 场即逃（E，系统默认 tuning.drivePvpFleeLossStreak）、pilot.onOwnMarch 手动接管检测（B，二轮收口=driveAutoOff 自动取消勾选）与 steerState 访问器、
+//   pilot.onPvpInfo 连输 2 场即逃（E，系统默认 tuning.drivePvpFleeLossStreak）、pilot.onOwnMarch 手动接管检测（B，问题 7.2 二轮：记 manualPause 暂停位直至到手动目标/超 driveManualPauseMs 自动恢复，不再 driveAutoOff 自动取消勾选）与 steerState 访问器、
 //   低保系统默认闸（C1：shopType3ItemIds 行为 + #tick 前置闸/面板配置源码契约，同 plan-socket 范式；
 //   闸行为见 secret-realm-shop-floor.test.js）。
 // D1（pickHopTile teams>0 闸）与 A4（142 bossAreaDemoteMs）分别落在
@@ -262,66 +262,77 @@ test('E 关档不跟踪：drive.enabled=false 时连输也不置败退', () => {
   assert.equal(lostLogs(logs).length, 0);
 });
 
-test('B 手动接管：intent 命中=扩展自身（不调 driveAutoOff）；不命中=用户手动 → 清意图 + 自动取消勾选', () => {
+/** 带 secret 空壳（base 可控）+ 额外 env 的手动接管测试底座（debugState 需 secret）。 */
+function mkEngineTakeover(base, envOver, driveOver) {
+  const secret = new Proxy(
+    { getRoomBaseInfo: () => base },
+    { get: (t, k) => (k in t ? t[k] : () => null) },
+  );
+  return mkEngine(driveOver, Object.assign({ secret }, envOver));
+}
+
+test('B 手动接管：intent 命中=扩展自身（不暂停）；不命中=用户手动 → 清意图 + 记暂停位，不再取消勾选', () => {
   const calls = [];
   let offCalls = 0;
-  const h = mkEngine(null, {
-    marchIntentMatch: (x, y, ts) => {
-      calls.push({ x, y, ts });
-      return x === 169 && y === 193; // 只有这一笔是扩展自身发的
+  const h = mkEngineTakeover(
+    { startPoint: { x: 50, y: 50 }, pointType: 173, members: [] },
+    {
+      marchIntentMatch: (x, y, ts) => {
+        calls.push({ x, y, ts });
+        return x === 169 && y === 193; // 只有这一笔是扩展自身发的
+      },
+      driveAutoOff: () => {
+        offCalls++;
+        h.drive.enabled = false;
+      },
     },
-    // ≡ index.js buildEnv.driveAutoOff：置 driveEnabled=false（落盘持久化），cfg-off 闸自然停摆
-    driveAutoOff: () => {
-      offCalls++;
-      h.drive.enabled = false;
-    },
-  });
+  );
   assert.equal(h.eng.steerState(), null, '空闲无在途转向');
   h.eng.onOwnMarch({ data: { x: 169, y: 193 }, ts: 1000 });
   assert.equal(offCalls, 0, 'intent 命中不得误判手动');
   assert.deepEqual(calls[0], { x: 169, y: 193, ts: 1000 }, '坐标取整后连 ts 一起喂匹配器');
+  assert.equal(h.eng.debugState().phase.manualPauseLeftMs, 0, '自身发单不记暂停位');
   h.eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 2000 }); // 用户手发（1115 实录 20:26:55 形态）
-  assert.equal(offCalls, 1, '不匹配 = 手动接管 → 自动取消自动驾驶勾选');
-  assert.equal(h.drive.enabled, false, 'spy 落盘后 drive.enabled=false');
+  const ph = h.eng.debugState().phase;
+  assert.equal(offCalls, 0, '不再经 driveAutoOff 取消自动驾驶勾选');
+  assert.equal(h.drive.enabled, true, '手动接管只暂停，不关档');
+  assert.ok(ph.manualPauseLeftMs > 0, '记暂停位（driveManualPauseMs 窗）');
+  assert.equal(ph.manualPauseTo, '92,170', '暂停到手动目标');
   assert.equal(takeoverLogs(h.logs).length, 1);
   assert.equal(h.eng.steerState(), null, '接管清转向意图');
-  // 取消后再来的手动行军：cfg-off 闸直接 return，不重复调/不重复留痕（幂等）
-  h.eng.onOwnMarch({ data: { x: 50, y: 50 }, ts: 3000 });
-  assert.equal(offCalls, 1);
-  assert.equal(takeoverLogs(h.logs).length, 1);
+  // 暂停期内二次手动改道：暂停位刷新到新目标（坐标取整），仍不关档、再留痕一次
+  h.eng.onOwnMarch({ data: { x: 60.7, y: 70.2 }, ts: 3000 });
+  const ph2 = h.eng.debugState().phase;
+  assert.equal(ph2.manualPauseTo, '60,70', '暂停位刷新到新手动目标');
+  assert.equal(h.drive.enabled, true, '仍不关档');
+  assert.equal(takeoverLogs(h.logs).length, 2);
 });
 
-test('B 关档不判：drive.enabled=false 时手动行军是正常形态，不调 driveAutoOff', () => {
+test('B 关档不判：drive.enabled=false 时手动行军是正常形态，不记暂停位', () => {
   let offCalls = 0;
-  const { eng } = mkEngine(
-    { enabled: false },
+  const h = mkEngineTakeover(
+    { startPoint: { x: 50, y: 50 }, pointType: 173, members: [] },
     {
       driveAutoOff: () => {
         offCalls++;
       },
     },
+    { enabled: false },
   );
-  eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 1000 });
+  h.eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 1000 });
   assert.equal(offCalls, 0);
+  assert.equal(h.eng.debugState().phase.manualPauseLeftMs, 0, '关档不记暂停位');
+  assert.equal(takeoverLogs(h.logs).length, 0);
 });
 
-test('B 匹配器缺席兜底：env 无 marchIntentMatch 时任何 8521 都按手动处理（保守停手）', () => {
-  let offCalls = 0;
-  const { eng, logs } = mkEngine(null, {
-    marchIntentMatch: undefined,
-    driveAutoOff: () => {
-      offCalls++;
-    },
-  });
-  eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 1000 });
-  assert.equal(offCalls, 1, '匹配器缺席按手动调 driveAutoOff');
-  assert.equal(takeoverLogs(logs).length, 1);
-});
-
-test('B driveAutoOff 缺席静默降级：env 无该函数时接管只清意图留痕，不抛错', () => {
-  const { eng, logs } = mkEngine(null, { marchIntentMatch: undefined });
-  assert.doesNotThrow(() => eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 1000 }));
-  assert.equal(takeoverLogs(logs).length, 1);
+test('B 匹配器缺席兜底：env 无 marchIntentMatch 时任何 8521 都按手动处理（保守暂停）', () => {
+  const h = mkEngineTakeover(
+    { startPoint: { x: 50, y: 50 }, pointType: 173, members: [] },
+    { marchIntentMatch: undefined },
+  );
+  h.eng.onOwnMarch({ data: { x: 92, y: 170 }, ts: 1000 });
+  assert.equal(takeoverLogs(h.logs).length, 1, '匹配器缺席按手动留痕');
+  assert.equal(h.eng.debugState().phase.manualPauseTo, '92,170', '按手动目标记暂停位');
 });
 
 // ── C1：低保（type3 传奇百兽箱碎片自选箱）优先 ───────────────────────
@@ -545,14 +556,13 @@ test('警告验真 fail-safe：无快照/快照超龄 → 证据不足保守置�
   assert.equal(stale.eng.debugState().phase.threat, false, 'num=0 转移即消警');
 });
 
-test('迎敌档分域：pilot 按脚下点型读 drive.wildEngage/bossEngage（硬刚全点位不逃 / 避战仅营帐/普通平台安全），warn.js 已删', () => {
+test('迎敌档分域：pilot 按脚下点型读 drive.wildEngage/bossEngage（硬刚全点位不逃 / 避战唯商店 161 安全），warn.js 已删', () => {
   const src = readFileSync(path.join(featDir, 'pilot.js'), 'utf8');
   assert.ok(
     src.includes("const stand = bossHere ? engage !== 'evade' : engage === 'stand';"),
     'pilot 分域读迎敌档（BOSS 缺省硬刚/野外缺省避战）',
   );
-  const safeExpr =
-    'const safeHere = stand ? true : curPt === PAB_TENT || curPt === PAB_COMMON_PLANE;';
+  const safeExpr = 'const safeHere = stand ? true : curPt === PAB_SHOP;';
   assert.equal(src.split(safeExpr).length - 1, 2, '威胁块与 TO 到点 evade-first 两处同式');
   assert.ok(src.includes('quiet = !stand;'), '硬刚档照常干活含 BOSS 档；避战档让路');
   assert.ok(
@@ -568,15 +578,22 @@ test('迎敌档分域：pilot 按脚下点型读 drive.wildEngage/bossEngage（�
   assert.ok(idx.includes("driveBossEngage: 'stand'"), 'BOSS 缺省硬刚到底');
 });
 
-test('硬刚到底 stand 档：井位 173/捕获平台 172 也不逃（safeHere=stand?true 无点型限定）', () => {
+test('硬刚到底 stand 档：井位 173/捕获平台 172 也不逃；避战档唯商店 161 安全（safeHere + flee 不落野怪点）', () => {
   const src = readFileSync(path.join(featDir, 'pilot.js'), 'utf8');
-  // stand 分支 safeHere 恒 true：无任何 pt 守卫（域内全点位不逃，分域由 stand 变量本身承担）
-  assert.ok(
-    src.includes('stand ? true : curPt === PAB_TENT || curPt === PAB_COMMON_PLANE'),
-    'stand 全点位不逃同式（井位/捕获平台不再例外）',
+  // 用户拍板：全游戏唯一不会被揍的停泊点只有商店 161（营帐/普通平台都会被拉线）→ 避战档只认商店
+  assert.equal(
+    src.split('stand ? true : curPt === PAB_SHOP').length - 1,
+    2,
+    'stand 全点位不逃；避战档唯商店安全（两处同式）',
   );
   assert.ok(!/stand \? true : [^;]*isBossish/.test(src), 'stand 判定不得掺点型特判');
   assert.ok(!/stand \? true : [^;]*PAB_RESOURCE/.test(src), 'stand 判定不得掺井位特判');
+  assert.ok(!/stand \? true : [^;]*PAB_TENT/.test(src), '营帐/普通平台不再豁免（会被拉线）');
+  assert.equal(
+    src.split('noMonster: true,').length - 1,
+    1,
+    'evade 落点恒不落野怪点（只剩 #pickFleeTarget 一处）',
+  );
 });
 
 test('evade 落点闸：全 BOSS 点视口 → 不凭空造目标；真攻击转移落点=就近营帐（pickHopTile 同口径）', () => {

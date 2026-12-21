@@ -47,6 +47,55 @@ function toInt(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** 日志里单条邮件标题的最大展示长度（超出截断，防标题过长撑爆一行日志） */
+const TITLE_MAX_LEN = 24;
+
+/**
+ * 日志展示用邮件标题清洗：去换行/压缩空白，并剔除会破坏日志字段解析的分隔符（`;` / `|`）。
+ * @param {object} m 缓存邮件对象
+ * @returns {string} 取不到标题回空串
+ */
+function cleanMailTitle(m) {
+  var t = m && m.title != null ? String(m.title) : '';
+  t = t
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[;|]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (t.length > TITLE_MAX_LEN) t = t.slice(0, TITLE_MAX_LEN - 1) + '…';
+  return t;
+}
+
+/**
+ * 某展示分组当前缓存的邮件列表（纯读、零发包）。
+ * 优先 getGroupMails(g)（与 core/acl/mail.js 同源）；缺该方法时退回 getMailGroupList() 条目里的 mails 数组。
+ * @param {object} mm mailManager
+ * @param {number} g 展示分组值
+ * @returns {object[]}
+ */
+function groupMails(mm, g) {
+  if (typeof mm.getGroupMails === 'function') {
+    try {
+      var list = mm.getGroupMails(g);
+      if (Array.isArray(list)) return list;
+    } catch (e) {
+      /* 方法抛错时退回 getMailGroupList 路径 */
+    }
+  }
+  try {
+    var groups = mm.getMailGroupList();
+    if (Array.isArray(groups)) {
+      for (var i = 0; i < groups.length; i++) {
+        var it = groups[i];
+        if (toInt(it && it.showType) === g && it && Array.isArray(it.mails)) return it.mails;
+      }
+    }
+  } catch (e2) {
+    /* 缓存形态漂移：按无标题处理，调用方回退旧文案 */
+  }
+  return [];
+}
+
 /**
  * 邮件管理器（MailData.mailManager = NMailModel 实例）。由 SubpackMain 载入时挂上，
  * 早于它探测会拿不到——probe 成功才缓存，失败逐轮自愈重探。
@@ -203,6 +252,44 @@ export const mailBridge = {
   groups() {
     var mm = mailManager();
     return mm ? readGroups(mm) : [];
+  },
+
+  /**
+   * 某组待读邮件标题（纯读本地缓存，零发包）：优先未读（status===0），无未读时退回全组按 sendTime 倒序；
+   * 供「整组已读」日志点名读了哪些邮件。缓存未加载/无标题回 []（调用方回退不带标题的旧文案）。
+   * @param {number} group 展示分组值
+   * @param {number} [limit] 最多返回条数（缺省 5；超出由调用方按未读总数提示「等共 N 封」）
+   * @param {boolean} [unreadOnly] 真=只认未读邮件（938 明确有未读但缓存里找不到未读时回 []，不拿已读邮件凑数）
+   * @returns {string[]}
+   */
+  groupTitles(group, limit, unreadOnly) {
+    var g = toInt(group);
+    var mm = mailManager();
+    if (!mm || !(g > 0)) return [];
+    var list = groupMails(mm, g);
+    if (!list.length) return [];
+    var unread = [];
+    var rest = [];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      var title = cleanMailTitle(m);
+      if (!title) continue;
+      var row = { title: title, ts: Number(m.sendTime) || 0 };
+      if (m.status === 0 || m.status === '0') unread.push(row);
+      else rest.push(row);
+    }
+    var pick = unread;
+    if (!pick.length) {
+      if (unreadOnly) return [];
+      pick = rest;
+    }
+    pick.sort(function (a, b) {
+      return b.ts - a.ts;
+    });
+    var cap = Number(limit) > 0 ? Math.floor(Number(limit)) : 5;
+    var out = [];
+    for (var j = 0; j < pick.length && out.length < cap; j++) out.push(pick[j].title);
+    return out;
   },
 
   /**

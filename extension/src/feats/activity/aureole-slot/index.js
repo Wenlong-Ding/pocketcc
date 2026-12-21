@@ -67,7 +67,7 @@
  *     其余按与 type_para1 对称推定，世界列表 resp 字段名沿用摇摇机形态。兜底：该路所有拒绝一律 rejectText 打日志
  *     + 复合键当日拉黑、不重试；实录到位后收敛只碰 constants.js 的 SLOT_FAMILIES 一行（注册表 usages 已登记）。
  *
- * 当日次数口径（定稿）：面板单行「今日 N 次」，分子优先读服务器权威 **extra.buildDrawNumToday**
+ * 当日次数口径（定稿）：面板单行「N 次」，分子优先读服务器权威 **extra.buildDrawNumToday**
  *   （含手动抽取，实录抽前 0 → 抽后 1），两套皮同期开启时各读各自活动的 extra 求和；该字段读不到时
  *   回落本地日账（core/daily-stats，按 showUiType 分键）兜冷启动窗口；两者皆无显示 '—'，不拿 0 冒充进度。
  *   无分母形态经 dailyText 产出（同假面舞会/每日补给口径）。

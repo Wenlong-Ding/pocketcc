@@ -8,7 +8,7 @@
 
 **管什么**：
 
-- **descriptor 聚合**：功能 descriptor 单一真相在各 feat 的 `reactor.register`（经 `reactor.list()` 收集）；不经 reactor 的 internal 特例（reconnect/keepAlive/netLog/eventLog）留在 `INTERNAL_FEATURES`。
+- **descriptor 聚合**：功能 descriptor 单一真相在各 feat 的 `reactor.register`（经 `reactor.list()` 收集）；不经 reactor 的 internal 特例（reconnect/keepAlive/dashcam）留在 `INTERNAL_FEATURES`。
 - **配置读盘合并**：`loadAllConfigs()` 逐功能读盘、按默认值合并、执行版本迁移，填充 `configs[id]`（identity 稳定，session hook/面板实时读它）。
 - **配置版本化（本轮新增）**：`version` 落盘写 `_v`；`saved._v < version` 且有 `migrate` 钩子时逐版迁移；`strictConfig` 读盘剔除未声明的历史残留键。
 - **落盘视图**：`persistable(f,c)` 决定写什么——detail-hidden 功能只存开关态，其余全量存并补写 `_v`。
@@ -30,16 +30,25 @@
 ## 3. API 契约
 
 ```js
-import { configs, loadAllConfigs, saveFeature, saveGroup, startFeatures, applyFeature, features, findFeature } from '../../core/registry.js';
+import {
+  configs,
+  loadAllConfigs,
+  saveFeature,
+  saveGroup,
+  startFeatures,
+  applyFeature,
+  features,
+  findFeature,
+} from '../../core/registry.js';
 
-features();                 // reactor.list() + INTERNAL_FEATURES + GROUPS 的合集
-findFeature(id);            // 按 id 查 descriptor
-configs;                    // id -> 合并后运行时配置对象（identity 稳定，实时读）
-await loadAllConfigs({preLogin});  // 读盘→合并→版本迁移，填充 configs；UID 未设走降级默认
-saveFeature(f);             // 落盘单功能（经 persistable 视图，非 hidden 补写 _v）
-saveGroup(id);              // 落盘菜单组闸门配置
-startFeatures();            // 底座 install 后遍历 applyFeature 点火（reactor 只推启用；internal 走 apply 回调）
-applyFeature(f);            // 唯一 dispatch：internal 走 apply 回调，其余无条件推 reactor.setConfig（enabled:false 也推，面板关开关靠它 pause）
+features(); // reactor.list() + INTERNAL_FEATURES + GROUPS 的合集
+findFeature(id); // 按 id 查 descriptor
+configs; // id -> 合并后运行时配置对象（identity 稳定，实时读）
+await loadAllConfigs({ preLogin }); // 读盘→合并→版本迁移，填充 configs；UID 未设走降级默认
+saveFeature(f); // 落盘单功能（经 persistable 视图，非 hidden 补写 _v）
+saveGroup(id); // 落盘菜单组闸门配置
+startFeatures(); // 底座 install 后遍历 applyFeature 点火（reactor 只推启用；internal 走 apply 回调）
+applyFeature(f); // 唯一 dispatch：internal 走 apply 回调，其余无条件推 reactor.setConfig（enabled:false 也推，面板关开关靠它 pause）
 await migrateLegacyKeys(uid); // 首个 UID 时旧无前缀全局键一次性迁入命名空间
 ```
 
@@ -84,6 +93,8 @@ reloadForPlayer() → loadAllConfigs → 遍历 applyFeature 全量重推（含�
 
 ## 8. 变更记录
 
+- **2026-12-20（行为日志 × 系统日志解耦）**：`dashcam` descriptor 的 `enabled` 仍为系统日志实时上报开关（日志上送 + 报文录制），`minLvl` 仅作用于系统日志；面板「系统设置 → 运行日志」卡系统日志区管理等级/实时上报/端口，行为日志区提供手动清空。行为日志（`core/behavior-log.js`）不再依赖 `configs.dashcam` 或系统日志等级，独立经 `storage.slot` 分块落盘；注册表不再门控 `Ctrl+L`/「唤出」，运行日志浮窗恒可用；无本机 dashcam 宿主仅禁用实时上报/端口并阻止采集启动（`applyFeature` 停止采集器）。用例见 `tests/core/behavior-log.test.js`、`tests/core/ui/panel-open-gating.test.js`。
+- **2026-12-20（dashcam 日志等级与浮窗）**：internal 功能 `dashcam` 配置升到 `version: 4`，默认值改为 `{enabled:false, port:7391, flushSec:5, minLvl:'debug'}`，`migrate` 对 `from < 4` 且旧默认 `minLvl:'info'` 的存档迁移为 `'debug'`，显式选择 `warn`/`error`（以及已是 v4 的显式 `info`）保持不动。面板「系统设置 → 运行日志」卡与 `Ctrl+L` 独立浮窗读写同一 `configs.dashcam.minLvl`；日志等级单一真相在 `core/log-level.js`（`LOG_LEVELS`/`LOG_LEVEL_LABELS`/`normalizeLogLevel`/`logLevelAllows`），`log-collect` 采集过滤、本地浮窗展示与面板下拉共用。`minLvl` 之外 `enabled` 语义为「实时上报」开关，同时门控桌面/Android 的运行日志「唤出」与 `Ctrl+L` 浮窗入口（未启用时按钮置灰并附快捷键说明、快捷键不响应且不消费事件，取消勾选由面板 `panelClose` 关闭已开浮窗）；无本机 dashcam 的宿主（iOS Orion 等）经 `core/host.js` 的 `runLogOverlayAvailable(cfg)` 保留只读入口。浮窗仅展示日志，日志等级在运行日志卡操作；运行日志不提供自动导出、手动导出与清空（导出/清空整条链路与 `downloads` 权限已移除）。用例见 `tests/core/log-level.test.js` 与 `tests/core/ui/panel-open-gating.test.js`。
 - **2026-11-14（P4 dispatch 收一份，架构审查候选 3）**：三份 internal-vs-reactor 分叉（applyFeature / startFeatures / reloadForPlayer 内联复制 setConfig）收进 `applyFeature` 单一路径——start/reload 只遍历调用，internal 是 descriptor 的一种（有 apply 调之、无 apply 内联 no-op）而非各调用方的分叉条件。保留两处语义差异：启动只推启用（策略过滤上移 startFeatures）、补载全量重推含未启用以纠偏。零行为变化；编排契约单测 tests/core/registry.test.js（5 例：启动顺序与策略/热更单 feat/internal apply/降级补载纠偏/toModuleCfg 缺声明降级，假 storage bridge 驱动读盘）。
 
 - **2026-10-31（架构审视轮）**：新增配置字段演化契约 `version/migrate/strictConfig` + `knownConfigKeys` 辅助；`loadAllConfigs` 非 hidden 分支改为版本感知读盘（`_v` 落后触发 migrate、strictConfig 剔除残留键），`persistable` 落盘补写 `_v`。采用保守策略：三字段均缺省不改变既有 39 feat 行为，pruning 显式 opt-in。头部注释补契约说明。

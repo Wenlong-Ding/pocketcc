@@ -86,7 +86,7 @@
 
 ### 安卓手机端
 
-1. [下载 APK](https://pocketcc.oss-cn-beijing.aliyuncs.com/mobile/android/snapshot/pocketcc-1.0.1-f718aa9f.apk.bin)，把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
+1. [下载 APK](https://pocketcc.oss-cn-beijing.aliyuncs.com/mobile/android/snapshot/pocketcc-1.0.1-4b715f6d.apk.bin)，把后缀改成 `.apk`（OSS 不允许直接分发 `.apk`，内容就是安装包）；
 2. 安装时按系统提示允许当前来源「安装未知应用」；
 3. 打开应用登录游戏，主城就绪后右下角出现浮动图标。
 
@@ -97,7 +97,7 @@
 
 ### Chrome / Edge 扩展
 
-1. [下载安装包](https://pocketcc.oss-cn-beijing.aliyuncs.com/extension/snapshot/pocketcc-extension-1.0.1-411ed7c2.zip)并解压，得到 `pocketcc-extension/` 目录；
+1. [下载安装包](https://pocketcc.oss-cn-beijing.aliyuncs.com/extension/snapshot/pocketcc-extension-1.0.1-e62ac022.zip)并解压，得到 `pocketcc-extension/` 目录；
 2. 地址栏进入 `edge://extensions`（或 `chrome://extensions`），打开「开发人员模式」，点「加载解压缩的扩展」，选择**解压出来的 `pocketcc-extension/` 目录**（误选压缩包外层目录会报清单缺失）；
 3. 打开游戏页登录，主城就绪后右下角出现浮动图标。
 
@@ -109,12 +109,14 @@
 
 想从源码自行编译的读者（面向贡献者与审计者）：请转 [extension/README.md · 构建与安装](./extension/README.md#构建与安装) 与 [mobile/README.md](./mobile/README.md)。
 
-**可选：启用报文录制**（仅在你需要自行逆向或核对协议时）：
+**可选：启用运行日志「实时上报」（报文录制 + 系统日志上送）**（仅在你需要自行逆向或核对协议时）：
 
 ```bash
 cd dashcam
-npm start        # 监听 http://127.0.0.1:7391，面板「系统设置」里打开开关即可
+npm start        # 启动接收服务（Rust/Tauri 工程的无界面 CLI），监听 http://127.0.0.1:7391
 ```
+
+也可使用 dashcam 的绿色包直接运行桌面托盘程序（Windows/Linux/macOS），无需安装 Rust 或 Node.js，详见 [dashcam/README.md](./dashcam/README.md)。
 
 ### 本地质量闸门（贡献者）
 
@@ -131,16 +133,16 @@ npm run ci:report   # 查看最近一次报告
 
 ## 功能一览
 
-面板是游戏页右下角的浮动图标（可拖拽），Shadow DOM 左右两栏：左侧类别 TAB，右侧功能卡片，改动即存档生效。**所有玩法功能默认关闭**——未经你启用，扩展不会替你向游戏发送任何请求；只有会话层的「自动重连」与「后台保活」默认开启。层级定义在 [extension/src/core/menu.js](./extension/src/core/menu.js)，六个类别与实际面板 1:1：
+面板是游戏页右下角的浮动图标（可拖拽），桌面端点开为固定尺寸窗口式面板（桌面端右键页面任意处也可呼出，默认居中显示，可按住标题栏拖动且自动钳制在视口内，切功能项后位置/尺寸不变）：Shadow DOM 两栏 —— 左侧可展开两级树（一级类别 → 二级功能项，带各类别「已启用/总数」小计与启用状态灯），右侧为当前功能项的设置布局（组子项为勾选网格，桌面两列/窄屏单列），改动即存档生效；**手机端（安卓 App / 触屏 / 窄视口）保持旧版自动高度 + 顶部横滑 TAB + 分区卡片样式，标题栏同样可按住拖动并钳制在视口内**；标题栏可切**深色 / 浅色 / 跟随系统**三种主题（按设备记忆）。**所有玩法功能默认关闭**——未经你启用，扩展不会替你向游戏发送任何请求；只有会话层的「自动重连」与「后台保活」默认开启。层级定义在 [extension/src/core/menu.js](./extension/src/core/menu.js)，六个类别与实际面板 1:1：
 
 | 类别         | 功能                                                                                                                                                                                                                         |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **玩家设置** | 每日补给 · 广告领钻石 · 自动收取金币 · 军火库生产 · 秘密武器空投 · 一键领取 · 每日特惠 · 生日祝福 · 机械制药 · 玩家点赞 · 战争之源 · 卡车争夺 · 自动下田 · 自动打野 · 惧星集结 · 雷达任务 · 次元矿洞 · 异能兽培育 · 城市技能 |
+| **玩家设置** | 每日补给 · 至尊月卡 · 广告奖励领取 · 悬赏任务领取 · 自动收取金币 · 秘密武器空投 · 一键领取 · 每日特惠 · 特惠礼包 · 购物车清空 · 军级宝箱 · 免费套装金币 · 生日祝福 · 英雄招募 · 邮件自动已读 · 沙盘演习 · 军火库生产 · 机械制药 · 玩家点赞 · 战争之源 · 卡车争夺 · 自动下田 · 自动打野 · 惧星集结 · 雷达任务 · 次元矿洞 · 异能兽培育 · 城市技能 |
 | **联盟设置** | 联盟帮助 · 联盟礼物 · 联盟科技 · 联盟守卫 · 联盟保卫战 · 联盟集结 · 联盟机甲 · 遗迹奖励                                                                                                                                      |
-| **活动设置** | 海上夺宝 · 重装母舰 · 领域寻宝 · 假面舞会 · 泰坦祝福 · 花车空投 · 占领发射井 · 异能秘境 · 夺宝奇兵                                                                                                                            |
-| **CQ26印石** | 战区宝藏 · 遗失之箱 · 能量补充车队 · 急速解冻 · 雪原列车 · 霜之密所抢购 · 荒芜冰原矿区 · 猛犸突袭 · 冰原巨熊 · 保卫能量 · 巨兽盛宴（活动未开启时整个 TAB 不可点）                                                            |
-| **战斗设置** | 快捷战斗（`Shift+1-8` 三连） · 奉旨出征 · 自动防御 · 快速修理                                                                                                                                                                |
-| **系统设置** | 聊天窗口 · 全局地图 · 镜头跳转 · 自动重连 · 后台保活 · 网络日志 · 事件日志 · 报文录制 · 日志上送 · 快捷键一览                                                                                                                |
+| **活动设置** | 海上夺宝 · 重装母舰 · 领域寻宝 · 假面舞会 · 超值活动领取 · 红包自动领取 · 摇摇机 · 城市庆典宝箱 · 惊喜折扣砍价 · 泰坦祝福 · 花车空投 · 占领发射井 · 异能秘境 · 夺宝奇兵                                                                       |
+| **CQ26印石** | 战区宝藏 · 遗失之箱 · 能量补充车队 · 急速解冻 · 雪原列车 · 霜之密所抢购 · 荒芜冰原矿区 · 猛犸突袭 · 冰原巨熊 · 保卫能量 · 巨兽盛宴（活动未开启时整个类别不可点）                                                            |
+| **战斗设置** | 快捷战斗（`Shift+1-8` 三连） · 奉旨出征 · 自动防御 · 快速修理 · 战备坞                                                                                                                                                        |
+| **系统设置** | 聊天窗口 · 全局地图 · 镜头跳转 · 运行日志 · 自动重连 · 定时刷新 · 后台保活 · 快捷键一览                                                                                                                                      |
 
 Android 手机端运行同一套面板与玩法；额外的原生入口只有长按菜单：凭证导入导出、清除登录、导出排障记录、检查更新。
 
@@ -150,18 +152,18 @@ Android 手机端运行同一套面板与玩法；额外的原生入口只有长
 
 ## 工程构成
 
-仓库并列四个**相互独立**的工程，各有自己的 `package.json`，互不参与对方的构建：
+仓库并列四个**相互独立**的工程，各有自己的工程清单（`dashcam/` 另有 Rust `Cargo.toml` workspace），互不参与对方的构建：
 
-| 工程                         | 类型                     | 说明                                                                                                                         | 文档                                         |
-| ---------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| [`extension/`](./extension/) | Chrome MV3 扩展          | 发给玩家的那一份：注入游戏页 MAIN world 的自动化辅助主体——会话恢复、日常/活动/战斗自动化、地图与聊天浮层、报文录制           | [extension/README.md](./extension/README.md) |
-| [`dashcam/`](./dashcam/)     | Node.js HTTP 服务        | 本地接收端：把扩展上送的 NDJSON 报文与引擎日志按会话/日期落盘，附只读分析 CLI，供逆向回放                                    | [dashcam/README.md](./dashcam/README.md)     |
-| [`warroom/`](./warroom/)     | Node.js CLI + 静态工作台 | 战报复盘系统：按战报 ID 从游戏自己的报告 OSS 永久缓存原文，解码入库（SQLite），渲染成单文件、零 JavaScript 的战报工作台 HTML | [warroom/README.md](./warroom/README.md)     |
-| [`mobile/`](./mobile/)       | Android 手机端宿主       | 把扩展的壳与远程体注入 WebView 游戏页，附 `bridge-mobile.js` 协议 shim、前台保活与 APK 自更新，发布快照 APK                  | [mobile/README.md](./mobile/README.md)       |
+| 工程                         | 类型                          | 说明                                                                                                                         | 文档                                         |
+| ---------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| [`extension/`](./extension/) | Chrome MV3 扩展               | 发给玩家的那一份：注入游戏页 MAIN world 的自动化辅助主体——会话恢复、日常/活动/战斗自动化、地图与聊天浮层、报文录制           | [extension/README.md](./extension/README.md) |
+| [`dashcam/`](./dashcam/)     | Rust/Tauri 2 托盘 + CLI       | 本地接收端：把扩展上送的 NDJSON 报文与引擎日志按会话/日期落盘，支持配置文件、桌面托盘、绿色包与 OSS 自更新；附 Node.js 离线分析/维护脚本，供逆向回放 | [dashcam/README.md](./dashcam/README.md)     |
+| [`warroom/`](./warroom/)     | Node.js CLI + 静态工作台      | 战报复盘系统：按战报 ID 从游戏自己的报告 OSS 永久缓存原文，解码入库（SQLite），渲染成单文件、零 JavaScript 的战报工作台 HTML | [warroom/README.md](./warroom/README.md)     |
+| [`mobile/`](./mobile/)       | Android 手机端宿主            | 把扩展的壳与远程体注入 WebView 游戏页，附 `bridge-mobile.js` 协议 shim、前台保活与 APK 自更新，发布快照 APK                  | [mobile/README.md](./mobile/README.md)       |
 
-对外分发的是 `extension/`（浏览器扩展）与 `mobile/`（Android 手机端）；`dashcam/` 与 `warroom/` 是逆向与分析侧的两件工具，不打包进任何发布件，也不参与根 `esbuild` 构建。
+对外分发的玩家侧是 `extension/`（浏览器扩展）与 `mobile/`（Android 手机端）；`dashcam/` 是逆向与分析侧的接收工具，另以独立绿色包（桌面托盘 + CLI，自更新位于 OSS `/dashcam`）分发，不并入扩展/移动端发布件；`dashcam/` 与 `warroom/` 均不参与根 `esbuild` 构建。
 
-扩展与 dashcam 之间只有单向的数据链路——扩展采集，dashcam 落盘——且链路上的两个开关默认均为关闭：
+扩展与 dashcam 之间只有单向的数据链路——扩展采集，dashcam 落盘——且链路上的采集开关默认关闭：
 
 ```
 游戏页 MAIN world                        扩展自有进程                    本地服务
@@ -169,7 +171,7 @@ core/net-collect.js ──postMessage──▶ bridge.js ──runtime──▶ 
    (缓冲 NDJSON)                      (ISOLATED)             (service worker, 绕页面 CSP)     (按会话落盘 .ndjson)
 ```
 
-只要不开启「报文录制」与「日志上送」，`dashcam/` 便无需运行，扩展可独立使用。`warroom/` 与扩展之间没有链路：它读的是游戏在战斗结算后自行上传的报告正文，输入只有一个战报 ID——而游戏侧的报告链接限时有效，所以本工程的第一要务是「抓到即永久留档」。
+只要不开启「运行日志」卡头的「实时上报」开关，`dashcam/` 便无需运行，扩展可独立使用。`warroom/` 与扩展之间没有链路：它读的是游戏在战斗结算后自行上传的报告正文，输入只有一个战报 ID——而游戏侧的报告链接限时有效，所以本工程的第一要务是「抓到即永久留档」。
 
 跑起 warroom（Node ≥ 18，唯一三方依赖是原生模块 `better-sqlite3`）：
 
@@ -181,7 +183,20 @@ node cli.js fetch 4878890640079697925     # 下载原文并永久留档（幂等
 node cli.js parse && node cli.js html     # 解码入库 → 渲染 analysis/<id>.html，双击即开
 ```
 
-四者的依赖面，审计时值得先知道：`extension/` 运行期零第三方依赖，只在构建期使用 esbuild；`dashcam/` 纯 `node:http`，同样零依赖；`mobile/` 运行期零第三方依赖（宿主只有 androidx），构建期用 esbuild 打协议 shim；`warroom/` 是全仓库唯一引入三方依赖的工程——`better-sqlite3`（含原生二进制）。根 `package.json` 的 `devDependencies` 只服务构建、检查与测试，不进入任何产物。
+四者的依赖面，审计时值得先知道：`extension/` 运行期零第三方依赖，只在构建期使用 esbuild；`dashcam/` 接收端是 Rust workspace（依赖锁定在 `dashcam/Cargo.lock`，桌面托盘使用系统 WebView，`pocketcc-dashcam-cli` 无 GUI 依赖），离线分析与维护脚本仍只用 Node 内置模块、零三方依赖；`mobile/` 运行期零第三方依赖（宿主只有 androidx），构建期用 esbuild 打协议 shim；`warroom/` 是唯一引入 Node 原生模块依赖的工程——`better-sqlite3`（含原生二进制）。根 `package.json` 的 `devDependencies` 只服务构建、检查与测试，不进入任何产物。
+
+### 发布打包
+
+三个可发布模块统一在**仓库根目录**使用 `npm run pack:<模块> -- --channel=<snapshot|release>`；mobile 模块按平台区分入口，写作 `npm run pack:mobile:<平台>`（当前为 `pack:mobile:android`，未来扩展 `ios`、`harmony` 等）；dashcam 按执行方式区分 `pack:dashcam:local`（本机）与 `pack:dashcam:github`（经 `gh` 触发 GitHub Actions 并下载产物）。缺省 `snapshot`，正式发版必须显式 `--channel=release`。所有 `pack` 命令都**不上传 OSS**；除 `pack:dashcam:github` 会经 GitHub API 触发远程构建外，其余只产出本地待上传/分发件；`dev` 调试构建不走统一入口。
+
+| 模块                     | 命令                                                      | 产物与说明                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 浏览器扩展               | `npm run pack:extension -- --channel=snapshot`            | `extension/out/<通道>/`：远程体 + `latest.json` + 壳 zip + `shell.json`；加 `--no-shell` 只出远程体与清单，加 `--shell-only` 只出壳目录（免密钥）                                       |
+| mobile / Android         | `npm run pack:mobile:android -- --channel=snapshot`       | `mobile/out/android/<通道>/`：`pocketcc.apk` 与 `oss/`（发布件 + `apk.json`）；透传 `--notes`/`--variant`/`--gradle`/`--offline`                                                       |
+| dashcam / 本机           | `npm run pack:dashcam:local -- --channel=snapshot`        | `dashcam/out/<通道>/<target>/`：本机当前 target 的绿色包与 `oss/` 待上传件                                                                                                             |
+| dashcam / GitHub Actions | `npm run pack:dashcam:github -- --channel=snapshot --targets=all` | 经 `gh` 触发 `.github/workflows/dashcam-build.yml`，等待并下载各 target 产物到 `dashcam/out/<通道>/<target>/`；`--print-matrix` 仅预览矩阵，`--dry-run` 打印命令，`--no-wait` 只触发 |
+
+各模块的调试命令保持原样：`npm run build`（扩展）、`cd mobile && npm run apk:dev`（手机端调试 APK）。
 
 ## 仓库布局
 
@@ -189,7 +204,7 @@ node cli.js parse && node cli.js html     # 解码入库 → 渲染 analysis/<id
 pocketcc/
 ├─ extension/            Chrome MV3 扩展工程：薄壳（本地）+ 远程体（OSS 分发），详见 extension/README.md
 │  └─ docs/              核心模块设计文档 + adr/ 架构决策记录
-├─ dashcam/              报文/日志接收服务 + 离线分析 CLI，详见 dashcam/README.md
+├─ dashcam/              报文/日志接收端（Rust/Tauri 托盘 + 无界面 CLI）+ Node.js 离线分析脚本，详见 dashcam/README.md
 ├─ warroom/              战报下载·解码·复盘工作台（SQLite + 单文件 HTML），详见 warroom/README.md
 ├─ mobile/               Android 手机端宿主：扩展壳/远程体注入、bridge 协议 shim、前台保活与 APK 自更新，详见 mobile/README.md
 ├─ scripts/              构建发版、架构守卫、协议注册表抽取、录制对拍内核
@@ -205,9 +220,9 @@ pocketcc/
 这是一个逆向驱动的项目，所以「如何参与」与普通开源略有不同：
 
 - **想加功能**：前提是先掌握那个玩法的真实协议。仓库的工作方式是：用 `dashcam` 录制真人报文 → 对照报文与游戏源码确定判据 → 编写 feat → `npm run verify:<feat>` 以录制回放对拍核验写动作。缺一段录制，就得先等那场活动开启——这也是项目节奏偏慢的原因（见[它不是什么](#它不是什么)）。
-- **想一起做逆向或复盘**：报文侧是 `dashcam/`——录制、落盘、六个只读分析子命令（`index`/`series`/`shape`/`slice`/`push`/`log`）；战报侧是 `warroom/`——按 ID 永久留档原文、解码入库、渲染成可双击打开的工作台 HTML。两个工程的判据与建模口径各自成文，动手前请先读它们的 README。
+- **想一起做逆向或复盘**：报文侧是 `dashcam/`——录制、落盘、七个只读分析子命令（`sessions`/`index`/`series`/`shape`/`slice`/`push`/`log`）；战报侧是 `warroom/`——按 ID 永久留档原文、解码入库、渲染成可双击打开的工作台 HTML。两个工程的判据与建模口径各自成文，动手前请先读它们的 README。
 - **想改代码**：从 [extension/README.md · 架构](./extension/README.md#架构) 与 [extension/docs/](./extension/docs/) 读起。架构红线（壳不得 import `feats/**`）由 `npm run arch` 守住，请勿绕过。
-- **只想反馈问题**：提 issue 时请附上现象、大致时间点与能否复现。若你常开「日志上送」，引擎的决策日志会落在 `dashcam/store/log/<uid>/`，那份记录远比一张截图有用。
+- **只想反馈问题**：提 issue 时请附上现象、大致时间点与能否复现。若你常开「运行日志」的实时上报，引擎的决策日志会落在 dashcam 数据目录的 `store/log/<uid>/`（可用 `pocketcc-dashcam-cli config show` 查看实际目录；源码 `DASHCAM_OUT=store npm start` 时为 `dashcam/store/log/<uid>/`），那份记录远比一张截图有用。
 - 提交 PR 前请跑一遍 `npm run format:check && npm run lint && npm test && npm run arch`——这四条是本仓库的门禁。
 
 ## 许可

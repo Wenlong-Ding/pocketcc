@@ -28,7 +28,7 @@
 | [core/storage.md](core/storage.md)             | `src/core/storage.js`       | UID 隔离存储抽象：双 blob + slot + raw 通道 + 每 blob 串行队列 + 上下文失效降级             |
 | [core/ui.md](core/ui.md)                       | `src/core/acl/ui.js`        | 原生 UI 开关/回退：OpenUI/CloseUI 主路 + 组件 `close()` 逐层回退兜底（Esc 关窗/回退）       |
 
-> 跨模块 UI 约定：[ui-width.md](ui-width.md) —— 面板窄屏宽度契约（320/360 基准、比例定宽、`npm run ui-audit`）。
+> 跨模块 UI 约定：[ui-width.md](ui-width.md) —— 面板窄屏宽度契约（320/360 基准、比例定宽、`npm run ui-audit`）；[daily-status.md](daily-status.md) —— 展开面板状态区规范（顶部状态块每项独立一行、无「状态/设置」小标题、今日数据日界清零持久化、未读回 `—`/0 照写、PC 与 320/360 宽度预算）。
 
 （规划中：core/player.md——后续同类 API 改动时补。）
 
@@ -40,7 +40,7 @@
 > [`feat-战区宝藏.md`](feat-战区宝藏.md)（`src/feats/cq26/excav/index.js`，含「为什么不嗅探地图地块 / 不用 EventCenter」的通道选型取舍）、
 > [`feat-霜之密所抢购.md`](feat-霜之密所抢购.md)（`src/feats/cq26/shop/index.js`，含「为何 burst 必须 `gate:false` 裸发 + 本地镜像收敛」「push 与 status 1→2 同秒 ⇒ 无可提前量」的取舍）、
 > [`feat-机械制药.md`](feat-机械制药.md)（`src/feats/player/potion-craft/index.js`，制药 lane 单飞排产）、
-> [`feat-快速修理.md`](feat-快速修理.md)（引擎 `src/core/repair/` + feat `src/feats/player/quick-repair/index.js`，英雄免费快速修理 + 医院加速，含「只开免费线」灰度用法）、
+> [`feat-快速修理.md`](feat-快速修理.md)（引擎 `src/core/repair/` + feat `src/feats/battle/quick-repair/index.js`，英雄免费快速修理 + 医院加速，含「只开免费线」灰度用法）、
 > [`feat-采集编队解锁.md`](feat-采集编队解锁.md)（`src/feats/player/gather-preset/`，军10 门控的客户端旁路 + 保存本地托管，含服务端「等级不足」实测与数据边界告知）、
 > [`feat-war-dock-mecha.md`](feat-war-dock-mecha.md)（`src/feats/battle/war-dock/mecha/`，世界地图内联**战备坞**的机甲部分：圆环表达维修剩余/出征血量，四手段维修确认气泡，三带吸附拖拽（贴边/居中跟随视口）+ 出征机甲点击定位（flyMarch 失败退回 flyTo 目标点）+ 无双额外机甲口径，含未实证项清单）、
 > [`feat-war-dock.md`](feat-war-dock.md)（**战备坞唯一权威文档，以 2026-12-16 代码为准**：产品定位与边界、六类槽功能地图、目录与数据流架构、槽位/分组数据模型与迁移、容器交互标准、槽内容契约、只算不发/单槽单飞/硬闸/对账的动作标准，以及新增槽类型的十二步加槽规范；配套 Skill `war-dock-slot-authoring`）、

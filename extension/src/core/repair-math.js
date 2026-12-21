@@ -2,7 +2,7 @@
  * core/repair-math.js —— 修理成本 / 免费额度 / 加速折算的纯算术底座（无游戏态访问、无副作用）。
  *
  * 定位：收口 quickRepair 与战备坞（补员计划）共用的纯判据。此前只存在于
- * feats/player/quick-repair/model/{cost,quota}.js，战备坞做补员试算时若各抄一份，
+ * feats/battle/quick-repair/model/{cost,quota}.js，战备坞做补员试算时若各抄一份，
  * 免费额度口径与钻石价目必然漂移，故下沉 core 单一真相。
  *
  * 口径（钻石价目全部对齐源码 GameTimeTools.getCDGold，见下方 hospitalGoldCost）：
@@ -269,27 +269,6 @@ export function pickSpeedItem(items, leftSec) {
         waste: waste,
       };
     }
-  }
-  return best;
-}
-
-/**
- * 道具池单类型最大可覆盖秒数（取各候选 min(持有量, 单次上限) × 单枚秒数的最大值）。
- * @param {Array<{secPerUse:number, amount:number, useMax?:number}>} items 候选道具池
- * @returns {number} 0=池不可用
- */
-export function speedItemCoverSec(items) {
-  const list = Array.isArray(items) ? items : [];
-  let best = 0;
-  for (let i = 0; i < list.length; i++) {
-    const it = list[i];
-    if (!it) continue;
-    const spu = Number(it.secPerUse);
-    const held = Math.floor(Number(it.amount)) || 0;
-    if (!(spu > 0) || !(held > 0)) continue;
-    const cap = Number(it.useMax);
-    const n = cap > 0 ? Math.min(held, Math.floor(cap)) : held;
-    if (n * spu > best) best = n * spu;
   }
   return best;
 }

@@ -39,6 +39,8 @@ const {
   beastStageWant,
   pickShop,
   pickHopTile,
+  pickWeakTileNearBoss,
+  pickNearBossNeedQuery,
 } = mod;
 
 const PAB_RESOURCE = 173;
@@ -575,12 +577,46 @@ test('pickHopTile 跳板档（有 goal）：单跳窗内挑最能逼近 goal 者
   assert.equal(none, null);
 });
 
-test('pickHopTile 跳板档：不施驻军>1 约束（仅作位移跳板，非抢占落点）', () => {
+test('pickHopTile 跳板档：敌驻军点(teams>0)同样排除（问题 6.3 杜绝主动跳上敌占点）；全空点才可作跳板', () => {
   const cur = { x: 100, y: 100 };
   const goal = { x: 200, y: 100 };
   const tiles = [{ k: '120,100', x: 120, y: 100, pt: 173, state: 0, teams: 3 }];
-  const got = pickHopTile(tiles, { cur, curKey: '100,100', goal, hopMaxD: 30 });
-  assert.deepEqual({ x: got.x, y: got.y }, { x: 120, y: 100 });
+  assert.equal(
+    pickHopTile(tiles, { cur, curKey: '100,100', goal, hopMaxD: 30 }),
+    null,
+    '敌占点即使是最逼近 goal 的跳板也不得选',
+  );
+  const free = tiles.concat([{ k: '130,100', x: 130, y: 100, pt: 173, state: 0, teams: 0 }]);
+  const got = pickHopTile(free, { cur, curKey: '100,100', goal, hopMaxD: 40 });
+  assert.deepEqual({ x: got.x, y: got.y }, { x: 130, y: 100 }, '跳过敌占点选全空跳板');
+});
+
+test('pickHopTile：已有在途指向的点不选（marches state=1 同口径；marchPolicy=1 跟队除外）', () => {
+  const cur = { x: 100, y: 100 };
+  const tiles = [
+    { k: '110,100', x: 110, y: 100, pt: 173, state: 0, teams: 0 },
+    { k: '120,100', x: 120, y: 100, pt: 173, state: 0, teams: 0 },
+  ];
+  const marches = [{ tx: 110, ty: 100, state: 1 }];
+  const got = pickHopTile(tiles, { cur, curKey: '100,100', marches });
+  assert.deepEqual({ x: got.x, y: got.y }, { x: 120, y: 100 }, '在途指向的最近点被跳过');
+  const arrived = pickHopTile(tiles, {
+    cur,
+    curKey: '100,100',
+    marches: [{ tx: 110, ty: 100, state: 2 }],
+  });
+  assert.deepEqual({ x: arrived.x, y: arrived.y }, { x: 110, y: 100 }, '已到达(state!=1)不拦');
+  const follow = pickHopTile(tiles, {
+    cur,
+    curKey: '100,100',
+    marches,
+    marchPolicy: 1,
+  });
+  assert.deepEqual(
+    { x: follow.x, y: follow.y },
+    { x: 110, y: 100 },
+    '跟队派(marchPolicy=1)不看在途',
+  );
 });
 
 test('pickHopTile 跳板档：必须严格前进——无任何点比当前更逼近 goal 则回 null（社绝 A↔B 往复）', () => {
@@ -606,4 +642,273 @@ test('pickHopTile：pt 为字符串时经 Number 兑底仍可命中候选（防�
   const tiles = [{ k: '110,100', x: 110, y: 100, pt: '173', state: 0 }];
   const got = pickHopTile(tiles, { cur, curKey: '100,100', requireFreeSlot: true });
   assert.deepEqual({ x: got.x, y: got.y, pt: got.pt }, { x: 110, y: 100, pt: 173 });
+});
+
+test('P1-1 热区回避 pickResource：有冷候选时剔除 isHot 点，全热 fail-open 选最优', () => {
+  const points = [
+    { x: 2, y: 0, pointType: PAB_RESOURCE, m: { iNum: 10, state: 0, teams: [], esrId: 1 } },
+    { x: 5, y: 0, pointType: PAB_RESOURCE, m: { iNum: 3, state: 0, teams: [], esrId: 1 } },
+  ];
+  const base = { startPoint: { x: 0, y: 0 } };
+  const cold = pickResource(points, {
+    ...base,
+    isHot: (x, y) => x === 2 && y === 0,
+  });
+  assert.deepEqual({ x: cold.x, y: cold.y }, { x: 5, y: 0 }, '热井产量再高也让位给冷候选');
+  const allHot = pickResource(points, { ...base, isHot: () => true });
+  assert.deepEqual({ x: allHot.x, y: allHot.y }, { x: 2, y: 0 }, '全热 fail-open 仍选打分最优');
+});
+
+test('P1-1 热区回避 pickBeast：冷候选优先，全热 fail-open 选最优品质', () => {
+  const points = [
+    { x: 2, y: 0, pointType: PAB_MONSTER, m: { esrId: 1, state: 0, teams: [], callTId: null } },
+    { x: 5, y: 0, pointType: PAB_MONSTER, m: { esrId: 1, state: 0, teams: [], callTId: null } },
+  ];
+  const ctx = {
+    startPoint: { x: 0, y: 0 },
+    qualityFor: (x, y) => (x === 2 && y === 0 ? 5 : 4),
+    isHot: (x, y) => x === 2 && y === 0,
+  };
+  const cold = pickBeast(points, ctx);
+  assert.deepEqual({ x: cold.x, y: cold.y, q: cold.quality }, { x: 5, y: 0, q: 4 });
+  const allHot = pickBeast(points, { ...ctx, isHot: () => true });
+  assert.deepEqual({ x: allHot.x, y: allHot.y, q: allHot.quality }, { x: 2, y: 0, q: 5 });
+});
+
+test('P1-1 热区回避 pickHopTile：逃袭/跳板都先冷后热，全热 fail-open 且不破「严格前进」', () => {
+  const cur = { x: 100, y: 100 };
+  const fleeTiles = [
+    { k: '105,100', x: 105, y: 100, pt: 173, state: 0 },
+    { k: '110,100', x: 110, y: 100, pt: 173, state: 0 },
+  ];
+  const flee = pickHopTile(fleeTiles, {
+    cur,
+    curKey: '100,100',
+    isHot: (k) => k === '105,100',
+  });
+  assert.deepEqual({ x: flee.x, y: flee.y }, { x: 110, y: 100 }, '逃袭冷点优先于更近的热点');
+  const fleeHot = pickHopTile(fleeTiles, {
+    cur,
+    curKey: '100,100',
+    isHot: () => true,
+  });
+  assert.deepEqual({ x: fleeHot.x, y: fleeHot.y }, { x: 105, y: 100 }, '全热 fail-open 选最近');
+
+  const goal = { x: 200, y: 100 };
+  const hopTiles = [
+    { k: '150,100', x: 150, y: 100, pt: 173, state: 0 },
+    { k: '120,100', x: 120, y: 100, pt: 173, state: 0 },
+  ];
+  const hop = pickHopTile(hopTiles, {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: (k) => k === '150,100',
+  });
+  assert.deepEqual({ x: hop.x, y: hop.y }, { x: 120, y: 100 }, '跳板冷点优先于更逼近的热点');
+  const hopHot = pickHopTile(hopTiles, {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: () => true,
+  });
+  assert.deepEqual({ x: hopHot.x, y: hopHot.y }, { x: 150, y: 100 }, '全热 fail-open 选最逼近');
+  const noProgress = pickHopTile([{ k: '90,100', x: 90, y: 100, pt: 174, state: 0 }], {
+    cur,
+    curKey: '100,100',
+    goal,
+    hopMaxD: 80,
+    isHot: () => true,
+  });
+  assert.equal(noProgress, null, '全热 fail-open 仍受严格前进闸约束');
+});
+
+// ── 问题 7.1：被打飞回商店的弱敌回落选点（pickWeakTileNearBoss / pickNearBossNeedQuery）──
+// 距 BOSS 最近的敌驻军点（teams>0）且驻军战力 < 我车战力×ratio；跨区/交战/在途/拉黑/空点一律不选。
+const WEAK_BOSS = { x: 200, y: 200 };
+function weakTiles() {
+  return [
+    { k: '198,200', x: 198, y: 200, pt: 173, state: 0, teams: 1, esrId: 15 }, // 2 格 · 跨区 → 排除
+    { k: '197,200', x: 197, y: 200, pt: 173, state: 0, teams: 1, esrId: 14 }, // 5 格 · 同区（最近）
+    { k: '195,200', x: 195, y: 200, pt: 173, state: 0, teams: 2, esrId: 14 }, // 10 格 · 同区
+    { k: '184,200', x: 184, y: 200, pt: 173, state: 0, teams: 1 }, // 16 格 · esrId 缺证放行
+    { k: '120,200', x: 120, y: 200, pt: 176, state: 0, teams: 1, esrId: 14 }, // 80 格 · 同区平台
+    { k: '190,200', x: 190, y: 200, pt: 176, state: 0, teams: 0, esrId: 14 }, // 空平台 → 不是杀过去的目标
+    { k: '180,200', x: 180, y: 200, pt: 173, state: 12, teams: 1, esrId: 14 }, // 交战中 → 排除
+    { k: '181,200', x: 181, y: 200, pt: 173, state: 0, teams: 1, esrId: 14, isFight: true }, // 已交战 → 排除
+  ];
+}
+function weakCtx(over) {
+  return Object.assign(
+    {
+      curKey: '315,255',
+      boss: WEAK_BOSS,
+      esrId: 14,
+      myPower: 100,
+      ratio: 0.8,
+      marches: [],
+      isBlack: () => false,
+    },
+    over,
+  );
+}
+
+test('pickWeakTileNearBoss：取距 BOSS 最近的弱敌驻军（跨区/交战/空点/强敌排除，弱敌比值严格 <）', () => {
+  const tiles = weakTiles();
+  const pw = { '198,200': 1, '197,200': 20, '195,200': 50, '184,200': 90, '120,200': 40 };
+  const got = pickWeakTileNearBoss(tiles, weakCtx({ powerAt: (k) => pw[k] ?? null }));
+  assert.deepEqual(
+    got,
+    { x: 197, y: 200, pt: 173 },
+    '2 格跨区(pw=1)与强敌(90)排除，取最近弱敌 197,200',
+  );
+  // 严格小于：limit=100×0.2=20，B 恰好 20 不入选；其余同区点皆 ≥40/90 → null
+  assert.equal(
+    pickWeakTileNearBoss(tiles, weakCtx({ ratio: 0.2, powerAt: (k) => pw[k] ?? null })),
+    null,
+    '战力 == 我车×ratio 不算弱敌（严格小于）',
+  );
+  // 放宽比值后落到次近 195,200
+  assert.deepEqual(
+    pickWeakTileNearBoss(
+      tiles,
+      weakCtx({ powerAt: (k) => pw[k] ?? null, isBlack: (k) => k === '197,200' }),
+    ),
+    { x: 195, y: 200, pt: 173 },
+    '最近弱敌拉黑 → 取次近弱敌',
+  );
+  // esrId 缺证放行：同区/跨区皆不可用时 184,200（无 esrId）仍可入选
+  assert.deepEqual(
+    pickWeakTileNearBoss(
+      tiles,
+      weakCtx({
+        powerAt: (k) => (k === '184,200' ? 5 : 90),
+      }),
+    ),
+    { x: 184, y: 200, pt: 173 },
+    'esrId 缺失的弱敌点放行（与 #pickPlane 同口径）',
+  );
+  // ctx.esrId 缺省 → 跨区筛关闭（缺证）
+  assert.deepEqual(
+    pickWeakTileNearBoss(tiles, weakCtx({ esrId: null, powerAt: (k) => pw[k] ?? null })),
+    { x: 198, y: 200, pt: 173 },
+    '世界 esrId 未知时跨区筛不生效',
+  );
+});
+
+test('pickWeakTileNearBoss：战力未知/我车战力未知/在途指向/热区回落', () => {
+  const tiles = weakTiles();
+  const pw = { '197,200': 20, '195,200': 50 };
+  assert.equal(
+    pickWeakTileNearBoss(tiles, weakCtx({ powerAt: () => null })),
+    null,
+    '战力未知一律不选（先查 8522 再决定）',
+  );
+  assert.equal(
+    pickWeakTileNearBoss(tiles, weakCtx({ myPower: 0, powerAt: (k) => pw[k] ?? null })),
+    null,
+    '我车战力未知不选',
+  );
+  assert.equal(
+    pickWeakTileNearBoss(tiles, weakCtx({ powerAt: undefined })),
+    null,
+    'powerAt 缺席不选',
+  );
+  assert.equal(pickWeakTileNearBoss(tiles, weakCtx({ powerAt: () => 0 })), null, '战力 0 视为未知');
+  assert.deepEqual(
+    pickWeakTileNearBoss(
+      tiles,
+      weakCtx({ powerAt: (k) => pw[k] ?? null, marches: [{ tx: 197, ty: 200, state: 1 }] }),
+    ),
+    { x: 195, y: 200, pt: 173 },
+    '已有在途指向的最近点跳过',
+  );
+  assert.deepEqual(
+    pickWeakTileNearBoss(tiles, weakCtx({ powerAt: (k) => pw[k] ?? null, curKey: '197,200' })),
+    { x: 195, y: 200, pt: 173 },
+    '当前点自身不选',
+  );
+  assert.deepEqual(
+    pickWeakTileNearBoss(
+      tiles,
+      weakCtx({ powerAt: (k) => pw[k] ?? null, isHot: (k) => k === '197,200' }),
+    ),
+    { x: 195, y: 200, pt: 173 },
+    '热点弱敌让位冷点弱敌',
+  );
+  assert.deepEqual(
+    pickWeakTileNearBoss(tiles, weakCtx({ powerAt: (k) => pw[k] ?? null, isHot: () => true })),
+    { x: 197, y: 200, pt: 173 },
+    '全热 fail-open 仍选最近弱敌',
+  );
+});
+
+test('pickNearBossNeedQuery：取最近战力未知点发 8522；已知/冷却/跨区/空点跳过', () => {
+  const tiles = weakTiles();
+  const now = 1_000_000_000_000;
+  const base = {
+    curKey: '315,255',
+    boss: WEAK_BOSS,
+    esrId: 14,
+    marches: [],
+    now,
+    queryGapMs: 30000,
+  };
+  const first = pickNearBossNeedQuery(
+    tiles,
+    Object.assign({}, base, { powerAt: (k) => (k === '197,200' ? 20 : null) }),
+  );
+  assert.deepEqual(
+    first,
+    { x: 195, y: 200, pt: 173, k: '195,200' },
+    '197,200 战力已知 → 查下一个最近的 195,200',
+  );
+  const cooled = pickNearBossNeedQuery(
+    tiles,
+    Object.assign({}, base, {
+      powerAt: (k) => (k === '197,200' ? 20 : null),
+      queryAt: (k) => (k === '195,200' ? now - 1000 : 0),
+    }),
+  );
+  assert.equal(cooled && cooled.k, '184,200', '195,200 在查询冷却内 → 退到下一个未知点');
+  assert.equal(
+    pickNearBossNeedQuery(tiles, Object.assign({}, base, { powerAt: () => 5 })),
+    null,
+    '全部同区候选战力已知 → null',
+  );
+  assert.equal(
+    pickNearBossNeedQuery(
+      tiles,
+      Object.assign({}, base, { powerAt: (k) => (k === '198,200' ? null : 5) }),
+    ),
+    null,
+    '跨区点(198,200)不进查询候选（打不回本体）',
+  );
+  assert.equal(
+    pickNearBossNeedQuery(
+      tiles,
+      Object.assign({}, base, { powerAt: () => null, isBlack: () => true }),
+    ),
+    null,
+    '全部拉黑 → null',
+  );
+  assert.equal(
+    pickNearBossNeedQuery(tiles, Object.assign({}, base, { powerAt: undefined })),
+    null,
+    'powerAt 缺席 → null',
+  );
+  assert.equal(
+    pickNearBossNeedQuery(
+      tiles,
+      Object.assign({}, base, {
+        powerAt: (k) => (k === '197,200' ? 20 : null),
+        queryAt: (k) => (k === '195,200' ? now - 1000 : 0),
+        queryGapMs: 0,
+      }),
+    ).k,
+    '195,200',
+    'queryGapMs=0 → 不设查询冷却',
+  );
 });

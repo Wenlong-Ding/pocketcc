@@ -376,9 +376,8 @@ function statusText() {
   if (!plan) return '等待检测';
   if (!plan.items) return '购物车为空';
   var settled = plan.done + plan.capped;
-  if (settled >= plan.items) return '今日已完成';
+  if (settled >= plan.items) return '全部完成';
   var text = dailyText(settled, plan.items);
-  if (plan.pending) text += '，' + plan.pending + ' 项等余额';
   if (plan.skipped) text += '（' + plan.skipped + ' 项不代兑）';
   return text;
 }

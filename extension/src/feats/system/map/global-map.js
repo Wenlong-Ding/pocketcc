@@ -20,6 +20,7 @@
  */
 import { createLog } from '../../../core/log.js';
 import { reactor } from '../../../core/reactor.js';
+import { configs } from '../../../core/registry.js';
 import { storage } from '../../../core/storage.js';
 import { game } from '../../../core/game.js';
 import { worldMap, gameData } from '../../../core/game-api.js';
@@ -43,6 +44,12 @@ import {
   pickShipEntries,
   int64String,
 } from './ship-model.js';
+import {
+  SHIP_ENTRY_TTL_MS,
+  MARCH139_TTL_MS,
+  snapshotShipLedgers,
+  mergeShipLedgerSnapshot,
+} from './ship-ledger.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=GLOBALMAP） */
 const log = createLog('GLOBALMAP');
@@ -51,15 +58,15 @@ const log = createLog('GLOBALMAP');
 const GEOM_KEY = 'pocketcc.map.geom';
 /** @type {string} 横竖屏列宽比例存储键（UID 命名空间下） */
 const COL_WIDTH_KEY = 'pocketcc.map.colWidths';
+/** @type {string} 轮次账本存储键（UID 命名空间下独立键）：页面刷新后回灌 21380/139 锚点 */
+const SLOT_SHIP_LEDGER = 'map.world.shipLedger';
+/** 账本变更后的落盘去抖：扫描期间 901 marchList 高频入账，合并成一次写 */
+const LEDGER_PERSIST_DEBOUNCE_MS = 1000;
+/** 139 条目 seenMs 续写落盘的最小间隔：避免同一批行军反复刷同一份快照 */
+const LEDGER_SEEN_RENEW_MS = 30 * 1000;
 
 /** 夺宝船在 901 快照里消失超该时长即移出列表（活动结束的残留点位不再展示/查询）。 */
 const SHIP_STALE_MS = 5 * 60 * 1000;
-
-/** 21380 进入账本保留时长：覆盖 t0→进入 max 442s + 往返余量。 */
-const SHIP_ENTRY_TTL_MS = 10 * 60 * 1000;
-
-/** 139 行军账本保留时长：覆盖单船全生命周期（实测 9~13 分钟）。 */
-const MARCH139_TTL_MS = 15 * 60 * 1000;
 
 /** @type {object|null} reactor 上下文 */
 var ctxRef = null;
@@ -75,6 +82,12 @@ var lastVk = 0;
 var shipEntryLedger = new Map();
 /** @type {Map<string,{arriveMs:number,seenMs:number}>} 139 行军账本：marchId → 到达宝藏点时刻（与 133 飞船 marchId 同源）。 */
 var march139Ledger = new Map();
+/** @type {?number} 账本落盘去抖定时器（pause 时立即 flush 并清掉） */
+var ledgerPersistTimer = null;
+/** @type {boolean} 账本是否有未落盘变更 */
+var ledgerDirty = false;
+/** @type {boolean} 是否已从盘上回灌账本（读取失败复位，下次 activate 重试） */
+var ledgerLoaded = false;
 /** @type {?number} 可见期视角轮询定时器（ctx 托管句柄；兜底：SERVER_VIEW_CHANGE 常量取不到/事件漏收） */
 var pollTimer = null;
 /** @type {?number} 护盾过滤激活期的实体重建定时器（ctx 托管句柄；每分钟重判跨档） */
@@ -405,16 +418,24 @@ function ingestMarchList(data) {
   const list = data && Array.isArray(data.marchList) ? data.marchList : null;
   if (!list || !list.length) return;
   const now = Date.now();
+  let changed = false;
   for (const m of list) {
     if (!m || Number(m.marchType) !== 139) continue;
     const id = int64String(m.marchId);
     const arrive = Number(m.marchArrive) || 0;
     if (!id || !arrive) continue;
-    march139Ledger.set(id, { arriveMs: arrive * 1000, seenMs: now });
+    const prev = march139Ledger.get(id);
+    const arriveMs = arrive * 1000;
+    if (!prev || prev.arriveMs !== arriveMs || now - prev.seenMs >= LEDGER_SEEN_RENEW_MS)
+      changed = true;
+    march139Ledger.set(id, { arriveMs, seenMs: now });
   }
+  const before = march139Ledger.size;
   for (const [id, v] of march139Ledger) {
     if (now - v.seenMs > MARCH139_TTL_MS) march139Ledger.delete(id);
   }
+  if (march139Ledger.size !== before) changed = true;
+  if (changed) scheduleShipLedgerPersist();
 }
 
 /**
@@ -435,7 +456,48 @@ function recordShipEntry(sid, ts) {
   list.push(at);
   const floor = at - SHIP_ENTRY_TTL_MS;
   while (list.length && list[0] < floor) list.shift();
+  scheduleShipLedgerPersist();
   return true;
+}
+
+/** 记脏并去抖落盘（变更高频时合并写；pause 时立即 flush）。 */
+function scheduleShipLedgerPersist() {
+  ledgerDirty = true;
+  if (ledgerPersistTimer) return;
+  ledgerPersistTimer = setTimeout(() => {
+    ledgerPersistTimer = null;
+    flushShipLedger();
+  }, LEDGER_PERSIST_DEBOUNCE_MS);
+}
+
+/** 立即落盘账本快照（无变更不写；失败只告警，内存账本不受影响）。 */
+function flushShipLedger() {
+  if (ledgerPersistTimer) {
+    clearTimeout(ledgerPersistTimer);
+    ledgerPersistTimer = null;
+  }
+  if (!ledgerDirty) return;
+  ledgerDirty = false;
+  const snap = snapshotShipLedgers(shipEntryLedger, march139Ledger, Date.now());
+  Promise.resolve(storage.slot.set(SLOT_SHIP_LEDGER, snap)).catch((err) =>
+    log.warn('ship ledger persist failed: %s', err && err.message),
+  );
+}
+
+/** 页面刷新/扩展重载后首次 activate 从盘上回灌账本；并入新条目后重绑当前行并刷新列表。 */
+function loadShipLedger() {
+  if (ledgerLoaded) return;
+  ledgerLoaded = true;
+  Promise.resolve(storage.slot.get(SLOT_SHIP_LEDGER))
+    .then((d) => {
+      if (!mergeShipLedgerSnapshot(shipEntryLedger, march139Ledger, d, Date.now())) return;
+      for (const row of listShips.values()) applyShipEntry(row);
+      if (overlay && overlay.isListOpen()) refreshListThrottled();
+    })
+    .catch((err) => {
+      ledgerLoaded = false; // UID 命名空间未就绪等：下次 activate 再试，别把「读不到」当「盘上没数据」
+      log.debug('ship ledger load failed: %s', err && err.message);
+    });
 }
 
 function shipRow(e, env) {
@@ -695,7 +757,7 @@ async function clearAllBuckets() {
   if (!overlay) return; // 浮层未建（功能未启用）：盘已清，无需重铺视图
   if (overlay.view) overlay.view.markEntitiesDirty();
   if (overlay.clearPointState) overlay.clearPointState();
-  overlay.toast(`已清空全部区数据（${zones} 区 · ${total} 点）`);
+  overlay.toast(`已清空地图数据（${zones} 区 · ${total} 点）`);
   ensureBucket(targetVk());
 }
 
@@ -744,9 +806,8 @@ function startScan() {
     },
   );
   if (started) {
-    // 激光扫掠周期与块停留同源（dwell + 半个抖动），使动效节奏贴合实际推进
-    if (overlay && overlay.view)
-      overlay.view.setDwell(cfg.dwellMs + Math.floor((cfg.jitterMs | 0) / 2));
+    // 激光扫掠周期与块停留同源（不再叠加随机抖动）
+    if (overlay && overlay.view) overlay.view.setDwell(cfg.dwellMs);
     // 主网格同步为定标固定格（与队列同一几何源 SCAN_GRID）
     if (overlay && overlay.view) overlay.view.setGrid(SCAN_GRID);
     refreshBucket(scanner.currentK() || vk);
@@ -927,10 +988,11 @@ function makeHandlers() {
   };
 }
 
-/** Ctrl+M 开关浮层（window 捕获阶段，同聊天窗教训：游戏在冒泡阶段 stopPropagation） */
+/** Ctrl+M 开关浮层（window 捕获阶段，仅功能启用时响应；未启用时不消费事件） */
 function onKeydown(e) {
   if (!(e.ctrlKey || e.metaKey)) return;
   if (e.key !== 'm' && e.code !== 'KeyM') return;
+  if (!(configs.globalMap && configs.globalMap.enabled)) return;
   // 输入控件内不劫持（打字时 Ctrl+M 不应弹层）
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
@@ -990,12 +1052,12 @@ function install(ctx) {
 
 /**
  * 注入面板配置（configure 更新模块 cfg 并即时应用到已建浮层）。
- * @param {object} partial {enabled, dwellMs, jitterMs, ttlHours, showMarch, groups}
+ * @param {object} partial {enabled, dwellMs, ttlHours, showMarch, groups}
  * @returns {object} 当前 cfg
  */
 function configure(partial) {
   if (!partial) return cfg;
-  ['dwellMs', 'jitterMs', 'ttlHours'].forEach((k) => {
+  ['dwellMs', 'ttlHours'].forEach((k) => {
     if (partial[k] == null) return;
     const n = Number(partial[k]);
     if (isFinite(n) && n >= 0) cfg[k] = n | 0;
@@ -1020,6 +1082,7 @@ function configure(partial) {
  */
 function run(ctx) {
   ctxRef = ctx;
+  loadShipLedger();
   buildTerrainBase();
   ctx.on.req(CMD_GET_WORLD_INFO, (ev) => {
     if (!scanner.isBusy() || !ev || typeof ev.ts !== 'number') return;
@@ -1058,14 +1121,15 @@ function run(ctx) {
  * 暂停：复位两个托管定时器的模块句柄。定时器本体已由 reactor 代清（ctx.clearInterval 对已清句柄 no-op），
  * 这里必须置 null——否则 startVkPoll/startShieldTimer 的幂等守卫会拿陈旧句柄挡住 resume 后重启。
  * 可见性驱动的 start/stop 语义不变，托管只是 pause 兜底（离开世界态时 onVisibleChange 未必触发）。
+ * 轮次账本不随 pause 清空：切区/回城会重建 NWorldMap 触发 pause→activate，清掉会让切回后的船
+ * 失去 arrive/entry 锚点（轮次退化雪花粗估）；过期由 TTL 老化负责，这里只把未落盘变更立即落盘。
  */
 function pause() {
   stopVkPoll();
   stopShieldTimer();
   cancelListRefresh();
   scanReqLog.length = 0;
-  shipEntryLedger = new Map();
-  march139Ledger = new Map();
+  flushShipLedger();
   if (intel) intel.reset();
 }
 
@@ -1073,46 +1137,45 @@ reactor.register({
   id: 'globalMap',
   kinds: ['homeland', 'adp_war', 'csb'],
   label: '全局地图',
+  panelHotkey: 'Ctrl+M',
   storageKey: 'pocketcc.globalMap.config',
   symbols: ['dataCenter', 'terrainModel?', 'eventIds?'],
   defaults: {
     enabled: DEFAULTS.enabled,
     dwellMs: DEFAULTS.dwellMs,
-    jitterMs: DEFAULTS.jitterMs,
     viewLevel: DEFAULTS.viewLevel,
     ttlHours: DEFAULTS.ttlHours,
     showMarch: DEFAULTS.showMarch,
     subs: DEFAULTS.subs.slice(),
     showOther: DEFAULTS.showOther,
   },
+  strictConfig: true,
   fields: [
-    { key: 'dwellMs', label: '每块停留(毫秒)', min: 800, step: 100, section: '扫描节奏' },
-    { key: 'jitterMs', label: '停留抖动(毫秒)', min: 0, step: 100, section: '扫描节奏' },
-    { key: 'ttlHours', label: '数据有效期(小时)', min: 1, step: 1, section: '持久化' },
-    { key: 'showMarch', label: '记录行军', type: 'checkbox', section: '持久化' },
+    { key: 'dwellMs', label: '扫描间隔（毫秒）', min: 800, step: 100 },
+    {
+      key: 'scanNote',
+      type: 'note',
+      text: '扫描网格 7×13 共 91 块，高度档位固定为 1；手动开始扫描后按扫描间隔逐块推进。',
+    },
     {
       key: 'clearAllBtn',
       type: 'button',
-      section: '持久化',
-      label: '清空全部区数据（内存 + 磁盘）',
+      label: '清空地图数据',
+      confirmLabel: '再点一次确认清空地图数据',
+      confirmMs: 3000,
       busyText: '清理中…',
       onClick: clearAllBuckets,
     },
     {
-      key: 'subs',
-      type: 'multiopts',
-      label: '显示单位类型',
-      section: '类型筛选',
-      options: FILTER_TREE.reduce((a, c) => {
-        for (const s of c.subs) a.push({ value: s.key, label: c.label + '·' + s.label });
-        return a;
-      }, []),
+      key: 'mapNote',
+      type: 'note',
+      text: '扫描启停、起扫块、类型筛选、归属/护盾/等级条件以及查找玩家 / 夺宝飞船，均在世界地图浮层内操作；本卡仅保留扫描间隔与地图数据清理。',
+      cls: 'ms-mapnote',
     },
   ],
   toModuleCfg: function (c) {
     return {
       dwellMs: c.dwellMs,
-      jitterMs: c.jitterMs,
       viewLevel: c.viewLevel,
       ttlHours: c.ttlHours,
       showMarch: c.showMarch,
@@ -1122,14 +1185,22 @@ reactor.register({
   },
   places: ['world'],
   install: install,
-  // 手机无快捷键：面板行内「唤出」按钮（core/ui 面板级委托调用）——开浮层并像点空白处一样收起面板
+  // 面板行内「唤出」按钮（core/ui 面板级委托调用）——仅功能启用时开浮层并像点空白处一样收起面板；
+  // 面板取消勾选时调 panelClose 自动关闭已打开浮层。
   panelOpen: function () {
+    if (!(configs.globalMap && configs.globalMap.enabled)) {
+      log.debug('panelOpen skipped: feature disabled');
+      return;
+    }
     if (!overlay) {
-      log.debug('panelOpen skipped: overlay not installed (feature disabled?)');
+      log.debug('panelOpen skipped: overlay not installed');
       return;
     }
     overlay.toggle();
     bus.emit(EVT.PANEL_CLOSE);
+  },
+  panelClose: function () {
+    if (overlay) overlay.hide();
   },
   configure: configure,
   run: run,

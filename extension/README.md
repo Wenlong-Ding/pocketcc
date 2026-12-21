@@ -34,30 +34,33 @@
 - **假面舞会** — 2026 万圣节基地宝箱：派对分享卡推送一到即领，只出勾选。
 - **异能秘境** — 秘境世界（`kind='pab'`）内的多引擎协同：拍宠物（免费手拍打底 + 拖拽推送即拍 + 能量满放持续拍）、拾取（掉落箱/资源点三类合并，按道具 ID 聚合目标持有量）、增益井（队长三槽不重复分类）、编队治疗、BOSS 攻打与投喂、商店低保；自动驾驶（含攻击警告应对）为面板开关，默认关。
 - **夺宝奇兵（CS-HUNT）** — 限时组队夺宝：建队/审批/入队一条引擎，探索回合的事件族场景机（选场景 → 拾奖 / 掷骰 / 码盒 / 择技）+ 技能池择优，P4 全自动默认开（保命盾、隐身闪现、末回合清空背包）。
-- **CQ26印石（赛季 TAB）** — 11 个玩法成组：战区宝藏、遗失之箱、能量补充车队、急速解冻、雪原列车、霜之密所抢购、荒芜冰原矿区、猛犸突袭、冰原巨熊、保卫能量、巨兽盛宴。整个 TAB 由活动闸门 `cq26Open` 门控——活动未开启（含符号投影不可得）时整页不可点。
+- **CQ26印石（赛季类别）** — 11 个玩法成组：战区宝藏、遗失之箱、能量补充车队、急速解冻、雪原列车、霜之密所抢购、荒芜冰原矿区、猛犸突袭、冰原巨熊、保卫能量、巨兽盛宴。整个类别由活动闸门 `cq26Open` 门控——活动未开启（含符号投影不可得）时整个类别及其二级项不可点。
 - **快捷战斗 / 奉旨出征 / 自动防御** — 战斗辅助：面板驱动的快捷攻击（`Shift+1-8` 三连：先派预设再最小出征；移动端无键盘，目标面板在场时浮出九宫格触屏快捷条——默认只放 1-3，按钮布局可在设置里拖拽排布（空行空列自动收起），单击发一波、长按三连，可拖动位置、拖右下角调按钮大小，均按账号记住）、奉旨出征批量发包、受袭自动防御。
 - **全局地图** — Shadow DOM 浮层：分区扫描全图点位、按归属/等级/护盾筛选、色块底图，支持跳转/取点，几何与扫描数据落盘（`Ctrl+M` 开合；触屏无键盘时用面板「系统设置」行内「唤出」按钮）。
 - **聊天窗口** — 半透明浮层：世界/联盟等多频道收发的独立视图，私聊/跨服侧栏可拖分隔条调宽、点分隔条中点按钮收起/展开；支持 @点名（私聊隐藏）、消息时间戳开关（默认关）、引用、坐标跳转、撤回、玩家信息卡；只读游戏态、经 `pocketcc.chat` 收发，不改写游戏任何状态（`Ctrl+K` 开合；触屏用行内「唤出」按钮）。
 - **游戏内快捷键** — `Tab` 飞回基地、`H` 基地↔大世界、`B` 背包、`Esc` 关闭当前弹窗、`1-8`+`G` 在战斗面板选预设并出征；`F8` 切日常/战斗模式。全局输入层单监听统一分派（打字自动让位、修饰键放行、按场景门控）。
-- **报文录制（黑匣子）** — 默认关闭，开启时仅 tap 缓冲 + 定时批量落盘，绝不阻断游戏真实收发；落盘由本仓库的 [`dashcam/`](../dashcam/README.md) 承接（见[架构](#架构)）。
-- **日志上送** — 与报文录制平行的独立开关（不同存储键/不同端点）：`core/log.js` 单点 tee 到 `core/log-collect.js`，缓冲+连续同文案折叠后批量 POST 到 dashcam `/log`；长期常开设计，热路径仅一次判空+push（序列化/网络全部延迟到 flush），录制器自身日志走 quiet 豁免防自录回声。
+- **运行日志（系统日志 × 行为日志独立双子系统）** — 两套概念解耦，共用面板「系统设置 → 运行日志」卡片与独立 `Ctrl+L` 浮窗入口：
+  - **系统日志**（`core/log.js`）面向研发/AI 排查：四级（`debug` / `info` / `warn` / `error`，默认 `debug`，`core/log-level.js` 单一真相），只输出到浏览器 Console 与本地 dashcam（日志上送 + 报文录制由卡头「实时上报」开关统一驱动，端口默认 7391）；面板不提供系统日志诊断视图、自动/手动导出与清空。
+  - **行为日志**（`core/behavior-log.js` + `core/behavior-log-model.js`）面向玩家核对：业务代码显式 emit 中文短句与结构化字段（`ok` / `fail` / `notice`、当日 `once` 终态去重），不解析系统日志，不受系统日志等级与实时上报开关影响。内存保留最近 300 条并实时通知浮窗；持久化经现有 `storage.slot` 通道分块落本机（64 条 / 24KB / 500ms 封块，先块后 meta；总量超 1MB / 256 块 / 7 天 TTL 回收最旧块；最多 4 个待写块，溢出丢最旧并计数；存储不可用时静默降级为纯内存），刷新后恢复最近 300 条与当日 `once` 终态，并在 `pagehide` / `visibilitychange:hidden` 尽力刷盘。面板提供「清空行为日志」行内确认（同时清内存、`once` 状态与全部分块）。
+  - **行为日志浮窗**：系统设置运行日志卡标题行带「唤出」与 `Ctrl+L` 说明，三端恒可用（不随系统日志开关或本机 dashcam 能力门控）；独立 Shadow DOM 浮窗只展示行为日志（标题、条数、关闭、拖拽/缩放并记忆几何、关闭后焦点归还；最多 300 行，超出裁剪最早行、连续同文案折叠），卡内不放系统日志诊断视图。
+- **报文录制 / 系统日志上送（dashcam）** — 合并为运行日志卡头启用 checkbox（系统日志实时上报，默认关闭，端口默认 7391，仅 `127.0.0.1` 1–65535），`core/net-collect.js` 仅 tap 缓冲 + 定时批量落盘（落盘由 [`dashcam/`](../dashcam/README.md) 承接），`core/log-collect.js` 缓冲 + 连续同文案折叠后批量 POST；绝不阻断游戏真实收发，录制器自身 quiet 日志不外泄。系统日志仅走 Console 与该链路，行为日志不经过它。
 - **设置备份** — 导出/导入配置 blob（不含运行数据），导入逐键并入、写完重读盘并全量重推，即时生效不必刷新页面。判据在 `core/settings-io.js`，口径见[使用 · 设置备份](#设置备份导出--导入)。
 - **战斗模式总开关** — 面板上的全局开关（或热键 `F8`）：开启时派行军类的功能主动挂起，纯发包类与会话看门狗继续跑；浮动图标同步切换日常/战斗双态并带呼吸光晕。
 - **在线自动升级** — 本地壳季度级换一次，日常只把新远程体传 OSS：后台每 4h 检查、下正文、校验（SHA-256 + ECDSA P-256 验签）后只落缓存，面板/角标/欢迎页脚提示「刷新页面即生效」；OSS 挂了照旧跑包内基线，零中断。
-- **菜单树驱动面板** — Shadow DOM 左右两栏：左为类别 TAB（**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置** 六个，切换只换右栏），右为卡片列表（组卡片带主闸门开关，关则级联停用子项；功能卡片带启用开关，可展开详细字段）。层级定义在 `core/menu.js`，字段/存储/默认值仍在各功能 descriptor；一键型日常与快捷战斗只出 checkbox 不需详细参数，改动即存档即生效。
+- **面板与菜单** — 三端共用同一套 6 个类别 TAB 面板骨架（**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置**，与 `core/menu.js` 的 `CATEGORIES` 1:1，与 `feats/` 目录层级对齐），设计宽 `PANEL_W=570`（默认居中，标题栏可按住拖动并钳制在视口内，切 TAB 位置/尺寸不变；窄视口由 `max-width` 随视口收缩）：标题栏（标题 + 钻石胶囊 + 主题/收起）+ 类别 TAB（lg 左栏 128px 竖排，窄档顶部横滑）+ 右侧当前类别 pane；组卡片（基础设置等）子项全档单列网格（标签 + 内联状态 + 勾选）并带 `on/total` 计数组头，功能卡片带启用开关与详细字段（默认折叠）；不再存在 `.pc-legacy` 旧壳分支。支持深色/浅色/跟随系统主题。**系统设置** pane 顺序：聊天窗口 / 全局地图 / 镜头跳转 / 运行日志卡（默认折叠，卡头带启用 checkbox、「唤出」与快捷键说明，内含「系统日志」区〔等级/实时上报/端口〕与「行为日志」区〔清空行为日志行内确认〕；浮窗仅展示行为日志，不重复系统设置控件）→ 自动重连 / 定时刷新 / 后台保活 / 快捷键一览 → 软件更新卡 → 设置备份卡。软件更新与设置备份为**卡内联确认**（刷新/清除/导入覆盖与跨账号提醒都在卡内行内确认，不再弹独立对话框）；旧三格系统动作栏（更新/备份/退出）与退出确认弹窗 `#pc-sysdlg` 已移除。层级定义在 `core/menu.js`，字段/存储/默认值仍在各功能 descriptor。
 
 ## 架构
 
 Chrome MV3。注入目标 `https://warh5.rivergame.net/*`，清单只声明**壳侧**五条产物（IIFE；dev 构建未压缩 + sourcemap 以保控制台栈可读，release 构建 minify 且去 sourcemap）：
 
-| 入口                    | world          | 职责                                                                                           |
-| ----------------------- | -------------- | ---------------------------------------------------------------------------------------------- |
-| `dist/page-boot.js`     | ISOLATED       | `document_start` 引导：把 `anti-throttle.js` / `shell.js` 送回页面世界。兜底不支持 manifest `world:"MAIN"` 的 Chromium 分支（如 Lemur/狐猴）；四级兜底（`<script src>`（WAR）→ SW `scripting.executeScript(world:MAIN)` → fetch 内联 → SW 代读内联），每级用 `data-pcc-at` / `data-pcc-shell` 标记确认已启动；支持 `world` 的浏览器上行为与加兜底前一致 |
-| `dist/anti-throttle.js` | MAIN           | `document_start` 就位：对抗后台标签页的定时器/RAF 节流，必须早于游戏与壳                          |
-| `dist/shell.js`         | MAIN           | **本地壳**（`document_idle`）：向 bridge 取「本地已就绪的最优远程体」并 `new Function` 执行；不等网络，执行报错则当场降级跑包内基线 |
-| `dist/bridge.js`        | ISOLATED       | 唯一持 `chrome.*` 的一侧（`document_idle`）：代理 `chrome.storage` 读写给 MAIN；把报文/日志转发给 background；中继升级命令与状态广播 |
-| `dist/background.js`    | Service Worker | 唯一出网口：代发 `fetch POST http://127.0.0.1:7391/ingest`、`/log` 到本地 dashcam；跑升级状态机（拉清单/下正文/验签/写缓存/`alarms` 定时复检），并经 `chrome.runtime.getURL` 读包内基线 |
-| `dist/popup.html` + `dist/popup.js` | 扩展弹窗 | 登录凭证导入导出（`action.default_popup` 指 HTML，esbuild 只打包 JS、HTML 原样拷贝） |
+| 入口                                | world          | 职责                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dist/page-boot.js`                 | ISOLATED       | `document_start` 引导：把 `anti-throttle.js` / `shell.js` 送回页面世界。兜底不支持 manifest `world:"MAIN"` 的 Chromium 分支（如 Lemur/狐猴）；四级兜底（`<script src>`（WAR）→ SW `scripting.executeScript(world:MAIN)` → fetch 内联 → SW 代读内联），每级用 `data-pcc-at` / `data-pcc-shell` 标记确认已启动；支持 `world` 的浏览器上行为与加兜底前一致 |
+| `dist/anti-throttle.js`             | MAIN           | `document_start` 就位：对抗后台标签页的定时器/RAF 节流，必须早于游戏与壳                                                                                                                                                                                                                                                                                |
+| `dist/shell.js`                     | MAIN           | **本地壳**（`document_idle`）：向 bridge 取「本地已就绪的最优远程体」并 `new Function` 执行；不等网络，执行报错则当场降级跑包内基线                                                                                                                                                                                                                     |
+| `dist/bridge.js`                    | ISOLATED       | 唯一持 `chrome.*` 的一侧（`document_idle`）：代理 `chrome.storage` 读写给 MAIN；把报文/日志转发给 background；中继升级命令与状态广播                                                                                                                                                                                                                    |
+| `dist/background.js`                | Service Worker | 唯一出网口：代发 `fetch POST http://127.0.0.1:7391/ingest`、`/log` 到本地 dashcam；跑升级状态机（拉清单/下正文/验签/写缓存/`alarms` 定时复检），并经 `chrome.runtime.getURL` 读包内基线                                                                                                                                                                 |
+| `dist/popup.html` + `dist/popup.js` | 扩展弹窗       | 登录凭证导入导出（`action.default_popup` 指 HTML，esbuild 只打包 JS、HTML 原样拷贝）                                                                                                                                                                                                                                                                    |
 
 `dist/remote.js`（**远程体** = feats + core 全量，与游戏同域同上下文，hook 游戏网络层与控制器）**不出现在清单里**：同一个文件既上传 OSS、也由后台经 `BASELINE_URL` 读作包内基线，运行时由壳取到并 exec——不设第二份副本。
 
@@ -69,7 +72,7 @@ Chrome MV3。注入目标 `https://warh5.rivergame.net/*`，清单只声明**壳
 - **reactor**（`core/reactor.js`）— 功能以「说明书」（spec）形态注册（`install`→`configure`→`run`→`pause`），排程靠三个 core 调度原语：A `createCycle`（`core/cycle.js`，电平调和循环）、B `createDrain`（`core/drain.js`，逐条串行消费）、D `createSnapshotPool`（`core/snapshot-pool.js`，边沿推送入池 + TTL + 一次性消耗）；分类里的 C（N 实例各自计时的堆排程）尚无 core 底座，目前只有 `feats/activity/floatcar/` 的局部实现；门控是**可注册集合**（`registerGate`，`shouldRun = installed && enabled && 所有 gate.ok(spec)`），今天只有两个：
   - **`mode` 门控**（`core/mode.js`）— `!(combat && spec.offInCombat)`：战斗模式下挂起派行军类功能。
   - **`world` 门控**（`core/scene-watcher.js` 安装，判据在 `core/world/state.js`）— spec 声明 `kinds` / `places`，对世界态快照（Kind × Place × Phase）求值；空/缺省列表一律放行。**旧的 `scene` 门控（`spec.scenes` 白名单）已退役**，等价迁移到 `places`（`Home`→`base`、`NWorldMap`→`world`）。秘境（`kind='pab'`）是隔离特例：必须显式声明 `kinds:['pab']` 才可能在秘境内运行。
-  门控翻 false 走 pause（退订推送、停定时、在飞流程自然退出、保留队列与配置），翻回 true 走 resume 并补扫一轮。
+    门控翻 false 走 pause（退订推送、停定时、在飞流程自然退出、保留队列与配置），翻回 true 走 resume 并补扫一轮。
 - **底座自注册全局** — `net`/`chat`/`event`/`netCollect`/`logCollect` 五个底座在自己模块底部挂 `window.pocketcc.*`（reactor 功能则**不再**挂全局，`remote.entry.js` 只并入 core 工具）：
   - **net**（`core/net.js`）— `NetMgr` 的 promise 封装（`send`/`sendPB`/`sendPBV2`/`sendGuarded`/`isSending`/`Ret`，15s 应答超时防 await 挂死）+ `NetReciver.onMessage` 单点 hook，把游戏推送/应答派发到 bus；观测面（`collecting`/`stream`/报文归一）拆在 `core/net-observe.js`，载荷归一在 `core/net-payload.js`。
   - **event**（`core/event.js`）— `EventCenter` 的按需订阅封装（`ctx.on.event` 退订自动登记、pause 统一摘除）。
@@ -83,13 +86,27 @@ MAIN core/net-collect.js  ──postMessage──▶  bridge.js  ──chrome.ru
    (缓冲 NDJSON)                            (ISOLATED)                      (service worker)                (按会话定稿落盘 .ndjson)
 ```
 
-日志上送链路（同一通道、不同 op/端点，两个开关互不依赖）：
+日志上送链路（同一通道、不同 op/端点，与报文录制由同一「实时上报」开关驱动）：
 
 ```
 MAIN core/log.js sink tee ──▶ core/log-collect.js（缓冲+折叠）──postMessage(op=dashcam-log-flush)──▶ bridge ──▶ background ──▶ dashcam /log（按天直写，超保险丝滚 -NN 段）
 ```
 
-两个开关都关时 dashcam 无需运行，扩展完全独立可用。
+开关关闭时 dashcam 无需运行，扩展完全独立可用。
+
+移动触控扩展宿主（iOS Orion 等，判定见 `core/host.js` 的 `isTouchMobileExtHost()`）仍是 `ext` 宿主，不伪造 `__pccNative`：面板走 legacy 形态，并在 `mountUI()` 安装与 Android 共用的触控层 `core/mobile-touch.js`（缩放、图标尺寸、自绘 `<select>`），不引入 `__pccMobileBack`、长按原生菜单等 Android 壳专有能力。该宿主没有本机 dashcam：系统设置「运行日志」卡的系统日志区只读降级（卡头实时上报开关与端口输入禁用并显示说明，`registry.js` 阻止启动 dashcam 采集），但行为日志仍独立保存、可清空，浮窗「唤出」与 `Ctrl+L` 三端恒可用；桌面扩展与 Android 的实时上报行与端口也不随卡头勾选置灰/禁用。
+
+### 三端适配规范（PC / Android / iOS）
+
+涉及 UI、交互、宿主能力、日志采集与查看或构建/升级的改动必须同时评估三端；宿主身份、界面形态与能力判据统一收口 `core/host.js`，跨端纯逻辑下沉共享模块（如 `core/mobile-touch.js`、`core/log-level.js`、`core/behavior-log.js`），禁止散落裸 UA 判断：
+
+| 端              | 宿主判据                                        | 界面/触控                                                                      | 能力差异                                                                                                                                                                                    |
+| --------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PC 扩展         | `hostKind()==='ext'` 且非移动触控               | 桌面新版固定窗口；快捷键/右键/原生 `<select>`                                  | 本机 dashcam：系统日志走 Console + dashcam（无面板诊断视图）；行为日志分块落盘、浮窗查看、面板手动清空（三端一致）                                                                          |
+| Android App     | `hostKind()==='android'`（`__pccNative`）       | legacy 面板 + 共享 `core/mobile-touch.js`；壳桥行为在 `mobile/js/mobile-ui.js` | 保留 dashcam 录制/上送；行为日志分块落盘、浮窗查看、面板手动清空（三端一致）                                                                                                                |
+| iOS（Orion 等） | `hostKind()==='ext'` + `isTouchMobileExtHost()` | legacy 面板 + 同一份 `core/mobile-touch.js`；不依赖 Android 壳桥               | 无本机 dashcam：系统设置运行日志卡系统日志区只读降级（卡头实时上报/端口禁用，registry 阻止采集）；行为日志仍独立落盘、浮窗（`Ctrl+L`/唤出）与清空恒可用；实时上报行不随勾选置灰 |
+
+新增能力须按端显式声明能力判据并在菜单、启动、导出层一致降级，同步补三端单测与 `ui-audit` 验证，不能用桌面通过代替三端适配。
 
 ### 目录结构
 
@@ -156,10 +173,13 @@ extension/
    │  │  ├─ update.js        升级通道判据单一真相（版本/清单/地址/就绪选择/下载决策/验签/提示口径），纯函数无 I/O；`BASELINE_URL` 声明处
    │  │  ├─ update-keys.js   验签公钥常量（SPKI base64 + 签名算法口径）：公开、随壳分发；私钥只在发布端
    │  │  ├─ update-client.js MAIN 侧只读镜像：向 bridge 取快照、订阅状态广播，供面板/角标/欢迎页脚消费
-   │  │  ├─ log.js           统一日志 [POCKETCC://MODULE] + sink tee 口
+   │  │  ├─ log.js           统一日志 [POCKETCC://MODULE] + 唯一 sink tee 口（Console 与 dashcam）
+   │  │  ├─ log-level.js     系统日志等级四档单一真相（首字母/归一化/等级过滤）
    │  │  ├─ log-collect.js   日志上送器（window.pocketcc.logCollect）：缓冲 + 折叠 + 批量 POST dashcam /log
+   │  │  ├─ behavior-log.js  行为日志子系统（显式中文短句事件、内存最近 300 条、分块落盘/恢复/清空/降级）
+   │  │  ├─ behavior-log-model.js 行为日志纯模型（归一化/NDJSON/元数据回收/尾块选取）
    │  │  └─ util.js          跨 feat 纯函数叶子（sleep/createWaker/parseData/todayStr/safeStringify/serverTimeSec…）
-   │  └─ ui/                 表现层：Shadow DOM 浮动图标 + 左 TAB 右卡片面板（10 文件 + field-types/ 27 = 37）
+   │  └─ ui/                 表现层：Shadow DOM 浮动图标 + 面板（PC 固定窗口文字 TAB / 旧版编号分区；标题栏/勾选网格/深浅主题）+ 独立浮窗（聊天/地图/运行日志等；12 文件 + field-types/ 27）
    │     ├─ index.js         mountUI 编排（图标/面板/热态）
    │     ├─ panel.js         菜单树→卡片/pane 渲染、世界态与钻石读数、升级横幅；wire.js 绑事件
    │     ├─ fields.js        descriptor.fields[] → 面板行纯构建器（具体类型渲染已迁 field-types/）
@@ -168,28 +188,32 @@ extension/
    │     │                   presetpool/rallygrid/queueskills/button/checkbox/note）+ index 注册表 + ctx/row-drag/uid-core 共享核
    │     ├─ welcome.js       启动署名告知页（非模态，不参与任何准入判定）
    │     └─ consts/dom/icon-pos/icon-svg/panel-css  零依赖叶子原语
-   └─ feats/                 功能模块：目录层级对齐面板六类别，54 个 reactor 注册点 = 52 个 index.js（含 system/chat）+ system/map 簇的两个独立入口
-      ├─ player/            玩家设置（20）：daily-supply / ad-diamond / auto-coin-collect / armory-material /
-      │                     secret-weapon-drop / one-click-claim / daily-deal / birthday-bless / potion-craft /
-      │                     player-like / source-of-war / truck-intercept / auto-farm / auto-hunt / fear-star-rally /
-      │                     radar-task / mine-cave / beast-breed / city-skill / quick-repair
-      │                     （quick-repair 实现归玩家侧，面板挂在「战斗设置」TAB——目录按实现归属，TAB 按使用场景）
+   └─ feats/                 功能模块：目录层级对齐面板六类别，71 个 feat 注册点 = 69 个 index.js + system/map 簇的两个独立入口
+      ├─ player/            玩家设置（29）：daily-supply / monthly-card / ad-diamond / bounty-quest / auto-coin-collect /
+      │                     secret-weapon-drop / one-click-claim / daily-deal / limited-time-offer / shopping-cart /
+      │                     vip-daily-gift / decoration-free-gift / birthday-bless / hero-recruit / mail-auto-read /
+      │                     sandbox-drill / armory-material / potion-craft / player-like / source-of-war /
+      │                     truck-intercept / auto-farm / auto-hunt / fear-star-rally / radar-task / mine-cave /
+      │                     beast-breed / city-skill / gather-preset（采集编队解锁，隐藏默认项）
       ├─ alliance/          联盟设置（8）：alliance-help / alliance-gift / alliance-science / alliance-behemoth /
       │                     alliance-defender / alliance-rally / alliance-boss（联盟机甲）/ relic-reward
-      ├─ activity/          活动设置（9）：sea-treasure / mecha-treasure / domain-treasure / mask-dance /
-      │                     titan-blessing / floatcar / launch-silo / secret-realm（异能秘境）/ cs-hunt（夺宝奇兵）
+      ├─ activity/          活动设置（14）：sea-treasure / mecha-treasure / domain-treasure / mask-dance /
+      │                     super-value-gift / red-bag / aureole-slot / city-award / bargain-shop / titan-blessing /
+      │                     floatcar / launch-silo / secret-realm（异能秘境）/ cs-hunt（夺宝奇兵）
       ├─ cq26/              CQ26印石赛季（11）：excav（战区宝藏）/ wl-chest（遗失之箱）/ energy-convoy（能量补充车队）/
       │                     ice-shake（急速解冻）/ train（雪原列车）/ shop（霜之密所抢购）/ wl-mine（荒芜冰原矿区）/
       │                     mammoth（猛犸突袭）/ wl-beast（冰原巨熊）/ ark-energy（保卫能量）/ feast（巨兽盛宴）
-      ├─ battle/            战斗设置（3）：quick-attack（快捷战斗）/ imperial-decree（奉旨出征）/ auto-defense（自动防御）
-      └─ system/            系统设置（3 个簇目录，簇内可含多个 feat 入口）
+      ├─ battle/            战斗设置（5）：quick-attack（快捷战斗）/ imperial-decree（奉旨出征）/ auto-defense（自动防御）/
+      │                     quick-repair（快速修理）/ war-dock（战备坞）
+      └─ system/            系统设置（4 个簇目录，簇内可含多个 feat 入口）
          ├─ chat/           聊天窗口：index / chat-overlay / channels / classify / constants / context / history / jump / normalize / send
          ├─ map/            全局地图与镜头跳转：global-map + quick-jump 两个 feat 入口（+ jump-overlay / map-meta / map-overlay / render / scanner / store / terrain）
-         └─ hotkey/         游戏内快捷键行为：fly-home / scene-toggle / open-bag / close-popup / battle-panel / aux-docs
-                            （无 index.js：逐文件 bind() 自激活）
+         ├─ hotkey/         游戏内快捷键行为：fly-home / scene-toggle / open-bag / close-popup / battle-panel / aux-docs
+         │                  （无 index.js：逐文件 bind() 自激活）
+         └─ scheduled-refresh/ 定时刷新：index
 ```
 
-feat 目录的固定形态是**目录 + `index.js` + `constants.js`**（42 个 feat 只有这两个文件）：`index.js` 是装配层（唯一 `reactor.register`，spec + 面板 descriptor + env 注入），`constants.js` 只收「服务器↔客户端契约号 + 内置调参」。复杂玩法在其上按「只读扫描 / 写动作 / 纯判据 / 引擎 / 共享叶子」分层（如 `cq26/wl-mine/` 的 survey+act+legs+items+march-loop、`player/mine-cave/` 的 mining+steal-pack+match），活动专属的游戏符号收在 `api.js`（`alliance-defender` / `auto-coin-collect` / `secret-weapon-drop`）。
+feat 目录的固定形态是**目录 + `index.js` + `constants.js`**（40 个 feat 只有这两个文件）：`index.js` 是装配层（唯一 `reactor.register`，spec + 面板 descriptor + env 注入），`constants.js` 只收「服务器↔客户端契约号 + 内置调参」。复杂玩法在其上按「只读扫描 / 写动作 / 纯判据 / 引擎 / 共享叶子」分层（如 `cq26/wl-mine/` 的 survey+act+legs+items+march-loop、`player/mine-cave/` 的 mining+steal-pack+match），活动专属的游戏符号收在 `api.js`（`alliance-defender` / `auto-coin-collect` / `secret-weapon-drop`）。
 
 ## 构建与安装
 
@@ -210,11 +234,12 @@ npm run build     # 或 npm run watch（壳侧 + 远程体各入口并行监听�
 ### UI 窄屏审计（字段布局改动必跑）
 
 ```bash
-npm run ui-snapshot   # 结构基线：全部字段类型的 render HTML 逐字一致
-npm run ui-audit      # 窄屏布局：生成审计页并在 http://127.0.0.1:8141/ 提供服务
+npm run ui-snapshot          # 结构基线：全部字段类型的 render HTML 逐字一致
+npm run ui-audit             # 窄屏布局：生成审计页并在 http://127.0.0.1:8141/ 提供服务
+npm run ui-audit -- --check  # 无头 Chrome 自动跑审计并作 CI 闸门（FAIL 退码 1；可用 CHROME_PATH 指定浏览器）
 ```
 
-`ui-audit` 把 `tests/fixtures/ui-snapshots` 的全部夹具塞进真实面板骨架，按 320/360/430/1000 四档视口量横向溢出与硬截断；判据与定宽规则见 [docs/ui-width.md](docs/ui-width.md)。改了字段 render 或面板 CSS 后，至少过 320、360 两档 0 FAIL。
+`ui-audit` 把 `tests/fixtures/ui-snapshots` 的全部夹具塞进桌面/旧版两套真实面板骨架（共享标题栏 + 完整工具区），按 320/360/430/1000 四档视口 + 边界探针（含 560/561、719/720 等）+ 横屏矮视口（640×360、568×320）量横向溢出、标题栏按钮可见性、硬截断与容器档位布局；判据与定宽规则见 [docs/ui-width.md](docs/ui-width.md)。改了字段 render 或面板 CSS 后，至少过 `--check` 0 FAIL。
 
 ### 开发调试与升级通道
 
@@ -222,32 +247,40 @@ npm run ui-audit      # 窄屏布局：生成审计页并在 http://127.0.0.1:81
 
 一个细节以前会咬人、现在不会了：`serveBundle` **不看 `configured()` 闸门**，它照样读升级缓存、与包内基线比个高并取高的那份执行。早期 dev 与发布壳共用一个 `manifest.key`（⇒ 同一个扩展 ID ⇒ 共用 `chrome.storage.local`），装过发布壳再回 dev 调试就会被那份旧缓存抢先。现在三档通道各持一组 key、各是独立实例（见下节「发布通道」），dev 读的是 `pccupd.dev:bundle`，与正式/快照的缓存天然分开，不需要再手动「清除已下载包」。
 
-一句口诀：**调试不碰远程，发版才签名**——签名是「仓库里常驻的公钥 + 仓库外常驻的私钥」，不是每次构建现填的密钥。`UPDATE_BASES` 一旦填成真实地址，`esbuild.config.mjs` 那道「有基址、无验签公钥即退出」的 fail-fast 就对所有发布形态生效（`build:release` / `pack:release` / `pack:snapshot` / `publish:release` / `publish:snapshot`）；公钥已随 `core/update-keys.js` 入库，故这些构建本身零密钥，只有 `publish:*` 需要签名私钥（见「发远程体」）。
+一句口诀：**调试不碰远程，发版才签名**——签名是「仓库里常驻的公钥 + 仓库外常驻的私钥」，不是每次构建现填的密钥。`UPDATE_BASES` 一旦填成真实地址，`esbuild.config.mjs` 那道「有基址、无验签公钥即退出」的 fail-fast 就对所有发布形态生效（`build:release` / `pack:extension` 的默认与 `--no-shell`、`--shell-only` 模式）；公钥已随 `core/update-keys.js` 入库，故这些构建本身零密钥，`--shell-only` 出壳不需要任何密钥，只有生成签名清单的默认/`--no-shell` 模式需要签名私钥（见「发远程体」）。
 
 两条与「壳 exec 远程体」这个注入方式绑定的调试事实：
 
 - 代码跑在 eval 里，Sources 面板的落点是 `(eval)`；最省事的断法是**在想停的位置写一行 `debugger;`**。去 `Page → chrome-extension://…/dist/remote.js` 那个文件上打断点大概率不命中——那是包内资源实例，与被 eval 出来的那份不是同一个 script。`__DEVTOOLS__` 门控的调试探针在 dev 构建里照常保留。
-- 跑完 `pack:release` / `publish:release`，`extension/dist/` 会停在 release 形态（minify、无 sourcemap、通道开启）。回调试前补一句 `npm run build`；判断自己处在哪种形态，看 `dist/remote.js.map` 在不在最省事。
+- 跑完 `pack:extension`（任一发布模式），`extension/dist/` 会停在 release 形态（minify、无 sourcemap、通道开启）。回调试前补一句 `npm run build`；判断自己处在哪种形态，看 `dist/remote.js.map` 在不在最省事。
 
 ## 打包与发版
 
+统一打包命令（仓库根执行，缺省 `--channel=snapshot`；`dev` 调试不走这里）：
+
+```bash
+npm run pack:extension -- --channel=snapshot [--notes="..."]
+```
+
+默认模式产出全部发布件（远程体 + `latest.json` + 壳目录 + 壳 zip + `shell.json`）；日常只发远程体加 `--no-shell`（不碰壳 zip/`shell.json`），只出壳加 `--shell-only`（不需要任何密钥）。脚本只产出待上传件，不连接也不上传 OSS，上传仍按下文手动执行。
+
 发版是两件事：**换壳**（季度级，朋友要重新加载一次目录）与**发远程体**（日常，朋友零动作、刷新页面即升级）。
 
-| 层 | 内容 | 变更频率 | 朋友侧动作 |
-| --- | --- | --- | --- |
-| 本地壳 | `manifest.json` + `dist/{page-boot,shell,bridge,background,anti-throttle,popup}.js` + `dist/popup.html` + `dist/remote.js`（兼离线基线）+ `assets/` | 季度级重发一次 | 一次性「加载解压缩的扩展」 |
-| OSS 远程体 | `pocketcc-remote-<ver>.js`（快照通道多一段摘要：`pocketcc-remote-<ver>-<sha8>.js`，见「快照通道的发布身份」）+ `latest.json` | 每次发版 | 无，刷新页面即升级 |
-| OSS 壳安装包 | `pocketcc-extension-<ver>.zip`（快照通道带内容摘要：`pocketcc-extension-<ver>-<id8>.zip`）+ `shell.json`（壳更新提醒清单，见「发壳」） | 与壳同批（季度级） | 下载 zip → 解压覆盖原目录 → 扩展页重新加载 |
+| 层           | 内容                                                                                                                                                | 变更频率           | 朋友侧动作                                 |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------ |
+| 本地壳       | `manifest.json` + `dist/{page-boot,shell,bridge,background,anti-throttle,popup}.js` + `dist/popup.html` + `dist/remote.js`（兼离线基线）+ `assets/` | 季度级重发一次     | 一次性「加载解压缩的扩展」                 |
+| OSS 远程体   | `pocketcc-remote-<ver>.js`（快照通道多一段摘要：`pocketcc-remote-<ver>-<sha8>.js`，见「快照通道的发布身份」）+ `latest.json`                        | 每次发版           | 无，刷新页面即升级                         |
+| OSS 壳安装包 | `pocketcc-extension-<ver>.zip`（快照通道带内容摘要：`pocketcc-extension-<ver>-<id8>.zip`）+ `shell.json`（壳更新提醒清单，见「发壳」）              | 与壳同批（季度级） | 下载 zip → 解压覆盖原目录 → 扩展页重新加载 |
 
 ### 版本号规则（三段式 X.Y.Z）
 
 **壳与远程体都遵循同一套规则**：
 
-| 段 | 名称 | 什么时候抬 |
-| --- | --- | --- |
+| 段  | 名称   | 什么时候抬                                                                        |
+| --- | ------ | --------------------------------------------------------------------------------- |
 | `X` | 主版本 | **架构上有重大调整**：注入机制/分层方式更换、存储结构不兼容、跨多个玩法的地基重构 |
-| `Y` | 大版本 | **重大功能新增或删除**：新增一整个玩法大类、砍掉一块能力、面板信息架构重排 |
-| `Z` | 小版本 | **小功能与漏洞修复**：单个玩法的行为修正、参数补全、崩溃或误判修复 |
+| `Y` | 大版本 | **重大功能新增或删除**：新增一整个玩法大类、砍掉一块能力、面板信息架构重排        |
+| `Z` | 小版本 | **小功能与漏洞修复**：单个玩法的行为修正、参数补全、崩溃或误判修复                |
 
 四条硬约束：
 
@@ -261,7 +294,7 @@ npm run ui-audit      # 窄屏布局：生成审计页并在 http://127.0.0.1:81
 
 两者同源于一次构建、共用同一个 `package.json.version`，但发布节奏不同：
 
-- **出壳**（`pack:release` / `pack:snapshot`）时：壳号 = 远程体号 = 当时的 `version`。
+- **出壳**（`npm run pack:extension -- --channel=<snapshot|release> --shell-only`）时：壳号 = 远程体号 = 当时的 `version`。
 - 之后**只发远程体**：远程体号随每次发版 `Z++` / `Y++`，壳号停在上次出壳那一刻。所以面板上出现「壳 v1.0.0 · 远程体 v1.0.5」**属正常，不是 bug**。
 - **不变式：壳号永远 ≤ 远程体号**。壳的号只能靠重新出壳前进，而重新出壳用的就是当下的 `version`，没法让壳单独抬号。
 - 只有壳侧文件（`shell.js` / `bridge.js` / `background.js` / `anti-throttle.js` / `page-boot.js` / `popup.js`）真变了才重发壳，那通常是一次 `Y` 或 `X` 级变更；清单里的 `shellMin`（发布时用 `--shell-min=` 设）就是「人手上那批壳的下限」，低于它的壳会被提示重新加载。
@@ -271,11 +304,11 @@ npm run ui-audit      # 窄屏布局：生成审计页并在 http://127.0.0.1:81
 
 同一份代码按**风险级别**出三个实例：各自一个扩展 ID、各自一份数据、各自一条更新源。通道与版本号是两个维度——`1.3.0` 可以先发快照、验过再发正式，两次都叫 `1.3.0`。为什么不能把通道写进版本号（`1.3.0-dev`）见 [ADR-0003](docs/adr/0003-release-channels.md)：`cmpVer` 会把 `1.3.0-dev` 判成与 `1.3.0` 同版，后果是静默不更新。
 
-| 通道 | 干什么用 | 远程升级 | 编译 + 打包命令 | 分发目录 | 扩展 ID |
-| --- | --- | --- | --- | --- | --- |
-| dev | 日常改代码调试 | 关（注入空基址，整条通道短路） | `npm run build` | 直接加载 `extension/` | `ogmdkmglhpmlgbjdmpionopdcbfbepbp` |
-| snapshot | 自己先吃真实分发链路 | 开，指 `/extension/snapshot/` | `npm run publish:snapshot`；只出壳 `npm run pack:snapshot` | `extension/out/snapshot/pocketcc-extension/` | `agagndkjekiamgceioibegbfbnhlmmkl` |
-| release | 发给所有人 | 开，指 `/extension/release/` | `npm run publish:release`；只出壳 `npm run pack:release` | `extension/out/release/pocketcc-extension/` | `apdhbapmdnmbfcfcmknbclgbelcegapj` |
+| 通道     | 干什么用             | 远程升级                       | 编译 + 打包命令                                            | 分发目录                                     | 扩展 ID                            |
+| -------- | -------------------- | ------------------------------ | ---------------------------------------------------------- | -------------------------------------------- | ---------------------------------- |
+| dev      | 日常改代码调试       | 关（注入空基址，整条通道短路） | `npm run build`                                            | 直接加载 `extension/`                        | `ogmdkmglhpmlgbjdmpionopdcbfbepbp` |
+| snapshot | 自己先吃真实分发链路 | 开，指 `/extension/snapshot/`  | `npm run pack:extension -- --channel=snapshot`；只出壳加 `--shell-only` | `extension/out/snapshot/pocketcc-extension/` | `agagndkjekiamgceioibegbfbnhlmmkl` |
+| release  | 发给所有人           | 开，指 `/extension/release/`   | `npm run pack:extension -- --channel=release`；只出壳加 `--shell-only`   | `extension/out/release/pocketcc-extension/`  | `apdhbapmdnmbfcfcmknbclgbelcegapj` |
 
 两条发布通道的产物统一收在 **`extension/out/`** 这个分发出口下，每个通道一层：「`extension/out/<通道>/pocketcc-extension/`」是壳、「`extension/out/<通道>/oss/`」是待上传件（正式即 `extension/out/release/pocketcc-extension/` + `extension/out/release/oss/`，快照即 `extension/out/snapshot/` 下那两份）。叶名一致、通道名在上一层分开，两批壳物理上不可能互相覆盖（dev 不出包、也不上传，直接加载 `extension/`）。
 
@@ -331,27 +364,27 @@ dev 也**不出分发包**：`package-release.mjs --channel=dev` 会直接中断
 #   .update-hmac-key      HMAC 兼容钥（只给 1.0.0 旧壳生成 hmac 字段；PCC_UPDATE_KEY_FILE / --update-key= 可覆写）
 #   .update-sign-key.pem  ECDSA 签名私钥（PCC_SIGN_KEY_FILE / --sign-key= 可覆写）
 # 需要新版才改根 package.json 的 version（通常 Z++），然后：
-npm run publish:snapshot -- --notes="快照：改了行军回收"
+npm run pack:extension -- --channel=snapshot --notes="快照：改了行军回收"
 ```
 
-产出两件（同在 `extension/out/snapshot/` 下，与正式通道同形）：待上传件 `extension/out/snapshot/oss/{pocketcc-remote-<ver>-<sha8>.js, latest.json}`（正文文件名里那段摘要就是发布身份的后半，见「快照通道的发布身份」；按「上传到 OSS」那一节的顺序传到 `/extension/snapshot/`）与分发壳 `extension/out/snapshot/pocketcc-extension/`（**只需装一次**，之后靠自动升级）。只想出壳不发布：`npm run pack:snapshot`。
+产出（同在 `extension/out/snapshot/` 下，与正式通道同形）：待上传件 `extension/out/snapshot/oss/{pocketcc-remote-<ver>-<sha8>.js, latest.json}`（正文文件名里那段摘要就是发布身份的后半，见「快照通道的发布身份」；按「上传到 OSS」那一节的顺序传到 `/extension/snapshot/`）与分发壳 `extension/out/snapshot/pocketcc-extension/`（**只需装一次**，之后靠自动升级）。默认同时产壳 zip 与 `shell.json`（见「发壳」）；日常只发远程体加 `--no-shell`，只想出壳不发布用 `--shell-only`。
 
 快照通道不必为「让人重下一份」抬号：代码改了就发，正文摘要一变，客户端自然认出是新的一份发布（`package.json` 的 `version` 可以一直停在 `1.0.0`）。
 
 **release：发给所有人**
 
 ```bash
-# 密钥同快照：缺省读 .update-hmac-key 与 .update-sign-key.pem，无需每次 export
-npm run publish:release -- --notes="修了自动下田卡格"
+# 密钥同快照：缺省读 .update-hmac-key 与 .update-sign-key.pem，无需每次 export（仓库根执行）
+npm run pack:extension -- --channel=release --notes="修了自动下田卡格"
 ```
 
-产出 `extension/out/release/oss/` 两个待上传件（传到 `/extension/release/`）与 `extension/out/release/pocketcc-extension/`（要压缩发朋友的那份壳）。只出壳：`npm run pack:release`。
+产出 `extension/out/release/oss/` 待上传件（传到 `/extension/release/`）与 `extension/out/release/pocketcc-extension/`（要压缩发朋友的那份壳）；默认另含壳 zip 与 `shell.json`。日常只发远程体：`npm run pack:extension -- --channel=release --no-shell`；只出壳不发布：`npm run pack:extension -- --channel=release --shell-only`。
 
-**转正（快照 → 正式）不必升号**：同一批代码跑一次 `npm run publish:release`，把新出来的 `extension/out/release/oss/` 那两个文件传上去即可；朋友侧零动作。
+**转正（快照 → 正式）不必升号**：同一批代码跑一次 `npm run pack:extension -- --channel=release`，把新出来的 `extension/out/release/oss/` 待上传文件传上去即可；朋友侧零动作。
 
-**缺密钥时的表现**：`publish:release` / `publish:snapshot` 需要两样不同的东西——清单 `sig` 用的**签名私钥**（缺省 `.update-sign-key.pem`，或 `--sign-key=` / `PCC_SIGN_KEY_FILE`）与 `hmac` 兼容字段用的 **HMAC 兼容钥**（缺省 `.update-hmac-key`，或环境变量 `PCC_UPDATE_KEY` / `--update-key=`），缺一样都 fail-fast（私钥与内置公钥不是一对也会当场中止）；`pack:release` / `pack:snapshot` 出壳**不需要任何密钥**（壳里只嵌入公开的验签公钥）。只有 dev 不受影响（它靠空基址把整条远程通道短路掉）。
+**缺密钥时的表现**：`pack:extension` 的默认模式与 `--no-shell` 需要两样不同的东西——清单 `sig` 用的**签名私钥**（缺省 `.update-sign-key.pem`，或 `--sign-key=` / `PCC_SIGN_KEY_FILE`）与 `hmac` 兼容字段用的 **HMAC 兼容钥**（缺省 `.update-hmac-key`，或环境变量 `PCC_UPDATE_KEY` / `--update-key=`），缺一样都 fail-fast（私钥与内置公钥不是一对也会当场中止）；`--shell-only` 出壳**不需要任何密钥**（壳里只嵌入公开的验签公钥）。只有 dev 不受影响（它靠空基址把整条远程通道短路掉）。
 
-### 出壳：`npm run pack:release`（快照：`npm run pack:snapshot`）
+### 出壳：`npm run pack:extension -- --channel=release --shell-only`（快照：`--channel=snapshot --shell-only`）
 
 命令串两步：`esbuild --release` → 组装分发目录，输出到：
 
@@ -362,7 +395,7 @@ extension/out/release/pocketcc-extension/
 └─ assets/        图标
 ```
 
-目录名固定不带版本号，便于朋友按同一路径加载、下次换壳原地覆盖。快照通道走 `npm run pack:snapshot`，输出到同构的 `extension/out/snapshot/pocketcc-extension/`（壳目录按「`extension/out/<通道>/pocketcc-extension/`」统一格式）——**两个目录的差别只有 `manifest.key`（⇒ 扩展 ID）与注入的基址**，其余逐字节同形。
+目录名固定不带版本号，便于朋友按同一路径加载、下次换壳原地覆盖。快照通道走 `npm run pack:extension -- --channel=snapshot --shell-only`，输出到同构的 `extension/out/snapshot/pocketcc-extension/`（壳目录按「`extension/out/<通道>/pocketcc-extension/`」统一格式）——**两个目录的差别只有 `manifest.key`（⇒ 扩展 ID）与注入的基址**，其余逐字节同形。
 
 release 构建相对开发包的差异：`minify: true` + **关闭 sourcemap** + 去 legal 注释。壳与远程体都只 minify、**不做二次混淆**（远程体执行的是你写的代码，可审计性优先）。
 
@@ -372,17 +405,17 @@ release 构建相对开发包的差异：`minify: true` + **关闭 sourcemap** +
 - 不做 CRX 与 `update_url` 自托管更新：普通 Windows 设备上会被标 `[BLOCKED]`、sideload 的 CRX 会被自动禁用，故升级能力全走「壳内远程体」这一条路。
 - 主城就绪后起功能与面板，并顺带弹一个署名欢迎页（非模态告知，不点也不影响使用；勾选「不再显示」后按浏览器记住，下次进入不再弹）。
 
-### 发远程体：`npm run publish:release`（快照：`npm run publish:snapshot`）
+### 发远程体：`npm run pack:extension -- --channel=release --no-shell`（快照：`--channel=snapshot --no-shell`）
 
 下面按正式通道写，快照走同一条流程、只是命令带 `--channel=snapshot`、目录换成各自那份（速查见上文「三档构建速查」）。
 
 前提：`esbuild.config.mjs` 顶部的 `UPDATE_BASES` 已填成真实地址（按通道取；留空即该通道不启用，脚本会 fail-fast）；发布端另持签名私钥。清单现在是**双字段**：`sig`（ECDSA P-256 签名，新壳只认它）与 `hmac`（HMAC-SHA256，仅为已分发的 1.0.0 旧壳保留的兼容字段）。三样东西各管各的，都是「换一次→重发壳」级别：
 
-| 组件 | 管什么 | 换掉的代价 |
-| --- | --- | --- |
-| `UPDATE_BASES[channel]` | **去哪拿**。清单地址 = 基址 + `latest.json`；正文地址 = 基址 + 清单里的相对 `file`。它是客户端唯一的信任边界 | 地址烧在壳里、面板刻意不提供配置项 → 换基址等于重发所有人手上的壳 |
-| `UPDATE_PUBKEY_SPKI`（公钥，`core/update-keys.js`） | **拿到的是不是我签的那份**。运行侧先比 SHA-256，再验 `sig`；公钥是公开常量，谁都能验、只有私钥能签 | 换密钥对 = 存量新壳对上任意新清单验签失败（连续三次熔断），只能重发壳 |
-| `PCC_UPDATE_KEY`（HMAC 兼容钥，`.update-hmac-key` 或环境变量） | 只为清单的 `hmac` 字段服务——1.0.0 旧壳还只认它 | **1.0.0 壳清零前既不能停发 `hmac`、也不能换这把钥**；清零后即可退役 |
+| 组件                                                           | 管什么                                                                                                       | 换掉的代价                                                            |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `UPDATE_BASES[channel]`                                        | **去哪拿**。清单地址 = 基址 + `latest.json`；正文地址 = 基址 + 清单里的相对 `file`。它是客户端唯一的信任边界 | 地址烧在壳里、面板刻意不提供配置项 → 换基址等于重发所有人手上的壳     |
+| `UPDATE_PUBKEY_SPKI`（公钥，`core/update-keys.js`）            | **拿到的是不是我签的那份**。运行侧先比 SHA-256，再验 `sig`；公钥是公开常量，谁都能验、只有私钥能签           | 换密钥对 = 存量新壳对上任意新清单验签失败（连续三次熔断），只能重发壳 |
+| `PCC_UPDATE_KEY`（HMAC 兼容钥，`.update-hmac-key` 或环境变量） | 只为清单的 `hmac` 字段服务——1.0.0 旧壳还只认它                                                               | **1.0.0 壳清零前既不能停发 `hmac`、也不能换这把钥**；清零后即可退役   |
 
 地址不是秘密（本来就在每个人手上），所以 `UPDATE_BASES` 写进仓库是设计使然；公钥同理。**私钥一旦入库，任何人 fork 就能自己签包**，所以它只在发布端（`.update-sign-key.pem`，已 gitignore），且发布前会用「私钥导出公钥 == 内置公钥」自检把错钥拦下。
 
@@ -436,33 +469,33 @@ node scripts/gen-update-sign-key.mjs --force  # 已有私钥时强制重生成�
 发版命令本身：
 
 ```bash
-# 在仓库根执行；--notes 会进清单供面板展示
-npm run publish:release -- --notes="修了自动下田卡格"
+# 在仓库根执行；--notes 会进清单供面板展示；--no-shell 只出远程体与清单
+npm run pack:extension -- --channel=release --no-shell --notes="修了自动下田卡格"
 ```
 
-脚本零第三方依赖，且**不直连 OSS**（AccessKey 不落脚本），只做四件事：跑一次 release 构建 → 对 `dist/remote.js` 算 SHA-256、用私钥签 `sig`（并顺带算 `hmac` 兼容字段）→ 落 `extension/out/release/oss/pocketcc-remote-<ver>.js` 与 `extension/out/release/oss/latest.json` → 自检「地址三处同值」（源码常量 / 已内联进 `background.js` 的值 / `manifest.host_permissions` 条目）与「私钥公钥是一对 + 壳产物含内置公钥」后打印上传清单与顺序，再按下一节传那两个文件。
+脚本零第三方依赖，且**不直连 OSS**（AccessKey 不落脚本），只做四件事：`--no-shell` 时跑一次 `esbuild --release --remote-only`（只重建 `dist/remote.js`，不跑壳打包、不传也不组装壳目录；默认发壳模式才由 `package-release.mjs` 同批构建壳与基线）→ 对 `remote.js` 算 SHA-256、用私钥签 `sig`（并顺带算 `hmac` 兼容字段）→ 落 `extension/out/release/oss/pocketcc-remote-<ver>.js` 与 `extension/out/release/oss/latest.json` → 自检「地址同值 / 私钥公钥是一对」（发壳模式另校验 `background.js` 内联基址与公钥、分发包 manifest）后打印上传清单与顺序，再按下一节传那两个文件。
 
 一次构建同时出「要上传的正文」与「分发包内基线」，两者逐字节一致、版本口径不分家。`extension/out/release/oss/` 里的旧版本正文不删：清单的 `versions[]` 留最近 5 条作回滚索引。
 
 其余旋钮：`--channel=` 是主旋钮（一次定下基址、待上传目录与分发目录，见上节与「发布通道」）；`--min=<ver>` / `--shell-min=<ver>` 是人工吊销位（低于它的版本不再供下载，客户端横幅改口为「此版本已停止支持，请重新加载扩展」且不给刷新按钮），缺省从上一份清单继承、**脚本绝不自动上抬**；`--oss-base=` 临时覆写（试跑 `--oss-base=` 会把该域名追加进 `extension/manifest.json`，不想入库就记得删；同 origin 不重复追加）；`--sign-key=<path>` 临时点名签名私钥（缺省 `PCC_SIGN_KEY_FILE` → `.update-sign-key.pem`；只影响本次签名，不进任何产物）；`--oss-dir=` / `--pkg-dir=` 单独点名目录（只在绕开通道缺省时用）；`--dry-run` 只算摘要与自检、待上传件不落盘，且**分发包只构建到 `.reviewtmp/dryrun-pkg-<通道>/`、绝不碰真实壳目录**（壳里只嵌入基址与公开公钥，任何私钥都不会进产物，试跑一把错钥也作废不了任何存量壳）。但**仍会跑一次 release 构建**，`extension/dist` 会变成发布形态，跑完记得 `npm run build` 回 dev。
 
-### 发壳：`npm run publish:release:shell`（快照：`npm run publish:snapshot:shell`）
+### 发壳：`npm run pack:extension -- --channel=release`（快照：`--channel=snapshot`）
 
-Chrome 的已解压扩展**不能自更新**（不走 CRX/update_url，见「出壳」），所以壳只能提醒、不能代装：客户端拉 `shell.json`，比对发布身份与本机壳身份，有新版就在面板出横幅和下载按钮；用户下载 zip → 解压覆盖原目录 → 扩展页点重新加载。发壳命令就是在日常发布上多带一个 `--shell`：
+Chrome 的已解压扩展**不能自更新**（不走 CRX/update_url，见「出壳」），所以壳只能提醒、不能代装：客户端拉 `shell.json`，比对发布身份与本机壳身份，有新版就在面板出横幅和下载按钮；用户下载 zip → 解压覆盖原目录 → 扩展页点重新加载。发壳就是默认的 `pack:extension`（同批产出远程体、壳目录、zip 与 `shell.json`）：
 
 ```bash
-npm run publish:release:shell -- --notes="壳：修任务栏图标对齐"
+npm run pack:extension -- --channel=release --notes="壳：修任务栏图标对齐"
 # 壳说明想与远程体说明分开写时：--shell-notes="..."（缺省复用 --notes）
 ```
 
-带 `--shell` 时脚本多出两件产物，与正文/清单同批落盘：
+默认模式（未加 `--no-shell`）多出两件产物，与正文/清单同批落盘：
 
 1. `extension/out/release/oss/pocketcc-extension-<ver>.zip`（快照通道带摘要：`pocketcc-extension-<ver>-<id8>.zip`）——把本次构建的分发目录整包压缩，zip 内顶层就是 `pocketcc-extension/`（与手动安装步骤一致）；压缩走系统后端（Windows 用 PowerShell `Compress-Archive`，其他平台用 `zip`），失败即中止，可人工压缩后重跑。
 2. `extension/out/release/oss/shell.json`——六键清单：`latest` / `id` / `file` / `sha256`（zip 文件的）/ `size` / `notes` + `publishedAt`。`id` 是壳安装包的**内容身份**（与包内 `dist/shell-id.json` 同一个值），`sha256` 是 zip 文件本身的摘要（手工核对下载件用）。无 `versions` 历史：旧的 zip 留在 OSS 供回滚，清单只指「当前最新」一份。`file` 只认相对路径，客户端用壳内基址拼地址（与 `latest.json` 同一套 `assertUrl` 纪律）。
 
 **壳的发布身份与远程体同一套策略**：正式通道身份 = 版本号（发壳必须抬 `Z++`，同号重发谁都不会收到提醒，脚本当场告警）；快照通道身份 = `版本号@壳内容摘要前 8 位`，版本号可以钉住不动、**同号换包也算新发布**（zip 名带 `-<id8>`，不会覆盖 immutable 的旧对象）。壳身份来自包内 `dist/shell-id.json`：打包脚本对分发目录全部文件（除该文件自身）按路径序算 sha256 写进去，运行中的壳用 `chrome.runtime.getURL` 读它，与 `shell.json.id` 比对。所以快照通道日常重发壳不必抬号；但**第一个携带 `shell-id.json` 的壳仍需一次抬号送达**——更旧的壳没有这个文件，判据退化为只比版本号，摘要能力从装上它之后的下一次发壳开始生效。
 
-日常只发远程体时**不要**带 `--shell`，zip 与 `shell.json` 一个字不碰。
+日常只发远程体时加 `--no-shell`，zip 与 `shell.json` 一个字不碰。
 
 `shell.json` 与 `latest.json` 的分工：`latest.json` 的 `shellMin` 是**硬闸**（壳低于它直接断远程体，刷新无用）；`shell.json` 的 `latest` 是**软提醒**（提示可以去下载新壳，不拦当前使用）。另外提醒能力只能在「已经装了带此逻辑的壳」之后生效——旧壳压根不拉 `shell.json`，所以第一次真正弹出提醒，是在下一个壳版本发布之后（本版 `latest` 与本机壳号相等时不提示，属预期）。唯一的例外是 1.0.0 壳：它这一跳由正文内置提醒补上（见下段）。
 
@@ -478,9 +511,9 @@ npm run publish:release:shell -- --notes="壳：修任务栏图标对齐"
 
 **同号双通道是故意支持的**：`1.3.0` 发过快照，转正就以 `--channel=release` 再发一次同一个 `1.3.0`，不必升号——两条通道各读各的 `prev`、各记各的版本史，一次发布不会拿另一档的正文来比摘要（`publish-oss.mjs` 的「同号摘要不同」告警也就只在 release 生效）。至于**同一条通道内能不能同号重发**，两档分道：release 仍是一号一正文（`cmpVer` 相等即 `stay`，已拿到的人不会重下），要重发就 `Z++`；snapshot 比的是发布身份（`版本号@摘要前 8 位`），同号只要正文不同就会推下去，不必为了「让人重下一份」而抬号（哪一段抬、为什么不能拿后缀当通道、为什么摘要不并进版本号，见上文「版本号规则」与「快照通道的发布身份」）。
 
-> 早期本节写过「快照版本号只能走第四段（`1.1.0.1`）」，那是通道还没成为独立维度时的绕行办法，**现已作废**，别再照做（理由见 [ADR-0003](docs/adr/0003-release-channels.md)）。快照壳也是一次性人工动作：装 `extension/out/snapshot/pocketcc-extension/` 那一层，它与正式壳是**两个不同 ID**，能共存于浏览器，但记得只启用一个。快照稳定了转正：跑 `npm run publish:release`，朋友侧照旧无需任何动作。
+> 早期本节写过「快照版本号只能走第四段（`1.1.0.1`）」，那是通道还没成为独立维度时的绕行办法，**现已作废**，别再照做（理由见 [ADR-0003](docs/adr/0003-release-channels.md)）。快照壳也是一次性人工动作：装 `extension/out/snapshot/pocketcc-extension/` 那一层，它与正式壳是**两个不同 ID**，能共存于浏览器，但记得只启用一个。快照稳定了转正：跑 `npm run pack:extension -- --channel=release`，朋友侧照旧无需任何动作。
 
-dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中断——它没有基址也没有可签的正文，发布它没有意义。
+dev 通道刻意没发布命令：`pack:extension -- --channel=dev` 会被入口直接拒绝——它没有基址也没有可签的正文，发布它没有意义。
 
 ### 上传到 OSS（顺序不能反）
 
@@ -489,7 +522,7 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 3. 传 `extension/out/release/oss/latest.json`，HTTP 头填 `Cache-Control: no-cache` —— 不设，新版会被缓存挡住，最长要等一轮 alarms（4h）才看得见。以后每次发版：正文是**新增**，清单是**覆盖**。
 4. 传完别在控制台编辑这两个文件：字节一改摘要/签名就对不上。`Content-Type` 不用管（客户端只按文本读）；清单里的 `size` 仅展示，真校验认 `sha256` + `sig`（1.0.0 旧壳认 `hmac`，故两个字段都得在）。
 
-发壳那批（`--shell`）多两项，顺序同样「数据文件在前、清单最后」：先传 `pocketcc-extension-<ver>.zip`（同样 `immutable`，文件名带版本号），再传 `shell.json`（`no-cache`）。漏传 `shell.json` 只是没人收到壳提醒（静默降级），不会影响远程体升级。
+发壳那批（默认打包）多两项，顺序同样「数据文件在前、清单最后」：先传 `pocketcc-extension-<ver>.zip`（同样 `immutable`，文件名带版本号），再传 `shell.json`（`no-cache`）。漏传 `shell.json` 只是没人收到壳提醒（静默降级），不会影响远程体升级。
 
 发快照时上面四步一字不改，只把本地待上传目录 `extension/out/release/oss/` 换成 `extension/out/snapshot/oss/`、OSS 上的目标前缀换成 `/extension/snapshot/`（正文文件名多了一段摘要，不影响步骤）。**两个通道的文件绝不互抄**：清单里的 `hmac`/`sig` 虽同钥可算，但 `versions[]` 回滚史各自一份。
 
@@ -503,9 +536,9 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 
 **第一次装完什么都不会发生，这是对的**：包内基线的版本 = `manifest.version`，清单的 `latest` 也是同号、正文又同源于一次构建（快照通道连摘要也一致 ⇒ 同一个发布身份），`pickBundle` 走到「身份未变」→ `stay / uptodate`，既不下载也不出横幅。此时通道状态应为 `uptodate`，面板不给任何升级提示；出现 `unconfigured`（基址或验签公钥没吃到）、`failed`（校验未通过）或 `fused`（已熔断）才是问题。
 
-要验整条下载链路：正式通道发一个真新版本，只把根 `package.json` 的 `version` 按上节规则抬一级（小修小补就 `1.0.0` → `1.0.1`，**代码一行不用改**——版本号会内联进远程体的 `__PCC_VERSION__`，正文天然与上一版字节不同，不撞同号禁忌），`npm run publish:release` → 只传 `pocketcc-remote-1.0.1.js` + 覆盖 `latest.json` → 游戏页**刷新一次**收到横幅「新版 v1.0.1 已下载完成，刷新页面即生效」→ **再刷新一次**才生效，面板转为「已下载的新版 · v1.0.1」。这两次刷新的分工就是整套设计：第一次只走「取清单 → 下正文 → 验签 → 落缓存」，第二次才由壳从缓存 handOff。
+要验整条下载链路：正式通道发一个真新版本，只把根 `package.json` 的 `version` 按上节规则抬一级（小修小补就 `1.0.0` → `1.0.1`，**代码一行不用改**——版本号会内联进远程体的 `__PCC_VERSION__`，正文天然与上一版字节不同，不撞同号禁忌），`npm run pack:extension -- --channel=release --no-shell` → 只传 `pocketcc-remote-1.0.1.js` + 覆盖 `latest.json` → 游戏页**刷新一次**收到横幅「新版 v1.0.1 已下载完成，刷新页面即生效」→ **再刷新一次**才生效，面板转为「已下载的新版 · v1.0.1」。这两次刷新的分工就是整套设计：第一次只走「取清单 → 下正文 → 验签 → 落缓存」，第二次才由壳从缓存 handOff。
 
-快照通道要验同一条链路不必抬号：代码改一处（或干脆不改，只等构建时间戳类字节变）再 `npm run publish:snapshot`，新正文摘要就与基线不同，客户端会把它当另一份发布拉下来——面板上两份正文会显示为 `v1.0.0@03b39054`（正在运行）与 `v1.0.0@aa11bb22`（本地已就绪）。
+快照通道要验同一条链路不必抬号：代码改一处（或干脆不改，只等构建时间戳类字节变）再 `npm run pack:extension -- --channel=snapshot --no-shell`，新正文摘要就与基线不同，客户端会把它当另一份发布拉下来——面板上两份正文会显示为 `v1.0.0@03b39054`（正在运行）与 `v1.0.0@aa11bb22`（本地已就绪）。
 
 ### OSS 一次性配置
 
@@ -524,12 +557,12 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 
 四层提示，打扰度递增、条件互斥：
 
-| 层 | 出现条件 | 内容与动作 |
-| --- | --- | --- |
-| 浮动图标角标 | 有已下载待生效的新版 | 右上角小圆点，`title`「新版本已就绪」；点「稍后」不熄它（常驻低打扰提醒） |
-| 面板横幅 | 同上 | 「新版 v1.4.0 已下载完成，刷新页面即生效」（快照通道写成发布身份 `v1.0.0@aa11bb22`）+「立即刷新 / 稍后」 |
-| 欢迎页脚 | 同上 | `pocketcc v1.3.0 · 新版 v1.4.0 已就绪，刷新页面即生效`，纯告知不拦人；快照通道另在号后挂摘要与通道名 |
-| 「系统」tab | 常驻只读 | 壳版本（挂特征码，有更新时给出可升身份）、远程体版本与来源（已下载的新版 / 包内基线）、本地已就绪、待生效、最近检查时刻、「检查更新」、自动升级开关、「清除已下载包」；快照通道壳与远程体身份都挂摘要前 8 位，完整 sha256 见值行悬停提示 |
+| 层           | 出现条件             | 内容与动作                                                                                                                                                                                                                               |
+| ------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 浮动图标角标 | 有已下载待生效的新版 | 右上角小圆点，`title`「新版本已就绪」；点「稍后」不熄它（常驻低打扰提醒）                                                                                                                                                                |
+| 面板横幅     | 同上                 | 「新版 v1.4.0 已下载完成，刷新页面即生效」（快照通道写成发布身份 `v1.0.0@aa11bb22`）+「立即刷新 / 稍后」                                                                                                                                 |
+| 欢迎页脚     | 同上                 | `pocketcc v1.3.0 · 新版 v1.4.0 已就绪，刷新页面即生效`，纯告知不拦人；快照通道另在号后挂摘要与通道名                                                                                                                                     |
+| 「系统」tab  | 常驻只读             | 壳版本（挂特征码，有更新时给出可升身份）、远程体版本与来源（已下载的新版 / 包内基线）、本地已就绪、待生效、最近检查时刻、「检查更新」、自动升级开关、「清除已下载包」；快照通道壳与远程体身份都挂摘要前 8 位，完整 sha256 见值行悬停提示 |
 
 异常分路：网络失败/超时静默 + 系统 tab 记「最近检查失败」，下轮 alarms 自愈（连续 3 次即熔断停用远程通道）；验签失败必须可见——「更新包校验未通过，仍在使用 v<当前>」是**被篡改的唯一信号**；远程体执行抛错 → 壳当场降级跑包内基线并把那一版隔离（防「刷新即崩」循环）；被吊销 → 横幅不给「立即刷新」（刷新无用，必须换壳）。日志分级照项目约定：网络类 `info`、验签失败/熔断/执行降级 `warn`、逐轮细节 `debug`。
 
@@ -537,22 +570,22 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 
 ## 使用
 
-- 游戏页右下角浮动图标（可拖拽，位置记忆）；点开为左 TAB + 右卡片面板，六个类别（与 `core/menu.js` 的 `CATEGORIES` 1:1，也与 `feats/` 目录层级对齐）：
+- 游戏页右下角浮动图标（可拖拽，位置记忆），点开或右键页面任意处呼出固定尺寸面板（设计宽 570，默认居中显示，可按住标题栏拖动且自动钳制在视口内，切 TAB 后位置/尺寸不变；窄视口随视口收缩）：三端共用 6 个类别（**玩家设置 / 联盟设置 / 活动设置 / CQ26印石 / 战斗设置 / 系统设置**，与 `core/menu.js` 的 `CATEGORIES` 1:1，也与 `feats/` 目录层级对齐）；结构为标题栏（标题 + 钻石胶囊 + 主题/收起）+ 类别 TAB（lg 左栏竖排，窄档顶部横滑）+ 当前类别 pane（组卡子项全档单列网格：标签 + 内联状态 + 勾选）：
   - **玩家设置** — 「基础设置」组（每日补给 / 广告领钻石 / 自动收取金币 / 军火库生产 / 秘密武器空投 / 一键领取 / 每日特惠 / 生日祝福，只出勾选，组内子项把当日次数内联到开关行）；机械制药、玩家点赞、战争之源、卡车争夺、自动下田、自动打野、惧星集结、雷达任务、次元矿洞、异能兽培育、城市技能各自为独立卡片（可展开详细参数）。
   - **联盟设置** — 「基础设置」组（联盟帮助 / 联盟礼物 / 联盟科技 / 联盟守卫 / 联盟保卫战，只出勾选）；联盟集结、联盟机甲、遗迹奖励为独立卡片。
   - **活动设置** — 「基础设置」组（海上夺宝 / 重装母舰 / 领域寻宝 / 假面舞会，只出勾选）；泰坦祝福、花车空投、占领发射井、异能秘境、夺宝奇兵为独立卡片。
-  - **CQ26印石** — 「基础设置」组（战区宝藏 / 遗失之箱 / 能量补充车队 / 急速解冻，只出勾选）；雪原列车、霜之密所抢购、荒芜冰原矿区、猛犸突袭、冰原巨熊、保卫能量、巨兽盛宴为独立卡片。**整个 TAB 受活动闸门 `cq26Open` 管**：赛季未开启（含符号投影不可得）时该 TAB 置灰不可点，不误导玩家「开了却没跑」。
+  - **CQ26印石** — 「基础设置」组（战区宝藏 / 遗失之箱 / 能量补充车队 / 急速解冻，只出勾选）；雪原列车、霜之密所抢购、荒芜冰原矿区、猛犸突袭、冰原巨熊、保卫能量、巨兽盛宴为独立功能项。**整个类别受活动闸门 `cq26Open` 管**：赛季未开启（含符号投影不可得）时该类别及其二级项置灰不可点，不误导玩家「开了却没跑」。
   - **战斗设置** — 快捷战斗（触屏快捷条显隐三态 + 按钮布局拖拽 + 城皮切换字段）、奉旨出征、自动防御、快速修理。
-  - **系统设置** — 聊天窗口、全局地图、镜头跳转、自动重连、后台保活、网络日志、事件日志、报文录制、日志上送，以及只读的「软件更新」（版本与来源/已就绪版本/最近检查时刻）、「设置备份」（导出 / 导入，见下文）与「快捷键一览」。聊天窗口/全局地图/镜头跳转三行的标题行带「唤出」按钮：点一下直接开对应浮层并收起面板（手机无快捷键时的入口）。
+  - **系统设置** — 运行日志、聊天窗口、全局地图、镜头跳转、自动重连、定时刷新、后台保活、快捷键一览。四张浮层功能卡（聊天窗口/全局地图/镜头跳转/运行日志）标题行带「唤出」按钮与对应快捷键说明（`Ctrl+K`/`Ctrl+M`/`Ctrl+G`/`Ctrl+L`）：点一下直接开对应浮层并收起面板（手机无快捷键时的入口）；聊天窗口/全局地图/镜头跳转未启用时按钮置灰不可点、对应快捷键不响应且不消费事件，取消勾选会关闭已打开的对应浮层；行为日志浮窗（`Ctrl+L`/唤出）独立于系统日志开关与 dashcam 能力，三端恒可用。系统 pane 顺序为：聊天窗口 → 全局地图 → 镜头跳转 → 运行日志卡（默认折叠，卡头启用 checkbox 为系统日志实时上报开关：内含「系统日志」区〔等级四档默认 `debug`、实时上报与端口；实时上报行与端口不随勾选置灰/禁用，iOS 无 dashcam 保持禁用降级〕与「行为日志」区〔说明文案与「清空行为日志」按钮，点击切行内确认后清内存/once/已落盘分块；iOS 仍可用〕）→ 自动重连 → 定时刷新 → 后台保活 → 快捷键一览 → 软件更新卡 → 设置备份卡。软件更新与设置备份**不再弹独立对话框**：更新卡展示版本状态并可检查更新/清除已下载包/立即刷新，刷新与清除在卡内切行内确认；备份卡提供导出/导入入口，导入选文件后在卡内核对文件名、覆盖范围与跨账号提醒，取消/确认均在卡内完成；旧三格系统动作栏（更新/备份/退出）与退出确认弹窗 `#pc-sysdlg` 已移除。系统日志只走浏览器 Console 与 dashcam，不提供面板内诊断视图；行为日志由独立浮窗展示（300 行上限、连续同文案折叠、拖拽缩放几何记忆），与系统日志互不影响。
 - 组开关是主闸门：关掉整组即停用全部子项，重新打开恢复各子项之前的勾选（意图存 `intentEnabled`，不丢失）；子项仍可单独勾选。改动即存即生效。新功能默认关闭（不未经同意发游戏包），只有会话层的自动重连与后台保活默认开启。
 - 只出 checkbox 的功能（各组日常项）不展示详细参数，也就不把这些参数写入 local，一律用 descriptor 默认值（只持久化启用/意图两个开关态）；展示字段的功能（快捷战斗、联盟集结、次元矿洞、自动重连等）才全量持久化。
-- 面板顶部「战斗模式」为全局开关（或热键 `F8` 直接切换日常/战斗）：开启后派行军类功能挂起、图标转红热态；关闭即恢复并补扫一轮。
-- 快捷键一览见面板「系统设置」（读 `core/hotkeys.js` 注册表实时渲染），或直接记：`Tab` 飞回基地 / `H` 基地↔大世界 / `B` 背包 / `Esc` 关弹窗回退 / `1-8`+`G` 战斗面板选预设并出征 / `Shift+1-8` 快捷三连攻击 / `F8` 战斗模式 / `Ctrl+K` 聊天浮层 / `Ctrl+M` 全局地图浮层 / `Ctrl+G` 镜头跳转浮层。
-- 配置存于扩展自己的 `chrome.storage.local`，**每个 UID 下固定两个键**：`pocketcc.config`（用户配置 blob：功能开关/参数/组闸门/图标位置/日志开关）与 `pocketcc.data`（运行期数据 blob：联盟集结当日计数、矿洞预算账本等，写入频繁）。两者互不干扰，「设置备份」只读前者、也只写前者。键统一 `pocketcc.` 前缀；**游戏自身的 LocalStorage 键（登录态等）原样不动**。
+- 面板「战斗设置」中的「战斗模式」为全局开关（或热键 `F8` 直接切换日常/战斗）：开启后派行军类功能挂起、图标转红热态；关闭即恢复并补扫一轮。
+- 快捷键一览见面板「系统设置」（读 `core/hotkeys.js` 注册表实时渲染），或直接记：`Tab` 飞回基地 / `H` 基地↔大世界 / `B` 背包 / `Esc` 关弹窗回退 / `1-8`+`G` 战斗面板选预设并出征 / `Shift+1-8` 快捷三连攻击 / `F8` 战斗模式 / `Ctrl+K` 聊天浮层 / `Ctrl+M` 全局地图浮层 / `Ctrl+G` 镜头跳转浮层 / `Ctrl+L` 行为日志浮窗（前四项浮层中的聊天/地图/跳转仅对已启用功能响应，行为日志浮窗三端恒可用，不随系统日志开关变化）。
+- 配置存于扩展自己的 `chrome.storage.local`，**每个 UID 下固定两个配置键**：`pocketcc.config`（用户配置 blob：功能开关/参数/组闸门/图标位置/日志开关）与 `pocketcc.data`（运行期数据 blob：联盟集结当日计数、矿洞预算账本等，写入频繁）。两者互不干扰，「设置备份」只读前者、也只写前者。行为日志的元数据与分块同样走 UID 命名空间下的 `storage.slot`（`pocketcc.behaviorLog.meta` / `pocketcc.behaviorLog.c.<seq>`），不进配置备份。键统一 `pocketcc.` 前缀；**游戏自身的 LocalStorage 键（登录态等）原样不动**。
 
 ### 设置备份（导出 / 导入）
 
-面板「系统设置」tab 的「设置备份」卡，两个按钮都在**远程体侧**完成，不动壳文件：导出用页面内 `<a download>`（`chrome.downloads` 要在壳侧加权限与消息通道），也不用系统保存框（那会让玩家改名，而文件名可预期正是这个功能要给的保证）。
+系统设置 pane 的「设置备份」卡（手机旧版同名卡片，位于「系统操作」分区之前；卡内提供导出 / 导入入口与状态行）：不再弹出独立对话框；导入选文件后在卡内切到行内确认视图，展示文件名、备份时间、项数、同名覆盖提示与跨账号提醒，取消/确认均在卡内完成且取消不落盘。两个动作都在**远程体侧**完成，不动壳文件：桌面导出用页面内 `<a download>`（`chrome.downloads` 要在壳侧加权限与消息通道），Android 走原生桥 `saveTextFile`，也不用系统保存框（那会让玩家改名，而文件名可预期正是这个功能要给的保证）。
 
 - **只导设置，不导数据**：正文就是配置 blob `pocketcc.config` 的全部内容——功能开关与详细参数、菜单组闸门、图标位置、各浮窗几何。运行数据不带：`pocketcc.data` 与 `storage.slot` 下的分片（当日计数、矿洞账本、地图扫描缓存…）是引擎从服务器镜像出来的事实，搬去另一台机器只会以陈旧值参与决策。
 - **文件名** `pocketcc-<UID>-YYYYMMDD-HHMMSS.json`（本地时刻）：大端写使「按名称排序」就是「按时间排序」，UID 进名字是为了多账号备份混在一个文件夹里也分得开。不用 Unix 时间戳（`1795745428000` 得换算才认得哪天）。

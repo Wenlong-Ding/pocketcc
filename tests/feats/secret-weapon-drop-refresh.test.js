@@ -19,7 +19,8 @@ globalThis.chrome = globalThis.chrome || {
 };
 
 const { game } = await import('../../extension/src/core/game.js');
-const { airDropDomain } = await import('../../extension/src/feats/player/secret-weapon-drop/api.js');
+const { airDropDomain } =
+  await import('../../extension/src/feats/player/secret-weapon-drop/api.js');
 
 /** 模拟 __require 的模块信封（__esModule+default 才会被 ns 解包） */
 function moduleOf(ctrl) {
@@ -34,9 +35,7 @@ test('refreshSkillState：调原生 requestSkillData 并透传回调', () => {
     },
   };
   test.mock.method(game, 'get', (name) =>
-    name === 'PlayerSkillController'
-      ? moduleOf({ getInstance: () => ctrl })
-      : null,
+    name === 'PlayerSkillController' ? moduleOf({ getInstance: () => ctrl }) : null,
   );
   const cb = () => {};
   assert.equal(airDropDomain.refreshSkillState(cb), true);

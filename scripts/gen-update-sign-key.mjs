@@ -52,7 +52,7 @@ console.log(
     `  公钥 → ${pubFile.replace(root, '')}`,
     `  指纹 → ${fp}`,
     '',
-    '  下一步：npm run publish:snapshot 会同时产出 hmac（兼容旧壳）与 sig（新壳验签）。',
+    '  下一步：npm run pack:extension -- --channel=snapshot 会同时产出 hmac（兼容旧壳）与 sig（新壳验签）。',
     '  纪律：先发带 sig 的清单，再发内置公钥的新壳；顺序反了，新壳会拒绝所有新清单。',
   ].join('\n'),
 );

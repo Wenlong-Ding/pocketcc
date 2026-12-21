@@ -31,6 +31,7 @@ import { installUpdateMirror, runSource } from './core/update-client.js';
 import { startSceneWatcher, getCurrentScene } from './core/scene-watcher.js';
 import { worldState } from './core/world/state.js';
 import { installModeGate } from './core/mode.js';
+import { startBehaviorLogPersistence, hydrateBehaviorLog } from './core/behavior-log.js';
 
 (() => {
   if (window.__pocketccInited) return;
@@ -38,6 +39,8 @@ import { installModeGate } from './core/mode.js';
 
   /** @type {ReturnType<createLog>} 启动编排日志器（tag=CORE） */
   const logCore = createLog('CORE');
+  /** @type {ReturnType<createLog>} 后台保活日志器（tag=KEEP-ALIVE，反节流熔断自检播报） */
+  const logKeepAlive = createLog('KEEP-ALIVE');
 
   /** @type {Promise<void>} 配置读盘完成的 promise（主城门控放行后据此推功能配置） */
   let configsReady = Promise.resolve();
@@ -126,6 +129,7 @@ import { installModeGate } from './core/mode.js';
     startSceneWatcher();
     startWatchdogSignals();
     installModeGate();
+    startBehaviorLogPersistence();
     installAutoLogin();
     startPlayerWatch();
     configsReady = Promise.resolve()
@@ -150,18 +154,19 @@ import { installModeGate } from './core/mode.js';
       // 主城就绪：加载期专用的 60Hz 满速驱动到此为止，先降为常驻档兜底（配置未读到也收得住）；
       // 真正「常驻还是彻底交还」由 configs.keepAlive 决定，registry.startFeatures 里 internal apply 随后精确落位
       if (window.pocketccAntiThrottle) window.pocketccAntiThrottle.downshift();
-      configsReady.then(() => {
+      configsReady.then(async () => {
         startFeatures();
         // 反节流熔断自检：心跳不可用时保活实际已失效（面板仍显示开着），留一条可检索的 warn 进日志上送。
         const at = window.pocketccAntiThrottle;
         if (at && typeof at.status === 'function') {
           try {
             if (at.status().broken)
-              logCore.warn(
+              logKeepAlive.warn(
                 'anti-throttle heartbeat ticker is broken; keep-alive inactive until reload.',
               );
           } catch (e) {}
         }
+        await hydrateBehaviorLog().catch(() => {});
         mountUI();
         // 欢迎页只同步挂载，不进启动链：等它的那份 promise 由用户的手速决定，不该压在功能与面板之前
         showWelcome();

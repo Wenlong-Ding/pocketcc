@@ -50,10 +50,10 @@ const PATCH_KEY = '__pccGatherOrigGetters';
 function presetCtl() {
   var m = game.get('PresetMarchController');
   return (
-    m &&
-    ((m.default && m.default.instance) ||
-      m.instance ||
-      (m.PresetMarchController && m.PresetMarchController.instance)) ||
+    (m &&
+      ((m.default && m.default.instance) ||
+        m.instance ||
+        (m.PresetMarchController && m.PresetMarchController.instance))) ||
     null
   );
 }
@@ -206,7 +206,8 @@ export const gatherPreset = {
     if (!pm) return { ok: false, reason: 'controller-unavailable' };
     var proto = Object.getPrototypeOf(pm);
     var patched = [];
-    if (!proto[PATCH_KEY]) Object.defineProperty(proto, PATCH_KEY, { value: {}, enumerable: false });
+    if (!proto[PATCH_KEY])
+      Object.defineProperty(proto, PATCH_KEY, { value: {}, enumerable: false });
     var names = ['gatherPresetMarchOpen'];
     for (var i = 0; i < names.length; i++) {
       var name = names[i];
@@ -280,7 +281,10 @@ export const gatherPreset = {
   slotCount() {
     var pm = presetCtl();
     try {
-      var n = pm && typeof pm.getPresetMarchCount === 'function' ? pm.getPresetMarchCount(PRESET_TYPE_GATHER) : 0;
+      var n =
+        pm && typeof pm.getPresetMarchCount === 'function'
+          ? pm.getPresetMarchCount(PRESET_TYPE_GATHER)
+          : 0;
       return Number(n) > 0 ? Math.floor(Number(n)) : GATHER_SLOT_COUNT;
     } catch (e) {
       return GATHER_SLOT_COUNT;

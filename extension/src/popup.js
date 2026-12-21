@@ -29,6 +29,7 @@ import {
   parseToken,
   sanitizeName,
   serializeAccount,
+  sortAccountsForDisplay,
 } from './core/accounts-io.js';
 
 /** @type {string} 游戏页匹配模式（与 manifest content_scripts 同源；仅作 chrome.tabs.query 的 URL 过滤兜底） */
@@ -447,9 +448,7 @@ function showScreen(id) {
 function render() {
   const list = document.getElementById('list');
   list.textContent = '';
-  const accounts = listAccounts(doc);
-  // 当前账号置顶（只影响展示顺序，不改库存序）；sort 稳定，其余仍按上次登录时间倒序
-  accounts.sort((a, b) => Number(a.uid !== currentUid) - Number(b.uid !== currentUid));
+  const accounts = sortAccountsForDisplay(listAccounts(doc), currentUid);
   if (accounts.length) {
     for (const rec of accounts) list.appendChild(buildRow(rec));
   } else {
@@ -874,17 +873,17 @@ async function probe() {
         );
       } else {
         const isNew = !doc.entries[p.uid];
+        const old = doc.entries[p.uid];
         const now = Date.now();
         // lastLoginTime 取 token 签发时刻（[4] 字段，真机实证）：无论何时捕获都稳定，
-        // 不会因为「打开 popup 看一眼」把排序刷成当前时刻。
+        // 不会因为「打开 popup 看一眼」把排序刷成当前时刻；只前进不回退（登录回写可能已刷新到更新值）。
         const rec = normalizeRecord({
           uid: p.uid,
           serverInfoToken: captured.token,
-          lastLoginTime: p.issuedAt || now,
+          lastLoginTime: Math.max(Number(old && old.lastLoginTime) || 0, p.issuedAt || now),
           savedAt: now,
         });
         if (rec) {
-          const old = doc.entries[rec.uid];
           if (old && old.name !== defaultName(old.uid)) rec.name = old.name;
           doc.entries[rec.uid] = rec;
           currentUid = rec.uid;
