@@ -1,6 +1,8 @@
 // OSS 发布一条龙（仅构建期，零第三方依赖）：
-//   npm run publish:release      # 正式通道
-//   npm run publish:snapshot     # 快照通道
+//   统一入口（仓库根执行）：
+//   npm run pack:extension -- --channel=release --no-shell    # 正式通道，只出远程体与 latest.json
+//   npm run pack:extension -- --channel=snapshot --no-shell   # 快照通道，只出远程体与 latest.json
+//   不带 --no-shell 时默认同时产壳 zip + shell.json（等价 pack:extension 默认模式）。
 // 职责：跑一次 release 构建 → 对远程体算 sha256 + HMAC（仅兼容旧壳）+ ECDSA 签名（新壳验签）
 //      → 落「待上传件」到该通道的目录 → 生成/合并 latest.json → 自检升级地址/公钥三处同值 → 打印 OSS 控制台的上传清单与顺序。
 // 密钥：ECDSA 私钥在仓库根 `.update-sign-key.pem`，HMAC 兼容钥在 `.update-hmac-key`（都 gitignore，绝不入库/进客户端）；
@@ -11,7 +13,7 @@
 //
 // 发布通道（--channel=snapshot|release，缺省 release）是单一旋钮，一次定下三件事：
 //   基址（由 esbuild 的 UPDATE_BASES 按通道取）、待上传目录、分发壳目录；三条线各自一份 latest.json，
-//   所以快照不会推给正式版用户。两条通道的**发布身份**不同：正式按版本号（升不升号由你拿主意，转正就重跑一次 publish:release），
+//   所以快照不会推给正式版用户。两条通道的**发布身份**不同：正式按版本号（升不升号由你拿主意，转正就重跑一次 pack:extension -- --channel=release），
 //   快照按「版本号@摘要前 8 位」：版本号可以长期钉在同一个号上，每次重发都是一份新正文（文件名与清单标签都跟着摘要走）。
 import { readFile, writeFile, mkdir, rm, mkdtemp } from 'node:fs/promises';
 import { createHash, createHmac, createPublicKey, sign as cryptoSign } from 'node:crypto';
@@ -57,8 +59,10 @@ function die(message) {
 
 /** @type {boolean} 干跑：只算摘要与自检，不落任何待上传件 */
 const dryRun = process.argv.includes('--dry-run');
-/** @type {boolean} 同批发壳：额外产出 zip 安装包与 shell.json 提醒清单（日常只发远程体时不带此旗标，两个壳件一个字不碰） */
+/** @type {boolean} 同批发壳：额外组装分发壳目录、产出 zip 安装包与 shell.json 提醒清单 */
 const withShell = process.argv.includes('--shell');
+/** @type {boolean} 只发远程体（--no-shell 经统一入口映射而来）：只重建 dist/remote.js，不组装/不触碰壳目录 */
+const remoteOnly = !withShell;
 
 /** @type {'dev'|'snapshot'|'release'} 发布通道：目录与基址全由它派生（--oss-dir / --pkg-dir / --oss-base 可逐项覆写） */
 const channel = String(argVal('channel') ?? 'release').trim();
@@ -116,9 +120,11 @@ const customOssDir = argVal('oss-dir') !== undefined;
 const ossDir = resolvePath(argVal('oss-dir')) || `${root}${OSS_DIRS[channel]}`;
 /** @type {string} 本通道的分发目录缺省值 */
 const pkgDefault = `${root}${PKG_DIRS[channel]}`;
-/** @type {string} 分发目录（壳 + 包内基线）；--pkg-dir= 优先，其次由 --oss-dir 派生，否则按通道取 */
-let pkgDir =
-  resolvePath(argVal('pkg-dir')) || (customOssDir ? derivePkg(ossDir) : '') || pkgDefault;
+/** @type {string} 分发目录（壳 + 包内基线）；只发远程体时不解析也不触碰 */
+let pkgDir = '';
+if (withShell) {
+  pkgDir = resolvePath(argVal('pkg-dir')) || (customOssDir ? derivePkg(ossDir) : '') || pkgDefault;
+}
 
 /**
  * 相对仓库根的显示形式，供日志用
@@ -129,13 +135,14 @@ function rel(dir) {
   return dir.startsWith(root) ? dir.slice(root.length) : dir;
 }
 
-if (channel !== 'release' || pkgDir !== pkgDefault) {
+if (channel !== 'release' || (withShell && pkgDir !== pkgDefault)) {
   console.log(
-    `[publish-oss] 通道 ${channel}：待上传件→ ${rel(ossDir)}/，分发壳→ ${rel(pkgDir)}/` +
+    `[publish-oss] 通道 ${channel}：待上传件→ ${rel(ossDir)}/` +
+      (withShell ? `，分发壳→ ${rel(pkgDir)}/` : '（只发远程体，不产壳也不碰壳目录）') +
       `（正式通道仍为 ${OSS_DIRS.release}/ 与 ${PKG_DIRS.release}/）`,
   );
 }
-if (channel !== 'release' && pkgDir === PKG_DEFAULT) {
+if (withShell && channel !== 'release' && pkgDir === PKG_DEFAULT) {
   console.warn(
     `[publish-oss] 注意：${channel} 通道仍会把壳写进 ${rel(PKG_DEFAULT)}/，那是要发朋友的那一份。` +
       ` 请用 --pkg-dir= 指一个独立目录（或干脆不传，脚本会按通道落到 ${pkgDefault.slice(root.length)}/）。`,
@@ -147,9 +154,9 @@ if (channel !== 'release' && pkgDir === PKG_DEFAULT) {
 /** @type {string} 真实分发壳目录（仅供展示；干跑时构建会被引到临时位，这里仍指人手上那一份） */
 const pkgReal = pkgDir;
 
-// 干跑绝不碰分发壳：只为取到与待传件同批的 remote.js 算摘要，壳构建固定落到临时位，
-// 绝不覆盖人手上真实分发包的目录（那里可能正用于重装/比对）。壳里只嵌入基址与公开公钥，私钥不落任何产物。
-if (dryRun) pkgDir = `${root}.reviewtmp/dryrun-pkg-${channel}`;
+// 干跑绝不碰分发壳：发壳模式下只为取到与待传件同批的 remote.js 算摘要，壳构建固定落到临时位，
+// 绝不覆盖人手上真实分发包的目录（那里可能正用于重装/比对）。只发远程体时本就不组装壳目录。
+if (withShell && dryRun) pkgDir = `${root}.reviewtmp/dryrun-pkg-${channel}`;
 
 /** @type {string} HMAC 兼容钥文件：--update-key-file= > 环境变量 PCC_UPDATE_KEY_FILE > 仓库根 .update-hmac-key */
 const hmacKeyFile =
@@ -225,7 +232,7 @@ if (pubFromKey !== UPDATE_PUBKEY_SPKI) {
  */
 const overrides = [`--channel=${channel}`];
 if (argVal('oss-base') !== undefined) overrides.push(`--oss-base=${argVal('oss-base')}`);
-if (pkgDir !== pkgDefault) overrides.push(`--out-dir=${pkgDir}`);
+if (withShell && pkgDir !== pkgDefault) overrides.push(`--out-dir=${pkgDir}`);
 
 /**
  * 直跑一个 node 脚本并回 stdout；非零退出即中断
@@ -327,9 +334,14 @@ if (cfg.channel && cfg.channel !== channel) {
 
 // 文件名在算完摘要之后才定得下（快照通道要把摘要编进名字），故这一步推到 §4；此处先校验版本号形态与通道一致性。
 
-// ---- 2. 一次构建出全套产物（同一次构建保证「要传 OSS 的正文」与「分发包内基线」逐字节一致）----
-// pkgDir / ossDir 已在前面按 --oss-dir / --pkg-dir 定好，快照通道下两者都偏离默认值。
-run('scripts/package-release.mjs', overrides, true);
+// ---- 2. 一次构建出所需产物 ----
+// 发壳：package-release 同批产出分发壳目录与壳内 remote.js 基线（保证待传正文与包内基线逐字节一致）。
+// 只发远程体：直接跑 --remote-only，仅重建 dist/remote.js，不跑 package-release、不组装/不触碰壳目录。
+if (remoteOnly) {
+  run('esbuild.config.mjs', ['--release', '--remote-only', ...overrides], true);
+} else {
+  run('scripts/package-release.mjs', overrides, true);
+}
 
 /**
  * 读一个文本文件，读不到即中断
@@ -346,7 +358,8 @@ async function mustRead(path, hint) {
 }
 
 // ---- 3. 算完整性标记与签名（node:crypto 口径，与客户端 crypto.subtle 同结果由 tests/core/update-integrity.test.js 守住）----
-const text = await mustRead(`${pkgDir}/dist/remote.js`, '先确认 npm run pack:release 能正常出包');
+const remotePath = remoteOnly ? `${root}extension/dist/remote.js` : `${pkgDir}/dist/remote.js`;
+const text = await mustRead(remotePath, '先确认 npm run pack:extension 能正常出包');
 if (!text.trim()) die('远程体为空，拒绝发布');
 const sha256 = createHash('sha256').update(text, 'utf8').digest('hex');
 const hmac = createHmac('sha256', key).update(text, 'utf8').digest('hex');
@@ -368,27 +381,32 @@ const file =
     : `pocketcc-remote-${version}-${shaTag(sha256)}.js`;
 if (!assertUrl(file, base)) die(`正文文件名被客户端判为非法路径：${file}`);
 
-// ---- 5. 地址/公钥三处同值自检：源码常量 → 已内联进壳的产物 → manifest 放行域名 ----
-const built = await mustRead(`${pkgDir}/dist/background.js`, '壳的 service worker 产物缺失');
-if (!built.includes(base)) {
-  die('构建产物里找不到升级基址，说明 __OSS_BASE__ 注入没生效（检查 esbuild 构建日志）。');
+// ---- 5. 地址/公钥同值自检：源码常量 →（发壳时）已内联进壳的产物 → manifest 放行域名 ----
+if (withShell) {
+  const built = await mustRead(`${pkgDir}/dist/background.js`, '壳的 service worker 产物缺失');
+  if (!built.includes(base)) {
+    die('构建产物里找不到升级基址，说明 __OSS_BASE__ 注入没生效（检查 esbuild 构建日志）。');
+  }
+  if (!built.includes(UPDATE_PUBKEY_SPKI)) {
+    die(
+      '构建产物里找不到验签公钥：壳未重新构建，或 update-keys.js 尚未生成（先跑 gen-update-sign-key）。',
+    );
+  }
 }
-if (!built.includes(UPDATE_PUBKEY_SPKI)) {
-  die(
-    '构建产物里找不到验签公钥：壳未重新构建，或 update-keys.js 尚未生成（先跑 gen-update-sign-key）。',
-  );
-}
-const manifest = JSON.parse(await mustRead(`${pkgDir}/manifest.json`, '分发包缺 manifest.json'));
+const manifestPath = remoteOnly ? `${root}extension/manifest.json` : `${pkgDir}/manifest.json`;
+const manifest = JSON.parse(
+  await mustRead(manifestPath, remoteOnly ? '扩展缺 manifest.json' : '分发包缺 manifest.json'),
+);
 const needHost = `${baseObj.origin}/*`;
 if (!Array.isArray(manifest.host_permissions) || !manifest.host_permissions.includes(needHost)) {
   die(
-    `分发包 manifest.host_permissions 缺 ${needHost}（缺则 SW 的 GET 直接被浏览器拦掉）。` +
+    `manifest.host_permissions 缺 ${needHost}（缺则 SW 的 GET 直接被浏览器拦掉）。` +
       ' 正常由 esbuild 构建时自动追加，若仍缺失请检查 manifest 里 host_permissions 数组的书写形态。',
   );
 }
 if (manifest.version !== version) {
   die(
-    `分发包 manifest.version=${manifest.version} 与版本真相源 ${version} 不一致（壳与远程体必须同批）。`,
+    `manifest.version=${manifest.version} 与版本真相源 ${version} 不一致（壳与远程体必须同批）。`,
   );
 }
 
@@ -506,7 +524,9 @@ if (withShell) {
 // ---- 7. 落待上传件（旧版本正文留在目录里不删，供 versions[] 回滚索引）----
 if (dryRun) {
   console.log(
-    `[publish-oss] 干跑结束：待上传件未落盘；分发壳只构建到 ${rel(pkgDir)}/，${rel(pkgReal)}/ 未动。`,
+    remoteOnly
+      ? `[publish-oss] 干跑结束：待上传件未落盘；只重建了 ${rel(remotePath)}，壳目录与壳安装包未动。`
+      : `[publish-oss] 干跑结束：待上传件未落盘；分发壳只构建到 ${rel(pkgDir)}/，${rel(pkgReal)}/ 未动。`,
   );
 } else {
   await mkdir(ossDir, { recursive: true });
@@ -565,7 +585,9 @@ console.log(
     '',
     `  本批基址：${base}`,
     channel === 'release'
-      ? `  朋友侧无需任何动作（刷新页面即在下一次启动时生效）。只有壳改了才需重发 ${rel(pkgReal)}/。`
+      ? remoteOnly
+        ? '  朋友侧无需任何动作（刷新页面即在下一次启动时生效）。本批只发远程体，未构建/未触碰壳目录与壳安装包。'
+        : `  朋友侧无需任何动作（刷新页面即在下一次启动时生效）。只有壳改了才需重发 ${rel(pkgReal)}/。`
       : `  本批只影响装了 ${channel} 通道壳的机器（扩展 ID 与正式版不同）；` +
         `正式通道用户读的是另一个基址，看不到 ${base}，不受影响。`,
   ].join('\n'),

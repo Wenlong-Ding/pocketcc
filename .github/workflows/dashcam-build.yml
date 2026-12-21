@@ -1,0 +1,103 @@
+name: Pack Dashcam
+
+# GitHub Actions 打包（本机 `npm run pack:dashcam:github` 经 gh 触发；也可在 Actions 页面手动 Run workflow）。
+# 每个 matrix job 在对应原生 runner 上运行 scripts/pack-dashcam-ci.mjs 构建单个 target；产物：
+#   dashcam-<channel>-<target> artifact，内含 oss/<归档> + oss/latest.json（待手动上传 OSS）
+#   + portable/（可直接运行）+ upload-instructions.txt（上传地址与顺序）。
+# 签名私钥来自仓库 Secret：UPDATE_SIGN_KEY_PEM（完整 PEM 文本，绝不入库/不打印）；
+# 脚本只生成待上传件，不直连 OSS。
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 发布通道（正式发给所有人选 release，自用测试选 snapshot）
+        type: choice
+        options:
+          - snapshot
+          - release
+        default: snapshot
+      targets:
+        description: 目标平台（逗号分隔；core=四平台常用，all=全部；可选 win-x64,win-arm64,mac-x64,mac-arm64,mac-universal,linux-x64,linux-arm64）
+        type: string
+        required: true
+        default: core
+      notes:
+        description: 更新说明（写入 latest.json，可留空）
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: matrix
+        name: Build target matrix
+        env:
+          DASHCAM_PACK_TARGETS: ${{ inputs.targets }}
+        run: node scripts/pack-dashcam-ci.mjs --print-matrix >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add optional Rust targets (macOS universal)
+        if: matrix.rustTargets != ''
+        run: rustup target add ${{ matrix.rustTargets }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            dashcam/target
+          key: ${{ runner.os }}-${{ runner.arch }}-dashcam-cargo-${{ hashFiles('dashcam/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-dashcam-cargo-
+      - name: Pack dashcam (${{ matrix.target }})
+        env:
+          DASHCAM_PACK_CHANNEL: ${{ inputs.channel }}
+          DASHCAM_PACK_TARGET: ${{ matrix.target }}
+          DASHCAM_PACK_NOTES: ${{ inputs.notes }}
+          DASHCAM_BUILD_ID: ${{ github.sha }}
+          UPDATE_SIGN_KEY_PEM: ${{ secrets.UPDATE_SIGN_KEY_PEM }}
+        run: node scripts/pack-dashcam-ci.mjs
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashcam-${{ inputs.channel }}-${{ matrix.target }}
+          path: dashcam/out/${{ inputs.channel }}/${{ matrix.target }}
+          if-no-files-found: error

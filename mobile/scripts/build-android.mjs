@@ -1,10 +1,11 @@
-// 手机 APK 一键出包：① 按通道构建资产（内部驱动 scripts/build.mjs，含扩展重建）；② gradle assemble<variant>；
+// mobile 模块 Android 平台一键出包：① 按通道构建资产（内部驱动 scripts/build.mjs，含扩展重建）；② gradle assemble<variant>；
 // ③ 归档到 mobile/out/android/<channel>/pocketcc.apk；正式通道再出 oss/（apk + apk.json）待手动上传。
 //
-// 用法：node scripts/build-apk.mjs --channel=<dev|snapshot|release> [--variant=debug|release] [--gradle=<path>] [--notes=<更新说明>] [--offline]
+// 统一入口（仓库根执行）：npm run pack:mobile:android -- --channel=<snapshot|release> [--notes=...] [--variant=...] [--gradle=...] [--offline]
+// 内部直调（本地调试）：node scripts/build-android.mjs --channel=<dev|snapshot|release> ...
 //   dev      ：不启用远程升级（壳由本地构建，改代码就重装）；日常调试用。
 //   snapshot ：连 snapshot OSS 通道，APK 不带本体，启动时从 OSS 拉取并验签；验证/自用用。
-//   release  ：连 release OSS 通道，同上；**发布前先 npm run publish:release**，否则 first-launch 下载失败。
+//   release  ：连 release OSS 通道，同上；**发布前先 npm run pack:extension -- --channel=release**，否则 first-launch 下载失败。
 // variant：不指定时 dev→debug，snapshot/release→release；release 需先跑 scripts/init-release-key.mjs，
 //          否则自动回退 debug 签名（显式 --variant=release 则报错，避免误发未签名包）。
 // offline：gradle 加 --offline，纯用 GRADLE_USER_HOME 缓存解析依赖（断网出包；新机器首次构建不要用）。
@@ -44,7 +45,7 @@ function argVal(name) {
 
 const channel = argVal('channel') || 'dev';
 if (!['dev', 'snapshot', 'release'].includes(channel)) {
-  console.error(`[apk] 未知通道: ${channel}（可选 dev|snapshot|release）`);
+  console.error(`[mobile:android] 未知通道: ${channel}（可选 dev|snapshot|release）`);
   process.exit(1);
 }
 
@@ -72,17 +73,19 @@ function hasReleaseKey() {
 
 const explicitVariant = argVal('variant');
 if (explicitVariant && !['debug', 'release'].includes(explicitVariant)) {
-  console.error(`[apk] 未知 variant: ${explicitVariant}（可选 debug|release）`);
+  console.error(`[mobile:android] 未知 variant: ${explicitVariant}（可选 debug|release）`);
   process.exit(1);
 }
 const releaseAvailable = hasReleaseKey();
 let variant = explicitVariant || (channel === 'dev' ? 'debug' : 'release');
 if (variant === 'release' && !releaseAvailable) {
   if (explicitVariant === 'release') {
-    console.error('[apk] 缺少正式签名：先运行 node scripts/init-release-key.mjs');
+    console.error('[mobile:android] 缺少正式签名：先运行 node scripts/init-release-key.mjs');
     process.exit(1);
   }
-  console.warn('[apk] 未找到可用正式签名，回退 debug 签名包（可先跑 init-release-key.mjs）');
+  console.warn(
+    '[mobile:android] 未找到可用正式签名，回退 debug 签名包（可先跑 init-release-key.mjs）',
+  );
   variant = 'debug';
 }
 
@@ -142,7 +145,7 @@ if (asset.status !== 0) process.exit(asset.status || 1);
 // ② gradle：JAVA_HOME 无效时依次探测常见 JDK 位置（Android Studio JBR / C:/opt/jdk / PATH java）
 const gradle = findGradle();
 if (!gradle) {
-  console.error('[apk] 找不到 gradle：用 --gradle=<path> 或设 GRADLE_HOME / PATH');
+  console.error('[mobile:android] 找不到 gradle：用 --gradle=<path> 或设 GRADLE_HOME / PATH');
   process.exit(1);
 }
 const javaExe = process.platform === 'win32' ? 'java.exe' : 'java';
@@ -205,7 +208,7 @@ if (!isValidJavaHome(env.JAVA_HOME)) {
   else delete env.JAVA_HOME;
 }
 console.log(
-  `[apk] 通道=${channel} · variant=${variant} · 正式签名=${releaseAvailable ? '有' : '无'} · gradle=${gradle.cmd} · JAVA_HOME=${env.JAVA_HOME || '(自带)'}`,
+  `[mobile:android] 通道=${channel} · variant=${variant} · 正式签名=${releaseAvailable ? '有' : '无'} · gradle=${gradle.cmd} · JAVA_HOME=${env.JAVA_HOME || '(自带)'}`,
 );
 // 参数都是本文件内的字面量，拼成一条命令交给 shell（避免 spawnSync 的 shell+args 弃用告警）
 const gradleTask = variant === 'release' ? 'assembleRelease' : 'assembleDebug';
@@ -228,9 +231,9 @@ const apk = resolve(apkDir, variant === 'release' ? 'app-release.apk' : 'app-deb
 if (!existsSync(apk)) {
   const unsigned = resolve(apkDir, 'app-release-unsigned.apk');
   if (existsSync(unsigned)) {
-    console.error('[apk] Release 产物未签名：先运行 node scripts/init-release-key.mjs');
+    console.error('[mobile:android] Release 产物未签名：先运行 node scripts/init-release-key.mjs');
   } else {
-    console.error(`[apk] 构建完成但找不到产物: ${apk}`);
+    console.error(`[mobile:android] 构建完成但找不到产物: ${apk}`);
   }
   process.exit(1);
 }
@@ -240,8 +243,8 @@ const dest = resolve(outDir, 'pocketcc.apk');
 copyFileSync(apk, dest);
 const sha = await sha256File(dest);
 const mb = (statSync(dest).size / 1024 / 1024).toFixed(2);
-console.log(`[apk] ${dest}`);
-console.log(`[apk] ${mb} MB · sha256 ${sha}`);
+console.log(`[mobile:android] ${dest}`);
+console.log(`[mobile:android] ${mb} MB · sha256 ${sha}`);
 
 // ④ 自更新发布件：apk + apk.json（清单与对象名强绑定），手动上传到 OSS 的 mobile/<channel>/
 if (channel !== 'dev') {
@@ -263,11 +266,11 @@ if (channel !== 'dev') {
     try {
       prev = JSON.parse(readFileSync(manifestFile, 'utf8'));
     } catch (e) {
-      console.warn(`[apk] 旧 apk.json 无法解析，跳过同号检查：${e.message}`);
+      console.warn(`[mobile:android] 旧 apk.json 无法解析，跳过同号检查：${e.message}`);
     }
     if (prev && prev.version === version && prev.sha256 && prev.sha256 !== sha) {
       console.error(
-        `[apk] release 同号换包不会送达（${version} 已发布过不同内容）：` +
+        `[mobile:android] release 同号换包不会送达（${version} 已发布过不同内容）：` +
           '客户端只认版本号，请抬版本号后重发。',
       );
       process.exit(1);
@@ -294,14 +297,14 @@ if (channel !== 'dev') {
   };
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   const identity = channel === 'release' ? version : `${version}@${shaTag}`;
-  console.log(`[apk] 发布件 → ${ossOut}`);
+  console.log(`[mobile:android] 发布件 → ${ossOut}`);
   console.log(
-    `[apk] 身份 ${identity} · 上传顺序 ${apkName} → apk.json（OSS 目录 mobile/android/${channel}/）`,
+    `[mobile:android] 身份 ${identity} · 上传顺序 ${apkName} → apk.json（OSS 目录 mobile/android/${channel}/）`,
   );
 }
 
 if (channel === 'release') {
   console.log(
-    '[apk] 注意：release 通道需先发布过正文（npm run publish:release），否则首次启动拉不到本体',
+    '[mobile:android] 注意：release 通道需先发布过正文（npm run pack:extension -- --channel=release），否则首次启动拉不到本体',
   );
 }

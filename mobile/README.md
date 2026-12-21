@@ -71,7 +71,7 @@ mobile/
 ├─ js/bridge-mobile.js        页面世界协议 shim（跨工程依赖：core/constants.js 的 NS + core/update.js 的全部升级判据）
 ├─ js/mobile-ui.js            移动端 UI 缩放（主面板 transform + 图标）+ 原生 select 弹窗替换为面板同款自绘下拉
 ├─ scripts/build.mjs          按目标通道重建 extension/dist → 打包 shim → 同步壳产物到 assets（不含远程体）
-├─ scripts/build-apk.mjs      一键出包：资产 → gradle assemble<variant> → out/android/<通道>/{pocketcc.apk, oss/{apk,apk.json}}
+├─ scripts/build-android.mjs  Android 平台出包：资产 → gradle assemble<variant> → out/android/<通道>/{pocketcc.apk, oss/{apk,apk.json}}
 ├─ scripts/init-release-key.mjs 生成本机正式签名（keystore/ + keystore.properties，均 gitignore）
 └─ android/                   Gradle 工程（rootProject: pocketcc-mobile）
    └─ app/src/main/
@@ -104,24 +104,29 @@ mobile/
 前置：Node ≥ 18、JDK 17+、Android SDK 35（`platforms;android-35` + `build-tools;35.0.0`）、Gradle 8.9+。**Android Studio 不是必需**。
 
 ```bash
-# 一键出包（推荐）：资产 → gradle assemble<variant> → mobile/out/android/<通道>/pocketcc.apk
+# 首次准备（在 mobile/ 下；若根 node_modules 已有 esbuild 可跳过 npm install）
 cd mobile
-npm install                       # 首次；若根 node_modules 已有 esbuild 可跳过
+npm install                       # 首次
 npm run key:init                  # 首次：生成正式签名材料（keystore/ + keystore.properties，均已 gitignore）
-npm run apk:dev                   # debug 签名，自带本体、不启用远程升级（改代码需重装，离线可跑）
-npm run apk:snapshot              # 默认 release variant + snapshot 通道；另出 out/android/snapshot/oss/{apk,apk.json}
-npm run apk:release               # 默认 release variant + release 通道；另出 out/android/release/oss/
-# 指定 variant / gradle / 更新说明（snapshot/release 会进清单 notes）：
-# node scripts/build-apk.mjs --channel=snapshot --variant=release --gradle=<path> --notes="修了 xxx"
+cd ..
 
-# 只要资产（不出 APK）：
+# 发布打包（回到仓库根执行）：资产 → gradle assemble<variant> → mobile/out/android/<通道>/pocketcc.apk
+npm run pack:mobile:android -- --channel=snapshot   # 默认 release variant + snapshot 通道；另出 out/android/snapshot/oss/{apk,apk.json}
+npm run pack:mobile:android -- --channel=release    # 默认 release variant + release 通道；另出 out/android/release/oss/
+# 透传 variant / gradle / 更新说明 / offline：
+# npm run pack:mobile:android -- --channel=snapshot --variant=release --gradle=<path> --notes="修了 xxx" --offline
+
+# 本地调试 APK（非发布、不启用远程升级，改代码需重装，离线可跑；在 mobile/ 执行）：
+cd mobile && npm run apk:dev
+
+# 只要资产（不出 APK；在 mobile/ 执行）：
 npm run build                     # dev 通道
 node scripts/build.mjs --channel=snapshot   # 启用远程升级（零密钥：验签公钥已内置，见下）
 
-# Android 单元测试（纯 JVM；凭证解析 + APK 清单/判据 + 资源缓存判据）：
+# Android 单元测试（纯 JVM；凭证解析 + APK 清单/判据 + 资源缓存判据；在 mobile/ 执行）：
 cd android && gradle testDebugUnitTest
 
-# 手工出包（等价于 build-apk 的 ②③ 两步）：
+# 手工出包（等价于 build-android 的 ②③ 两步）：
 # 前置：echo 'sdk.dir=/path/to/android-sdk' > android/local.properties（Windows 注意转义反斜杠）
 # 产物：android/app/build/outputs/apk/<variant>/app-<variant>.apk
 ```
@@ -213,11 +218,11 @@ mobile/android/<channel>/pocketcc-<ver>-<sha8>.apk.bin   # snapshot 发布件（
 
 客户端（`PccUpdater`）：冷启动/回前台 12h 节流自动检查，「检查更新」手动直达；Wi-Fi 静默下载、移动网络先确认；流式下载边下边算 sha256，再校验**包名 + 签名证书**与本机一致，最后拉起系统安装器（用户点一次「安装」，无 root 无法静默安装）。「稍后」按发布身份记账，同身份不再自动打扰。
 
-发布纪律：`npm run apk:snapshot|apk:release` 生成 `mobile/out/android/<通道>/oss/`，先传发布件、后传 `apk.json`（清单必须 `no-cache`，发布件可长缓存）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
+发布纪律：`npm run pack:mobile:android -- --channel=snapshot|release`（仓库根执行）生成 `mobile/out/android/<通道>/oss/`，先传发布件、后传 `apk.json`（清单必须 `no-cache`，发布件可长缓存）；release 同号换包会在出包阶段报错，必须抬版本号。系统禁止降级，回滚只能发更高 `versionCode` 的修复版。
 
 ## 已知边界
 
-- **远程升级（通道绑定构建时定死）**：`apk:dev` / `apk:snapshot` / `apk:release` 分别对应「自带本体、不启用远程 / 快照通道远程 / 正式通道远程」。正式包（`snapshot`/`release`）**不带任何本体**：启动即从对应 OSS 拉 `latest.json` 与正文，SHA-256 + ECDSA 验签通过才写缓存并执行；下载失败或验签失败时本页无玩法（`toast` 提示重开），下次启动重试——这是有意的取舍：过期/未验证的本体比暂时没功能更危险。首次启动需联网；之后每次启动直接读已验签缓存。桌面版扩展与手机 App 共用同一份 `latest.json` 与正文。切通道后 NS 随之变化（`pocketcc.dev` / `pocketcc.snapshot` / `pocketcc`），面板配置由 bridge 首次启动时从旧命名空间（`pocketcc.dev.mobile` / `pocketcc.mobile`）一次性迁移（升级缓存不搬）。
+- **远程升级（通道绑定构建时定死）**：`npm run pack:mobile:android -- --channel=snapshot|release` 分别对应「快照通道远程 / 正式通道远程」，`cd mobile && npm run apk:dev` 对应「自带本体、不启用远程」。正式包（`snapshot`/`release`）**不带任何本体**：启动即从对应 OSS 拉 `latest.json` 与正文，SHA-256 + ECDSA 验签通过才写缓存并执行；下载失败或验签失败时本页无玩法（`toast` 提示重开），下次启动重试——这是有意的取舍：过期/未验证的本体比暂时没功能更危险。首次启动需联网；之后每次启动直接读已验签缓存。桌面版扩展与手机 App 共用同一份 `latest.json` 与正文。切通道后 NS 随之变化（`pocketcc.dev` / `pocketcc.snapshot` / `pocketcc`），面板配置由 bridge 首次启动时从旧命名空间（`pocketcc.dev.mobile` / `pocketcc.mobile`）一次性迁移（升级缓存不搬）。
 - **dashcam 默认关闭**：合并后的 internal 功能 `dashcam`（面板「系统设置 → 运行日志」卡，存储键复用 `pocketcc.logRecord.config`）默认 `enabled:false`、日志等级默认 `debug`（可选 调试/信息/警告/错误；旧默认 `info` 升级迁移为 `debug`，显式选择保留），只有手动勾选运行日志卡头启用 checkbox（实时上报）才会开始上报日志并录制报文（端口默认 7391，仅允许 `127.0.0.1` 1–65535）；日志区最多保留 300 行（超出裁剪最早行），不提供自动导出、手动导出与清空。实时上报行与端口不随运行日志卡头勾选置灰/禁用。查看日志：Android 的「唤出」与 `Ctrl+L` 跟随运行日志卡头启用 checkbox（未勾选时按钮置灰并附快捷键说明、快捷键不响应且不消费事件，取消勾选自动关闭已开浮窗）；iOS Orion 等移动触控扩展宿主没有本机 dashcam，系统设置内运行日志卡只读降级（卡头启用开关、实时上报与端口禁用并显示说明），`registry` 阻止启动采集，「唤出」与 `Ctrl+L` 保留只读入口。独立 Shadow DOM 浮窗（可拖拽/缩放并记忆几何，关闭归还焦点）只展示标题/条数/关闭与日志列表（300 行上限、连续同文案折叠、当日终态只播一次，按所选等级过滤），日志等级只在运行日志卡操作。App 侧没有 dashcam 后台进程或 Service，`PccBridge.appendRecord` 只在扩展发来批次时被动追加落盘，「导出排障记录」也只是把已有 ndjson 打包，不含任何录制逻辑。
 - **长挂机保活**：`MainActivity` 开 `FLAG_KEEP_SCREEN_ON`（挂机时屏幕不熄），`KeepAliveService` 持 `PARTIAL_WAKE_LOCK` 并按 8 小时续期（单次上限 10 小时，避免系统到期释放）；Android 13+ 首次启动会请求通知权限，通知栏点击可回到游戏页。首次启动另弹一次系统「忽略电池优化」对话框（每台设备只问一次，拒绝后不再打扰），规避部分 ROM 深度休眠冻结后台进程；前台服务 + WakeLock 只能维持进程，切后台后 WebView 定时器仍可能被系统降频，长挂机建议保持前台。
 - **冷启动与渲染进程恢复**：`PccApp.onCreate` 先在 assets 空页（`pcc/warmup.html`）上预热一个 WebView，`MainActivity` 领取并换成 Activity 上下文复用，60 秒无人领取自动销毁（进程只被前台服务拉起时不白占渲染进程）。全链路埋点走 `PccPerf`（TAG `PccPerf`，每条带距进程启动毫秒数）：`adb logcat -s PccPerf` 可看「冷启动 → 页面加载 → 壳注入 → 远程体执行 → 面板挂载」各段，页面侧经 `PccBridge.perfMark` 写同一 TAG。渲染进程崩溃/被回收自动重建，但 10 分钟内最多 3 次；超限转错误页引导手动重启（前台提交全新启动再杀进程，后台 BAL 限制下闹钟拉起会失败）。

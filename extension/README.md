@@ -247,14 +247,22 @@ npm run ui-audit -- --check  # 无头 Chrome 自动跑审计并作 CI 闸门（F
 
 一个细节以前会咬人、现在不会了：`serveBundle` **不看 `configured()` 闸门**，它照样读升级缓存、与包内基线比个高并取高的那份执行。早期 dev 与发布壳共用一个 `manifest.key`（⇒ 同一个扩展 ID ⇒ 共用 `chrome.storage.local`），装过发布壳再回 dev 调试就会被那份旧缓存抢先。现在三档通道各持一组 key、各是独立实例（见下节「发布通道」），dev 读的是 `pccupd.dev:bundle`，与正式/快照的缓存天然分开，不需要再手动「清除已下载包」。
 
-一句口诀：**调试不碰远程，发版才签名**——签名是「仓库里常驻的公钥 + 仓库外常驻的私钥」，不是每次构建现填的密钥。`UPDATE_BASES` 一旦填成真实地址，`esbuild.config.mjs` 那道「有基址、无验签公钥即退出」的 fail-fast 就对所有发布形态生效（`build:release` / `pack:release` / `pack:snapshot` / `publish:release` / `publish:snapshot`）；公钥已随 `core/update-keys.js` 入库，故这些构建本身零密钥，只有 `publish:*` 需要签名私钥（见「发远程体」）。
+一句口诀：**调试不碰远程，发版才签名**——签名是「仓库里常驻的公钥 + 仓库外常驻的私钥」，不是每次构建现填的密钥。`UPDATE_BASES` 一旦填成真实地址，`esbuild.config.mjs` 那道「有基址、无验签公钥即退出」的 fail-fast 就对所有发布形态生效（`build:release` / `pack:extension` 的默认与 `--no-shell`、`--shell-only` 模式）；公钥已随 `core/update-keys.js` 入库，故这些构建本身零密钥，`--shell-only` 出壳不需要任何密钥，只有生成签名清单的默认/`--no-shell` 模式需要签名私钥（见「发远程体」）。
 
 两条与「壳 exec 远程体」这个注入方式绑定的调试事实：
 
 - 代码跑在 eval 里，Sources 面板的落点是 `(eval)`；最省事的断法是**在想停的位置写一行 `debugger;`**。去 `Page → chrome-extension://…/dist/remote.js` 那个文件上打断点大概率不命中——那是包内资源实例，与被 eval 出来的那份不是同一个 script。`__DEVTOOLS__` 门控的调试探针在 dev 构建里照常保留。
-- 跑完 `pack:release` / `publish:release`，`extension/dist/` 会停在 release 形态（minify、无 sourcemap、通道开启）。回调试前补一句 `npm run build`；判断自己处在哪种形态，看 `dist/remote.js.map` 在不在最省事。
+- 跑完 `pack:extension`（任一发布模式），`extension/dist/` 会停在 release 形态（minify、无 sourcemap、通道开启）。回调试前补一句 `npm run build`；判断自己处在哪种形态，看 `dist/remote.js.map` 在不在最省事。
 
 ## 打包与发版
+
+统一打包命令（仓库根执行，缺省 `--channel=snapshot`；`dev` 调试不走这里）：
+
+```bash
+npm run pack:extension -- --channel=snapshot [--notes="..."]
+```
+
+默认模式产出全部发布件（远程体 + `latest.json` + 壳目录 + 壳 zip + `shell.json`）；日常只发远程体加 `--no-shell`（不碰壳 zip/`shell.json`），只出壳加 `--shell-only`（不需要任何密钥）。脚本只产出待上传件，不连接也不上传 OSS，上传仍按下文手动执行。
 
 发版是两件事：**换壳**（季度级，朋友要重新加载一次目录）与**发远程体**（日常，朋友零动作、刷新页面即升级）。
 
@@ -286,7 +294,7 @@ npm run ui-audit -- --check  # 无头 Chrome 自动跑审计并作 CI 闸门（F
 
 两者同源于一次构建、共用同一个 `package.json.version`，但发布节奏不同：
 
-- **出壳**（`pack:release` / `pack:snapshot`）时：壳号 = 远程体号 = 当时的 `version`。
+- **出壳**（`npm run pack:extension -- --channel=<snapshot|release> --shell-only`）时：壳号 = 远程体号 = 当时的 `version`。
 - 之后**只发远程体**：远程体号随每次发版 `Z++` / `Y++`，壳号停在上次出壳那一刻。所以面板上出现「壳 v1.0.0 · 远程体 v1.0.5」**属正常，不是 bug**。
 - **不变式：壳号永远 ≤ 远程体号**。壳的号只能靠重新出壳前进，而重新出壳用的就是当下的 `version`，没法让壳单独抬号。
 - 只有壳侧文件（`shell.js` / `bridge.js` / `background.js` / `anti-throttle.js` / `page-boot.js` / `popup.js`）真变了才重发壳，那通常是一次 `Y` 或 `X` 级变更；清单里的 `shellMin`（发布时用 `--shell-min=` 设）就是「人手上那批壳的下限」，低于它的壳会被提示重新加载。
@@ -299,8 +307,8 @@ npm run ui-audit -- --check  # 无头 Chrome 自动跑审计并作 CI 闸门（F
 | 通道     | 干什么用             | 远程升级                       | 编译 + 打包命令                                            | 分发目录                                     | 扩展 ID                            |
 | -------- | -------------------- | ------------------------------ | ---------------------------------------------------------- | -------------------------------------------- | ---------------------------------- |
 | dev      | 日常改代码调试       | 关（注入空基址，整条通道短路） | `npm run build`                                            | 直接加载 `extension/`                        | `ogmdkmglhpmlgbjdmpionopdcbfbepbp` |
-| snapshot | 自己先吃真实分发链路 | 开，指 `/extension/snapshot/`  | `npm run publish:snapshot`；只出壳 `npm run pack:snapshot` | `extension/out/snapshot/pocketcc-extension/` | `agagndkjekiamgceioibegbfbnhlmmkl` |
-| release  | 发给所有人           | 开，指 `/extension/release/`   | `npm run publish:release`；只出壳 `npm run pack:release`   | `extension/out/release/pocketcc-extension/`  | `apdhbapmdnmbfcfcmknbclgbelcegapj` |
+| snapshot | 自己先吃真实分发链路 | 开，指 `/extension/snapshot/`  | `npm run pack:extension -- --channel=snapshot`；只出壳加 `--shell-only` | `extension/out/snapshot/pocketcc-extension/` | `agagndkjekiamgceioibegbfbnhlmmkl` |
+| release  | 发给所有人           | 开，指 `/extension/release/`   | `npm run pack:extension -- --channel=release`；只出壳加 `--shell-only`   | `extension/out/release/pocketcc-extension/`  | `apdhbapmdnmbfcfcmknbclgbelcegapj` |
 
 两条发布通道的产物统一收在 **`extension/out/`** 这个分发出口下，每个通道一层：「`extension/out/<通道>/pocketcc-extension/`」是壳、「`extension/out/<通道>/oss/`」是待上传件（正式即 `extension/out/release/pocketcc-extension/` + `extension/out/release/oss/`，快照即 `extension/out/snapshot/` 下那两份）。叶名一致、通道名在上一层分开，两批壳物理上不可能互相覆盖（dev 不出包、也不上传，直接加载 `extension/`）。
 
@@ -356,27 +364,27 @@ dev 也**不出分发包**：`package-release.mjs --channel=dev` 会直接中断
 #   .update-hmac-key      HMAC 兼容钥（只给 1.0.0 旧壳生成 hmac 字段；PCC_UPDATE_KEY_FILE / --update-key= 可覆写）
 #   .update-sign-key.pem  ECDSA 签名私钥（PCC_SIGN_KEY_FILE / --sign-key= 可覆写）
 # 需要新版才改根 package.json 的 version（通常 Z++），然后：
-npm run publish:snapshot -- --notes="快照：改了行军回收"
+npm run pack:extension -- --channel=snapshot --notes="快照：改了行军回收"
 ```
 
-产出两件（同在 `extension/out/snapshot/` 下，与正式通道同形）：待上传件 `extension/out/snapshot/oss/{pocketcc-remote-<ver>-<sha8>.js, latest.json}`（正文文件名里那段摘要就是发布身份的后半，见「快照通道的发布身份」；按「上传到 OSS」那一节的顺序传到 `/extension/snapshot/`）与分发壳 `extension/out/snapshot/pocketcc-extension/`（**只需装一次**，之后靠自动升级）。只想出壳不发布：`npm run pack:snapshot`。
+产出（同在 `extension/out/snapshot/` 下，与正式通道同形）：待上传件 `extension/out/snapshot/oss/{pocketcc-remote-<ver>-<sha8>.js, latest.json}`（正文文件名里那段摘要就是发布身份的后半，见「快照通道的发布身份」；按「上传到 OSS」那一节的顺序传到 `/extension/snapshot/`）与分发壳 `extension/out/snapshot/pocketcc-extension/`（**只需装一次**，之后靠自动升级）。默认同时产壳 zip 与 `shell.json`（见「发壳」）；日常只发远程体加 `--no-shell`，只想出壳不发布用 `--shell-only`。
 
 快照通道不必为「让人重下一份」抬号：代码改了就发，正文摘要一变，客户端自然认出是新的一份发布（`package.json` 的 `version` 可以一直停在 `1.0.0`）。
 
 **release：发给所有人**
 
 ```bash
-# 密钥同快照：缺省读 .update-hmac-key 与 .update-sign-key.pem，无需每次 export
-npm run publish:release -- --notes="修了自动下田卡格"
+# 密钥同快照：缺省读 .update-hmac-key 与 .update-sign-key.pem，无需每次 export（仓库根执行）
+npm run pack:extension -- --channel=release --notes="修了自动下田卡格"
 ```
 
-产出 `extension/out/release/oss/` 两个待上传件（传到 `/extension/release/`）与 `extension/out/release/pocketcc-extension/`（要压缩发朋友的那份壳）。只出壳：`npm run pack:release`。
+产出 `extension/out/release/oss/` 待上传件（传到 `/extension/release/`）与 `extension/out/release/pocketcc-extension/`（要压缩发朋友的那份壳）；默认另含壳 zip 与 `shell.json`。日常只发远程体：`npm run pack:extension -- --channel=release --no-shell`；只出壳不发布：`npm run pack:extension -- --channel=release --shell-only`。
 
-**转正（快照 → 正式）不必升号**：同一批代码跑一次 `npm run publish:release`，把新出来的 `extension/out/release/oss/` 那两个文件传上去即可；朋友侧零动作。
+**转正（快照 → 正式）不必升号**：同一批代码跑一次 `npm run pack:extension -- --channel=release`，把新出来的 `extension/out/release/oss/` 待上传文件传上去即可；朋友侧零动作。
 
-**缺密钥时的表现**：`publish:release` / `publish:snapshot` 需要两样不同的东西——清单 `sig` 用的**签名私钥**（缺省 `.update-sign-key.pem`，或 `--sign-key=` / `PCC_SIGN_KEY_FILE`）与 `hmac` 兼容字段用的 **HMAC 兼容钥**（缺省 `.update-hmac-key`，或环境变量 `PCC_UPDATE_KEY` / `--update-key=`），缺一样都 fail-fast（私钥与内置公钥不是一对也会当场中止）；`pack:release` / `pack:snapshot` 出壳**不需要任何密钥**（壳里只嵌入公开的验签公钥）。只有 dev 不受影响（它靠空基址把整条远程通道短路掉）。
+**缺密钥时的表现**：`pack:extension` 的默认模式与 `--no-shell` 需要两样不同的东西——清单 `sig` 用的**签名私钥**（缺省 `.update-sign-key.pem`，或 `--sign-key=` / `PCC_SIGN_KEY_FILE`）与 `hmac` 兼容字段用的 **HMAC 兼容钥**（缺省 `.update-hmac-key`，或环境变量 `PCC_UPDATE_KEY` / `--update-key=`），缺一样都 fail-fast（私钥与内置公钥不是一对也会当场中止）；`--shell-only` 出壳**不需要任何密钥**（壳里只嵌入公开的验签公钥）。只有 dev 不受影响（它靠空基址把整条远程通道短路掉）。
 
-### 出壳：`npm run pack:release`（快照：`npm run pack:snapshot`）
+### 出壳：`npm run pack:extension -- --channel=release --shell-only`（快照：`--channel=snapshot --shell-only`）
 
 命令串两步：`esbuild --release` → 组装分发目录，输出到：
 
@@ -387,7 +395,7 @@ extension/out/release/pocketcc-extension/
 └─ assets/        图标
 ```
 
-目录名固定不带版本号，便于朋友按同一路径加载、下次换壳原地覆盖。快照通道走 `npm run pack:snapshot`，输出到同构的 `extension/out/snapshot/pocketcc-extension/`（壳目录按「`extension/out/<通道>/pocketcc-extension/`」统一格式）——**两个目录的差别只有 `manifest.key`（⇒ 扩展 ID）与注入的基址**，其余逐字节同形。
+目录名固定不带版本号，便于朋友按同一路径加载、下次换壳原地覆盖。快照通道走 `npm run pack:extension -- --channel=snapshot --shell-only`，输出到同构的 `extension/out/snapshot/pocketcc-extension/`（壳目录按「`extension/out/<通道>/pocketcc-extension/`」统一格式）——**两个目录的差别只有 `manifest.key`（⇒ 扩展 ID）与注入的基址**，其余逐字节同形。
 
 release 构建相对开发包的差异：`minify: true` + **关闭 sourcemap** + 去 legal 注释。壳与远程体都只 minify、**不做二次混淆**（远程体执行的是你写的代码，可审计性优先）。
 
@@ -397,7 +405,7 @@ release 构建相对开发包的差异：`minify: true` + **关闭 sourcemap** +
 - 不做 CRX 与 `update_url` 自托管更新：普通 Windows 设备上会被标 `[BLOCKED]`、sideload 的 CRX 会被自动禁用，故升级能力全走「壳内远程体」这一条路。
 - 主城就绪后起功能与面板，并顺带弹一个署名欢迎页（非模态告知，不点也不影响使用；勾选「不再显示」后按浏览器记住，下次进入不再弹）。
 
-### 发远程体：`npm run publish:release`（快照：`npm run publish:snapshot`）
+### 发远程体：`npm run pack:extension -- --channel=release --no-shell`（快照：`--channel=snapshot --no-shell`）
 
 下面按正式通道写，快照走同一条流程、只是命令带 `--channel=snapshot`、目录换成各自那份（速查见上文「三档构建速查」）。
 
@@ -461,33 +469,33 @@ node scripts/gen-update-sign-key.mjs --force  # 已有私钥时强制重生成�
 发版命令本身：
 
 ```bash
-# 在仓库根执行；--notes 会进清单供面板展示
-npm run publish:release -- --notes="修了自动下田卡格"
+# 在仓库根执行；--notes 会进清单供面板展示；--no-shell 只出远程体与清单
+npm run pack:extension -- --channel=release --no-shell --notes="修了自动下田卡格"
 ```
 
-脚本零第三方依赖，且**不直连 OSS**（AccessKey 不落脚本），只做四件事：跑一次 release 构建 → 对 `dist/remote.js` 算 SHA-256、用私钥签 `sig`（并顺带算 `hmac` 兼容字段）→ 落 `extension/out/release/oss/pocketcc-remote-<ver>.js` 与 `extension/out/release/oss/latest.json` → 自检「地址三处同值」（源码常量 / 已内联进 `background.js` 的值 / `manifest.host_permissions` 条目）与「私钥公钥是一对 + 壳产物含内置公钥」后打印上传清单与顺序，再按下一节传那两个文件。
+脚本零第三方依赖，且**不直连 OSS**（AccessKey 不落脚本），只做四件事：`--no-shell` 时跑一次 `esbuild --release --remote-only`（只重建 `dist/remote.js`，不跑壳打包、不传也不组装壳目录；默认发壳模式才由 `package-release.mjs` 同批构建壳与基线）→ 对 `remote.js` 算 SHA-256、用私钥签 `sig`（并顺带算 `hmac` 兼容字段）→ 落 `extension/out/release/oss/pocketcc-remote-<ver>.js` 与 `extension/out/release/oss/latest.json` → 自检「地址同值 / 私钥公钥是一对」（发壳模式另校验 `background.js` 内联基址与公钥、分发包 manifest）后打印上传清单与顺序，再按下一节传那两个文件。
 
 一次构建同时出「要上传的正文」与「分发包内基线」，两者逐字节一致、版本口径不分家。`extension/out/release/oss/` 里的旧版本正文不删：清单的 `versions[]` 留最近 5 条作回滚索引。
 
 其余旋钮：`--channel=` 是主旋钮（一次定下基址、待上传目录与分发目录，见上节与「发布通道」）；`--min=<ver>` / `--shell-min=<ver>` 是人工吊销位（低于它的版本不再供下载，客户端横幅改口为「此版本已停止支持，请重新加载扩展」且不给刷新按钮），缺省从上一份清单继承、**脚本绝不自动上抬**；`--oss-base=` 临时覆写（试跑 `--oss-base=` 会把该域名追加进 `extension/manifest.json`，不想入库就记得删；同 origin 不重复追加）；`--sign-key=<path>` 临时点名签名私钥（缺省 `PCC_SIGN_KEY_FILE` → `.update-sign-key.pem`；只影响本次签名，不进任何产物）；`--oss-dir=` / `--pkg-dir=` 单独点名目录（只在绕开通道缺省时用）；`--dry-run` 只算摘要与自检、待上传件不落盘，且**分发包只构建到 `.reviewtmp/dryrun-pkg-<通道>/`、绝不碰真实壳目录**（壳里只嵌入基址与公开公钥，任何私钥都不会进产物，试跑一把错钥也作废不了任何存量壳）。但**仍会跑一次 release 构建**，`extension/dist` 会变成发布形态，跑完记得 `npm run build` 回 dev。
 
-### 发壳：`npm run publish:release:shell`（快照：`npm run publish:snapshot:shell`）
+### 发壳：`npm run pack:extension -- --channel=release`（快照：`--channel=snapshot`）
 
-Chrome 的已解压扩展**不能自更新**（不走 CRX/update_url，见「出壳」），所以壳只能提醒、不能代装：客户端拉 `shell.json`，比对发布身份与本机壳身份，有新版就在面板出横幅和下载按钮；用户下载 zip → 解压覆盖原目录 → 扩展页点重新加载。发壳命令就是在日常发布上多带一个 `--shell`：
+Chrome 的已解压扩展**不能自更新**（不走 CRX/update_url，见「出壳」），所以壳只能提醒、不能代装：客户端拉 `shell.json`，比对发布身份与本机壳身份，有新版就在面板出横幅和下载按钮；用户下载 zip → 解压覆盖原目录 → 扩展页点重新加载。发壳就是默认的 `pack:extension`（同批产出远程体、壳目录、zip 与 `shell.json`）：
 
 ```bash
-npm run publish:release:shell -- --notes="壳：修任务栏图标对齐"
+npm run pack:extension -- --channel=release --notes="壳：修任务栏图标对齐"
 # 壳说明想与远程体说明分开写时：--shell-notes="..."（缺省复用 --notes）
 ```
 
-带 `--shell` 时脚本多出两件产物，与正文/清单同批落盘：
+默认模式（未加 `--no-shell`）多出两件产物，与正文/清单同批落盘：
 
 1. `extension/out/release/oss/pocketcc-extension-<ver>.zip`（快照通道带摘要：`pocketcc-extension-<ver>-<id8>.zip`）——把本次构建的分发目录整包压缩，zip 内顶层就是 `pocketcc-extension/`（与手动安装步骤一致）；压缩走系统后端（Windows 用 PowerShell `Compress-Archive`，其他平台用 `zip`），失败即中止，可人工压缩后重跑。
 2. `extension/out/release/oss/shell.json`——六键清单：`latest` / `id` / `file` / `sha256`（zip 文件的）/ `size` / `notes` + `publishedAt`。`id` 是壳安装包的**内容身份**（与包内 `dist/shell-id.json` 同一个值），`sha256` 是 zip 文件本身的摘要（手工核对下载件用）。无 `versions` 历史：旧的 zip 留在 OSS 供回滚，清单只指「当前最新」一份。`file` 只认相对路径，客户端用壳内基址拼地址（与 `latest.json` 同一套 `assertUrl` 纪律）。
 
 **壳的发布身份与远程体同一套策略**：正式通道身份 = 版本号（发壳必须抬 `Z++`，同号重发谁都不会收到提醒，脚本当场告警）；快照通道身份 = `版本号@壳内容摘要前 8 位`，版本号可以钉住不动、**同号换包也算新发布**（zip 名带 `-<id8>`，不会覆盖 immutable 的旧对象）。壳身份来自包内 `dist/shell-id.json`：打包脚本对分发目录全部文件（除该文件自身）按路径序算 sha256 写进去，运行中的壳用 `chrome.runtime.getURL` 读它，与 `shell.json.id` 比对。所以快照通道日常重发壳不必抬号；但**第一个携带 `shell-id.json` 的壳仍需一次抬号送达**——更旧的壳没有这个文件，判据退化为只比版本号，摘要能力从装上它之后的下一次发壳开始生效。
 
-日常只发远程体时**不要**带 `--shell`，zip 与 `shell.json` 一个字不碰。
+日常只发远程体时加 `--no-shell`，zip 与 `shell.json` 一个字不碰。
 
 `shell.json` 与 `latest.json` 的分工：`latest.json` 的 `shellMin` 是**硬闸**（壳低于它直接断远程体，刷新无用）；`shell.json` 的 `latest` 是**软提醒**（提示可以去下载新壳，不拦当前使用）。另外提醒能力只能在「已经装了带此逻辑的壳」之后生效——旧壳压根不拉 `shell.json`，所以第一次真正弹出提醒，是在下一个壳版本发布之后（本版 `latest` 与本机壳号相等时不提示，属预期）。唯一的例外是 1.0.0 壳：它这一跳由正文内置提醒补上（见下段）。
 
@@ -503,9 +511,9 @@ npm run publish:release:shell -- --notes="壳：修任务栏图标对齐"
 
 **同号双通道是故意支持的**：`1.3.0` 发过快照，转正就以 `--channel=release` 再发一次同一个 `1.3.0`，不必升号——两条通道各读各的 `prev`、各记各的版本史，一次发布不会拿另一档的正文来比摘要（`publish-oss.mjs` 的「同号摘要不同」告警也就只在 release 生效）。至于**同一条通道内能不能同号重发**，两档分道：release 仍是一号一正文（`cmpVer` 相等即 `stay`，已拿到的人不会重下），要重发就 `Z++`；snapshot 比的是发布身份（`版本号@摘要前 8 位`），同号只要正文不同就会推下去，不必为了「让人重下一份」而抬号（哪一段抬、为什么不能拿后缀当通道、为什么摘要不并进版本号，见上文「版本号规则」与「快照通道的发布身份」）。
 
-> 早期本节写过「快照版本号只能走第四段（`1.1.0.1`）」，那是通道还没成为独立维度时的绕行办法，**现已作废**，别再照做（理由见 [ADR-0003](docs/adr/0003-release-channels.md)）。快照壳也是一次性人工动作：装 `extension/out/snapshot/pocketcc-extension/` 那一层，它与正式壳是**两个不同 ID**，能共存于浏览器，但记得只启用一个。快照稳定了转正：跑 `npm run publish:release`，朋友侧照旧无需任何动作。
+> 早期本节写过「快照版本号只能走第四段（`1.1.0.1`）」，那是通道还没成为独立维度时的绕行办法，**现已作废**，别再照做（理由见 [ADR-0003](docs/adr/0003-release-channels.md)）。快照壳也是一次性人工动作：装 `extension/out/snapshot/pocketcc-extension/` 那一层，它与正式壳是**两个不同 ID**，能共存于浏览器，但记得只启用一个。快照稳定了转正：跑 `npm run pack:extension -- --channel=release`，朋友侧照旧无需任何动作。
 
-dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中断——它没有基址也没有可签的正文，发布它没有意义。
+dev 通道刻意没发布命令：`pack:extension -- --channel=dev` 会被入口直接拒绝——它没有基址也没有可签的正文，发布它没有意义。
 
 ### 上传到 OSS（顺序不能反）
 
@@ -514,7 +522,7 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 3. 传 `extension/out/release/oss/latest.json`，HTTP 头填 `Cache-Control: no-cache` —— 不设，新版会被缓存挡住，最长要等一轮 alarms（4h）才看得见。以后每次发版：正文是**新增**，清单是**覆盖**。
 4. 传完别在控制台编辑这两个文件：字节一改摘要/签名就对不上。`Content-Type` 不用管（客户端只按文本读）；清单里的 `size` 仅展示，真校验认 `sha256` + `sig`（1.0.0 旧壳认 `hmac`，故两个字段都得在）。
 
-发壳那批（`--shell`）多两项，顺序同样「数据文件在前、清单最后」：先传 `pocketcc-extension-<ver>.zip`（同样 `immutable`，文件名带版本号），再传 `shell.json`（`no-cache`）。漏传 `shell.json` 只是没人收到壳提醒（静默降级），不会影响远程体升级。
+发壳那批（默认打包）多两项，顺序同样「数据文件在前、清单最后」：先传 `pocketcc-extension-<ver>.zip`（同样 `immutable`，文件名带版本号），再传 `shell.json`（`no-cache`）。漏传 `shell.json` 只是没人收到壳提醒（静默降级），不会影响远程体升级。
 
 发快照时上面四步一字不改，只把本地待上传目录 `extension/out/release/oss/` 换成 `extension/out/snapshot/oss/`、OSS 上的目标前缀换成 `/extension/snapshot/`（正文文件名多了一段摘要，不影响步骤）。**两个通道的文件绝不互抄**：清单里的 `hmac`/`sig` 虽同钥可算，但 `versions[]` 回滚史各自一份。
 
@@ -528,9 +536,9 @@ dev 通道刻意没发布命令：`publish-oss.mjs --channel=dev` 会直接中�
 
 **第一次装完什么都不会发生，这是对的**：包内基线的版本 = `manifest.version`，清单的 `latest` 也是同号、正文又同源于一次构建（快照通道连摘要也一致 ⇒ 同一个发布身份），`pickBundle` 走到「身份未变」→ `stay / uptodate`，既不下载也不出横幅。此时通道状态应为 `uptodate`，面板不给任何升级提示；出现 `unconfigured`（基址或验签公钥没吃到）、`failed`（校验未通过）或 `fused`（已熔断）才是问题。
 
-要验整条下载链路：正式通道发一个真新版本，只把根 `package.json` 的 `version` 按上节规则抬一级（小修小补就 `1.0.0` → `1.0.1`，**代码一行不用改**——版本号会内联进远程体的 `__PCC_VERSION__`，正文天然与上一版字节不同，不撞同号禁忌），`npm run publish:release` → 只传 `pocketcc-remote-1.0.1.js` + 覆盖 `latest.json` → 游戏页**刷新一次**收到横幅「新版 v1.0.1 已下载完成，刷新页面即生效」→ **再刷新一次**才生效，面板转为「已下载的新版 · v1.0.1」。这两次刷新的分工就是整套设计：第一次只走「取清单 → 下正文 → 验签 → 落缓存」，第二次才由壳从缓存 handOff。
+要验整条下载链路：正式通道发一个真新版本，只把根 `package.json` 的 `version` 按上节规则抬一级（小修小补就 `1.0.0` → `1.0.1`，**代码一行不用改**——版本号会内联进远程体的 `__PCC_VERSION__`，正文天然与上一版字节不同，不撞同号禁忌），`npm run pack:extension -- --channel=release --no-shell` → 只传 `pocketcc-remote-1.0.1.js` + 覆盖 `latest.json` → 游戏页**刷新一次**收到横幅「新版 v1.0.1 已下载完成，刷新页面即生效」→ **再刷新一次**才生效，面板转为「已下载的新版 · v1.0.1」。这两次刷新的分工就是整套设计：第一次只走「取清单 → 下正文 → 验签 → 落缓存」，第二次才由壳从缓存 handOff。
 
-快照通道要验同一条链路不必抬号：代码改一处（或干脆不改，只等构建时间戳类字节变）再 `npm run publish:snapshot`，新正文摘要就与基线不同，客户端会把它当另一份发布拉下来——面板上两份正文会显示为 `v1.0.0@03b39054`（正在运行）与 `v1.0.0@aa11bb22`（本地已就绪）。
+快照通道要验同一条链路不必抬号：代码改一处（或干脆不改，只等构建时间戳类字节变）再 `npm run pack:extension -- --channel=snapshot --no-shell`，新正文摘要就与基线不同，客户端会把它当另一份发布拉下来——面板上两份正文会显示为 `v1.0.0@03b39054`（正在运行）与 `v1.0.0@aa11bb22`（本地已就绪）。
 
 ### OSS 一次性配置
 
