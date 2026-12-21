@@ -281,19 +281,47 @@ function toggleMenu(sel) {
 
 /** shadowRoot 只绑一次：拦 select 的 touchstart/mousedown，阻止系统弹窗并改开自绘列表 */
 const boundRoots = new WeakSet();
+const boundHosts = new WeakSet();
 function interceptSelects(root) {
   if (boundRoots.has(root)) return;
   boundRoots.add(root);
+  // Blink 只统计 light DOM 路径上的非 passive 触摸监听，shadowRoot 内的监听不计入可取消判定：
+  // touchstart 会以 cancelable=false 抵达，preventDefault 失效，浏览器补发兼容 mousedown，
+  // 与 touchstart 各自 toggle 一次 → 菜单刚打开就被同一手势关掉（轻点即收回，长按抑制兼容事件才留住）。
+  // 在宿主上补一个非 passive 空监听（不拦截事件），让该子树的 touchstart 恢复可取消。
+  const host = root.host;
+  if (host && !boundHosts.has(host)) {
+    boundHosts.add(host);
+    host.addEventListener('touchstart', () => {}, { capture: true, passive: false });
+  }
+  /** 最近一次触摸抬起时刻：部分 WebView 不认 touchstart 的 preventDefault，仍会补发兼容 mousedown */
+  let lastTouchEndAt = -Infinity;
+  const onTouchEnd = () => {
+    lastTouchEndAt = Date.now();
+  };
   const onDown = (e) => {
     const t = e.target;
     const sel = t && t.closest ? t.closest('select') : null;
     if (!sel || sel.disabled || sel.multiple || sel.options.length === 0) return;
+    if (e.type === 'mousedown') {
+      const caps = e.sourceCapabilities;
+      const fromTouch = (caps && caps.firesTouchEvents) || Date.now() - lastTouchEndAt < 700;
+      if (fromTouch) {
+        // 同一手势的兼容 mousedown：只拦系统弹窗，不再 toggle（否则刚打开的菜单被二次关掉）
+        lastTouchEndAt = -Infinity;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     toggleMenu(sel);
   };
   root.addEventListener('touchstart', onDown, { capture: true, passive: false });
   root.addEventListener('mousedown', onDown, true);
+  root.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+  root.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
   // shadow 内的 scroll 事件不 composed、不冒泡，document 级监听收不到；
   // 这里补一条兜底，保证鼠标滚轮等无触摸的滚动路径也能收起菜单。
   root.addEventListener(
