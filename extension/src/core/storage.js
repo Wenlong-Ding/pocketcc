@@ -257,6 +257,38 @@ function refreshCredential(token) {
   });
 }
 
+/** 设置备份通过隔离桥执行，回执只有状态。 */
+export function requestMailBackup(op, payload) {
+  const refreshHint = '扩展连接已失效，请刷新游戏页后重试。';
+  if (contextInvalidated) return Promise.reject(new Error(refreshHint));
+  const id = `${NS}-${++seq.n}`;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('邮箱备份请求超时，请稍后重试。'));
+    }, 10000);
+    pending.set(id, {
+      resolve(result) {
+        clearTimeout(timeout);
+        if (contextInvalidated) reject(new Error(refreshHint));
+        else resolve(result);
+      },
+      reject(error) {
+        clearTimeout(timeout);
+        if (
+          error.message === 'storage key denied: undefined' ||
+          error.message === `unknown op: ${op}`
+        ) {
+          resolve({ status: 'unsupported' });
+        } else {
+          reject(error);
+        }
+      },
+    });
+    window.postMessage({ ...payload, __ns: NS, dir: 'main->bridge', id, op }, '*');
+  });
+}
+
 /** 存储入口，挂到 window.pocketcc.storage（配置 blob / 数据 blob / 独立键 / 绕过前缀的 raw 通道） */
 export const storage = {
   // 配置 blob 逻辑读写：key 沿用调用点原有的字面 storageKey（如 'pocketcc.feat.allianceRally'）。

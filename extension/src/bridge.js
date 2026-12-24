@@ -2,10 +2,17 @@
 // MAIN world 的 boot.js 无法调用 chrome.storage，故通过 window.postMessage 代理读写。
 import {
   MAIL_MESSAGE,
+  MAIL_OPEN_SETTINGS_OP,
+  MAIL_RECIPIENTS_FIELD,
+  MAIL_RECIPIENTS_IMPORT_OP,
+  MAIL_SEND_OP,
   MAIL_SETTINGS_EMBED_QUERY,
+  MAIL_SETTINGS_EXPORT_OP,
+  MAIL_SETTINGS_FRAME_OP,
   MAIL_SETTINGS_PAGE,
 } from '../mail-gateway/contract.mjs';
 import { NS } from './core/constants.js';
+import { exportFileName } from './core/settings-io.js';
 import { isAllowedStorageKey } from './core/storage-policy.js';
 
 const replyDirection = 'bridge->main';
@@ -77,13 +84,14 @@ const replyDirection = 'bridge->main';
 
   /** @param {object} msg 活动事件或打开 QQ 邮箱设置的请求。 */
   async function relayActivityMail(msg) {
-    const opening = msg.op === 'activity-mail-settings';
+    const opening = msg.op === MAIL_OPEN_SETTINGS_OP;
     let status = 'bridge-unavailable';
     try {
       if (!contextDead) {
         const reply = await chrome.runtime.sendMessage({
           type: MAIL_MESSAGE,
           action: opening ? 'open' : 'send',
+          uid: msg.uid,
           kind: msg.kind,
           eventId: msg.eventId,
           serverId: msg.serverId,
@@ -103,6 +111,45 @@ const replyDirection = 'bridge->main';
       },
       '*',
     );
+  }
+
+  /** 只从隔离世界下载收件名单。游戏页只能获得操作状态。 */
+  async function relaySettingsBackup(msg) {
+    const exporting = msg.op === MAIL_SETTINGS_EXPORT_OP;
+    let result;
+    let error;
+    try {
+      if (contextDead) throw new Error('Extension context invalidated');
+      const reply = await chrome.runtime.sendMessage({
+        type: MAIL_MESSAGE,
+        action: exporting ? 'backup-export' : 'backup-import',
+        uid: msg.uid,
+        recipients: exporting ? undefined : msg.recipients,
+      });
+      if (exporting && reply?.status === 'ready') {
+        const { envelope } = msg;
+        if (!envelope || envelope.uid !== msg.uid) throw new Error('备份账号已变化，请重试。');
+        const backup = { ...envelope };
+        delete backup[MAIL_RECIPIENTS_FIELD];
+        if (reply.recipients !== undefined) backup[MAIL_RECIPIENTS_FIELD] = reply.recipients;
+
+        const fileName = exportFileName(msg.uid, new Date(envelope.exportedAt));
+        const text = JSON.stringify(backup, null, 2);
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        link.click();
+        result = { status: 'exported', fileName, recipientCount: reply.recipients?.length };
+      } else {
+        result = { status: !reply || reply.status === 'forbidden' ? 'unsupported' : reply.status };
+      }
+    } catch (err) {
+      if (isContextGone(err)) contextDead = true;
+      error = String(err?.message || err);
+    }
+    window.postMessage({ __ns: NS, dir: replyDirection, id: msg.id, result, error }, '*');
   }
 
   /**
@@ -193,7 +240,7 @@ const replyDirection = 'bridge->main';
       relayUpdate(msg);
       return;
     }
-    if (msg.op === 'activity-mail-settings-frame') {
+    if (msg.op === MAIL_SETTINGS_FRAME_OP) {
       if (contextDead) return;
       try {
         const url = chrome.runtime.getURL(MAIL_SETTINGS_PAGE) + MAIL_SETTINGS_EMBED_QUERY;
@@ -206,8 +253,12 @@ const replyDirection = 'bridge->main';
       }
       return;
     }
-    if (msg.op === 'activity-mail-settings' || msg.op === 'activity-mail-send') {
+    if (msg.op === MAIL_OPEN_SETTINGS_OP || msg.op === MAIL_SEND_OP) {
       await relayActivityMail(msg);
+      return;
+    }
+    if (msg.op === MAIL_SETTINGS_EXPORT_OP || msg.op === MAIL_RECIPIENTS_IMPORT_OP) {
+      await relaySettingsBackup(msg);
       return;
     }
 

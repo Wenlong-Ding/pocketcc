@@ -22,8 +22,11 @@ export const NS = `pocketcc${CHAN_SUFFIX}`;
 /** @type {string} 存储键前缀的根段（core/player.js 在其后接 `u{uid}.` 组成完整命名空间） */
 export const STORAGE_ROOT = `pocketcc${CHAN_SUFFIX}`;
 
-/** @type {string} 仅扩展后台可通过消息读写的设备级邮箱配置，独立于游戏账号设置备份。 */
+/** @type {string} 旧版共享邮箱配置。仅供后台预填发件人。 */
 export const ACTIVITY_MAIL_CONFIG_KEY = `${STORAGE_ROOT}.activityMail.credentials`;
+
+/** @type {string} 后台私有的角色邮箱配置表，以游戏 UID 为键。 */
+export const ACTIVITY_MAIL_ACCOUNTS_KEY = `${STORAGE_ROOT}.activityMail.accounts`;
 
 /**
  * 多账号凭证库的 chrome.storage.local 键（字面键，不参与远程体 storage 的 UID 前缀）。

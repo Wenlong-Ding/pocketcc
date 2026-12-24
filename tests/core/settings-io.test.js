@@ -3,6 +3,7 @@
 // 本文件只锁判据；下载/选文件/写盘那些 I/O 在 core/ui/wire.js 与 core/storage.js（后者见 storage-merge-config.test.js）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { normalizeMailPreferences } from '../../extension/mail-gateway/contract.mjs';
 import {
   KIND,
   SCHEMA,
@@ -55,9 +56,64 @@ test('信封：字段齐备，导出件原样读得回来（含 uid 与导出时
   const r = parseSettings(JSON.stringify(env, null, 2));
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(r.settings, settings);
+  assert.equal(Object.hasOwn(env, 'mailRecipients'), false);
+  assert.equal(Object.hasOwn(r, 'mailRecipients'), false);
   assert.deepEqual(r.dropped, []);
   assert.equal(r.meta.uid, '42');
   assert.equal(r.meta.exportedAt, AT.toISOString());
+});
+
+test('收件人名单与普通设置分别保存，只保留邮箱和勾选状态', () => {
+  const settings = { 'pocketcc.feat.activityMail': { enabled: true } };
+  const mailRecipients = [
+    { email: ' local@example.test ', enabled: true, from: 'ignored', smtpAuthCode: 'ignored' },
+    { email: 'disabled@example.test', enabled: false, note: 'ignored' },
+  ];
+  const expected = [
+    { email: 'local@example.test', enabled: true },
+    { email: 'disabled@example.test', enabled: false },
+  ];
+  const env = buildEnvelope({ uid: '42', settings, mailRecipients, now: AT });
+  assert.deepEqual(env.mailRecipients, expected);
+  const r = parseSettings(JSON.stringify({ ...env, mailRecipients }));
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.settings, settings);
+  assert.deepEqual(r.mailRecipients, expected);
+});
+
+test('备份允许只带收件名单，空数组保留显式清空的含义', () => {
+  for (const mailRecipients of [[], [{ email: 'local@example.test', enabled: false }]]) {
+    const r = parseSettings(
+      JSON.stringify({ kind: KIND, schema: SCHEMA, settings: {}, mailRecipients }),
+    );
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.settings, {});
+    assert.deepEqual(r.mailRecipients, mailRecipients);
+  }
+});
+
+test('拒收坏收件名单，即使普通设置有效', () => {
+  const settings = { 'pocketcc.feat.activityMail': { enabled: true } };
+  for (const mailRecipients of [
+    null,
+    '',
+    {},
+    [null],
+    [{ email: 'bad', enabled: true }],
+    [{ email: 'good@example.test', enabled: 1 }],
+  ]) {
+    const r = parseSettings(
+      JSON.stringify({ kind: KIND, schema: SCHEMA, settings, mailRecipients }),
+    );
+    assert.equal(r.ok, false);
+    assert.match(r.error, /收件/);
+  }
+});
+
+test('现有邮箱保存仍要求非空收件名单，后台可显式读取空名单', () => {
+  const settings = { from: '41625@qq.com', smtpAuthCode: 'local-fake-code', recipients: [] };
+  assert.throws(() => normalizeMailPreferences(settings), /收件/);
+  assert.deepEqual(normalizeMailPreferences(settings, { allowEmpty: true }), settings);
 });
 
 test('拒收：空文件、非法 JSON、顶层不是对象', () => {

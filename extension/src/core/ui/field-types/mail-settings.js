@@ -1,11 +1,13 @@
 import {
   MAIL_SETTINGS_EMBED_QUERY,
+  MAIL_SETTINGS_FRAME_OP,
   MAIL_SETTINGS_HEIGHT_MESSAGE,
   MAIL_SETTINGS_PAGE,
+  MAIL_SETTINGS_RELOAD_MESSAGE,
 } from '../../../../mail-gateway/contract.mjs';
 import { NS } from '../../constants.js';
+import { getUid } from '../../player.js';
 
-const operation = 'activity-mail-settings-frame';
 let sequence = 0;
 
 /** 校验桥接只返回扩展自有的嵌入页，表单数据始终留在 iframe。 */
@@ -26,6 +28,17 @@ function settingsUrl(value) {
   return null;
 }
 
+/** @param {HTMLElement} box 邮箱设置容器。登录较慢时由配置补载再发起请求。 */
+function requestFrame(box) {
+  if (!getUid() || box.dataset.embedRequest) return;
+  const id = ++sequence;
+  box.dataset.embedRequest = String(id);
+  window.postMessage(
+    { __ns: NS, dir: 'main->bridge', op: MAIL_SETTINGS_FRAME_OP, id },
+    window.location.origin,
+  );
+}
+
 export const mailSettingsType = {
   type: 'mailsettings',
   kind: 'box',
@@ -34,23 +47,22 @@ export const mailSettingsType = {
     return '<iframe class="pc-mail-settings-frame" title="活动邮件配置" referrerpolicy="no-referrer"></iframe>';
   },
   assembleSel: '.pc-mail-settings',
-  assemble(box) {
-    const id = ++sequence;
-    box.dataset.embedRequest = String(id);
-    window.postMessage(
-      { __ns: NS, dir: 'main->bridge', op: operation, id },
-      window.location.origin,
-    );
-  },
+  assemble: requestFrame,
+  sync: requestFrame,
   mount(panel) {
     window.addEventListener('message', (event) => {
       const msg = event.data;
-      if (msg?.ev !== operation && msg?.type !== MAIL_SETTINGS_HEIGHT_MESSAGE) return;
+      if (
+        msg?.ev !== MAIL_SETTINGS_FRAME_OP &&
+        msg?.type !== MAIL_SETTINGS_HEIGHT_MESSAGE &&
+        msg?.type !== MAIL_SETTINGS_RELOAD_MESSAGE
+      )
+        return;
       const box = panel.querySelector('.pc-mail-settings');
       const frame = box?.querySelector('iframe');
       if (!frame) return;
 
-      if (msg.ev === operation) {
+      if (msg.ev === MAIL_SETTINGS_FRAME_OP) {
         if (
           event.source !== window ||
           msg.__ns !== NS ||
@@ -68,13 +80,16 @@ export const mailSettingsType = {
       if (
         !url ||
         event.source !== frame.contentWindow ||
-        event.origin !== `${url.protocol}//${url.host}` ||
-        !Number.isFinite(msg.height) ||
-        msg.height <= 0
+        event.origin !== `${url.protocol}//${url.host}`
       )
         return;
+      if (msg.type === MAIL_SETTINGS_RELOAD_MESSAGE) {
+        window.location.reload();
+        return;
+      }
+      if (!Number.isFinite(msg.height) || msg.height <= 0) return;
       frame.style.height = `${Math.ceil(msg.height)}px`;
-      box.classList.add('pc-mail-ready');
+      box.classList.toggle('pc-mail-ready', msg.ready === true);
     });
   },
 };

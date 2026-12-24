@@ -85,7 +85,7 @@ test('三处实例命名一律由同一后缀派生，源码里不留硬编码�
 
   // 握手名只认 NS 常量：bridge 与 shell 各引一次，任何一侧写死字面量都会当场断链
   assert.ok(
-    src('bridge.js').includes("import { NS } from './core/constants.js'"),
+    /import\s+\{[^}]*\bNS\b[^}]*\}\s+from\s+['"]\.\/core\/constants\.js['"]/.test(src('bridge.js')),
     'bridge.js 未引 NS',
   );
   assert.ok(src('shell.js').includes('NS'), 'shell.js 未引 NS');

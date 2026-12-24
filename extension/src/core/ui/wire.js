@@ -1,6 +1,10 @@
 // 面板事件绑定：wirePanel 把 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 登出 / 战斗模式
 // 统一挂到面板根。动态可增删行的字段（ranges/multiopts/minerules/farmrules）走面板级事件委托。
 // 从 core/ui.js 迁出。骨架渲染在 panel.js，有状态控件装配在 field-types 各 module（assemble 钩子），纯 HTML 在 fields.js。
+import {
+  MAIL_RECIPIENTS_IMPORT_OP,
+  MAIL_SETTINGS_EXPORT_OP,
+} from '../../../mail-gateway/contract.mjs';
 import { createLog } from '../log.js';
 import { session } from '../game-api.js';
 import {
@@ -11,7 +15,7 @@ import {
   applyFeature,
   reloadConfigsAndApply,
 } from '../registry.js';
-import { storage } from '../storage.js';
+import { requestMailBackup, storage } from '../storage.js';
 import { getUid } from '../player.js';
 import { assertUrl, identityOf, revision } from '../update.js';
 import { CHANNEL_NAME } from '../constants.js';
@@ -305,9 +309,8 @@ function saveTextFile(name, text) {
 }
 
 /**
- * 「设置备份」卡交互：导出=读配置 blob → 套信封 → 页面内下载；导入=选文件 → 纯函数校验 → 二次确认
- *   → 整块写回配置 blob → 重读盘并全量重推（即时生效，不必刷页）。
- * 全部发生在 MAIN 侧，不动壳；判据（命名、信封、逐键取舍）一律在 core/settings-io.js，本处只做 I/O 与播报。
+ * 「设置备份」卡交互：普通配置仍在 MAIN 侧读写，桌面版由隔离桥把角色收件名单附入备份。
+ * 备份里的收件名单在扩展自有邮箱页确认后生效。
  * 元素一律现查不缓存：面板整块重建（mountUI 重挂）后旧引用会指向孤儿节点，现查最多得到 null 而不报错。
  * @param {Element} panel 面板根元素
  */
@@ -346,20 +349,37 @@ function wireSettings(panel) {
     }
     setStatus('正在整理设置…');
     const settings = await storage.getAllConfig();
-    const name = exportFileName(uid);
+    if (getUid() !== uid) throw new Error('账号已切换，请重新导出。');
+    const now = new Date();
+    const name = exportFileName(uid, now);
+    const n = Object.keys(settings).length;
     const env = buildEnvelope({
       uid,
       settings,
       remoteVer: revision(),
       channel: CHANNEL_NAME,
+      now,
     });
+    let note = '';
+    if (!window.__pccNative) {
+      const result = await requestMailBackup(MAIL_SETTINGS_EXPORT_OP, { uid, envelope: env });
+      if (result?.status === 'exported') {
+        const mail =
+          result.recipientCount === undefined ? '' : `及 ${result.recipientCount} 个收件地址`;
+        setStatus(`已导出 ${n} 项设置${mail}：${result.fileName}`);
+        logCore.info('settings exported: %s (items=%d)', result.fileName, n);
+        return;
+      }
+      if (result?.status !== 'unsupported')
+        throw new Error('无法读取当前角色的收件名单，请重新导出。');
+      note = '（当前扩展不支持备份收件名单）';
+    }
     if (!saveTextFile(name, JSON.stringify(env, null, 2))) {
       setStatus('导出失败：无法写入下载目录，详见控制台日志', true);
       logCore.warn('settings export failed: %s', name);
       return;
     }
-    const n = Object.keys(settings).length;
-    setStatus(`已导出 ${n} 项设置：${name}`);
+    setStatus(`已导出 ${n} 项设置${note}：${name}`);
     logCore.info('settings exported: %s (items=%d)', name, n);
   };
 
@@ -377,24 +397,63 @@ function wireSettings(panel) {
     }
     const items = Object.keys(parsed.settings).length;
     const cur = getUid();
+    if (cur == null) {
+      setStatus('还没取到账号 ID，请登录后再导入。', true);
+      return;
+    }
+    const hasMail = parsed.mailRecipients !== undefined;
     const cross =
-      parsed.meta.uid && cur != null && String(parsed.meta.uid) !== String(cur)
+      parsed.meta.uid && String(parsed.meta.uid) !== String(cur)
         ? `；这份备份来自账号 ${parsed.meta.uid}，当前是 ${cur}`
         : '';
     const when = parsed.meta.exportedAt ? `（备份于 ${parsed.meta.exportedAt.slice(0, 10)}）` : '';
     // 导入会盖掉当前账号的同名项，属破坏性动作，与登出/清包同口径先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm
+    const mailHint = hasMail && !window.__pccNative ? '收件名单将在独立邮箱配置页确认。' : '';
     if (
-      !window.confirm(`确认导入 ${items} 项设置${when}？同名项会覆盖当前账号的对应设置${cross}。`)
+      items &&
+      !window.confirm(
+        `确认导入 ${items} 项设置${when}？同名项会覆盖当前账号的对应设置${cross}。${mailHint}`,
+      )
     ) {
       setStatus('已取消，未改动任何设置');
       return;
     }
-    const res = await storage.mergeConfig(parsed.settings);
-    await reloadConfigsAndApply('settings imported');
+    if (getUid() !== cur) throw new Error('账号已切换，请重新导入。');
+    const res = items ? await storage.mergeConfig(parsed.settings) : { applied: [], rejected: [] };
+    if (items) await reloadConfigsAndApply('settings imported');
     // 两类没落盘的项合并播报：dropped 是键名形态不合法（含注入键），rejected 是 blob 自身的保留键
     const skipped = res.rejected.length + parsed.dropped.length;
     const skip = skipped ? `，忽略 ${skipped} 项非设置键` : '';
-    setStatus(`已导入 ${res.applied.length} 项设置，即时生效${skip}`);
+    const summary = items ? `已导入 ${res.applied.length} 项设置，即时生效${skip}` : '已读取备份';
+    let failed = false;
+    let mailStatus = '';
+    if (hasMail) {
+      if (window.__pccNative) {
+        failed = true;
+        mailStatus = '，当前环境无法导入邮件收件名单';
+      } else {
+        try {
+          if (getUid() !== cur) throw new Error('账号已切换');
+          const result = await requestMailBackup(MAIL_RECIPIENTS_IMPORT_OP, {
+            uid: cur,
+            recipients: parsed.mailRecipients,
+          });
+          if (result?.status === 'opened') {
+            mailStatus = '，请在打开的 QQ 邮箱配置页确认收件名单';
+          } else {
+            failed = true;
+            mailStatus =
+              result?.status === 'unsupported'
+                ? '，请更新扩展后重新导入收件名单'
+                : '，未打开收件名单确认页，请重新导入';
+          }
+        } catch (error) {
+          failed = true;
+          mailStatus = `，收件名单尚未导入。${error.message}`;
+        }
+      }
+    }
+    setStatus(`${summary}${mailStatus}`, failed);
     logCore.info(
       'settings imported from %s: items=%d dropped=%d rejected=%d',
       file.name,

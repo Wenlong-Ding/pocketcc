@@ -56,13 +56,15 @@
         margin-bottom: 12px;
       }
       input:not([type='checkbox']),
+      select,
       button {
         font: inherit;
         color: inherit;
         border: 1px solid var(--border);
         border-radius: 6px;
       }
-      input:not([type='checkbox']) {
+      input:not([type='checkbox']),
+      select {
         display: block;
         box-sizing: border-box;
         width: 100%;
@@ -70,7 +72,8 @@
         padding: 7px 9px;
         background: rgba(0, 0, 0, 0.18);
       }
-      label input {
+      label input,
+      label select {
         margin-top: 4px;
       }
       input[type='checkbox'] {
@@ -97,6 +100,7 @@
         border-color: var(--accent);
       }
       input:focus-visible,
+      select:focus-visible,
       button:focus-visible,
       a:focus-visible {
         outline: 2px solid #9ecbff;
@@ -143,6 +147,12 @@
       .form-actions {
         margin-top: 12px;
       }
+      .account-scope {
+        margin: 0 0 10px;
+      }
+      .account-scope a {
+        margin-left: 8px;
+      }
       .gateway {
         display: flex;
         flex-wrap: wrap;
@@ -152,6 +162,12 @@
       }
       .gateway h2 {
         margin: 0;
+      }
+      .restoring .gateway {
+        display: none;
+      }
+      #mail-restore-list {
+        overflow-wrap: anywhere;
       }
       .gateway-info {
         flex: 1 1 160px;
@@ -217,7 +233,25 @@
       <h1>活动邮件提醒</h1>
       <section aria-labelledby="mail-title">
         <h2 id="mail-title">QQ 邮箱配置</h2>
-        <form id="mail-form" autocomplete="off">
+        <p class="account-scope muted" id="mail-account-scope" hidden>
+          <span id="mail-account-label"></span>
+          <a id="mail-switch-account" href="settings.html" hidden>切换账号</a>
+        </p>
+        <label class="account-scope" id="mail-account-picker" hidden>
+          选择要配置的游戏账号
+          <select id="mail-account">
+            <option value="">请选择账号</option>
+          </select>
+        </label>
+        <div id="mail-restore-panel" hidden>
+          <p id="mail-restore-note"></p>
+          <ul id="mail-restore-list"></ul>
+          <div class="actions">
+            <button type="button" id="mail-restore-confirm" hidden>导入收件人</button>
+            <a id="mail-restore-back" href="settings.html">返回邮箱配置</a>
+          </div>
+        </div>
+        <form id="mail-form" autocomplete="off" hidden>
           <fieldset id="mail-fields" disabled>
             <div class="sender-fields">
               <label>发件邮箱 <input id="mail-from" type="email" required /></label>
@@ -241,8 +275,10 @@
               <button type="button" id="mail-clear" disabled>清空配置</button>
             </div>
           </fieldset>
-          <p class="status" id="mail-status" role="status"></p>
         </form>
+        <p class="status" id="mail-status" role="status"></p>
+        <button type="button" id="mail-account-retry" hidden>重新读取账号</button>
+        <button type="button" id="mail-context-reload" hidden>刷新页面</button>
       </section>
       <section class="gateway" aria-labelledby="gateway-title">
         <div class="gateway-info">

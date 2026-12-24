@@ -2,16 +2,19 @@
  * 活动邮件提醒：监听花车聊天分享和泰坦新箱广播，由扩展后台投递。
  * 两类推送在领取限制之前识别。通知键仅供本机网关识别重复推送。
  */
+import { MAIL_OPEN_SETTINGS_OP, MAIL_SEND_OP } from '../../../../mail-gateway/contract.mjs';
 import { CMD_PUSH_GIFT, readParadeShare } from '../../../core/activity-push.js';
 import { NS } from '../../../core/constants.js';
 import { worldMap } from '../../../core/game-api.js';
 import { createLog } from '../../../core/log.js';
 import { logCollectApi } from '../../../core/log-collect.js';
+import { getUid } from '../../../core/player.js';
 import { reactor } from '../../../core/reactor.js';
 import { KIND } from '../../../core/world/contracts.js';
 
 const log = createLog('ACTIVITY_MAIL');
 const failures = new Set([
+  'account-unavailable',
   'not-configured',
   'gateway-unavailable',
   'smtp-failed',
@@ -25,16 +28,13 @@ function post(message) {
   window.postMessage({ __ns: NS, dir: 'main->bridge', ...message }, window.location.origin);
 }
 
-/**
- * @param {string} kind 活动类型
- * @param {string} eventId 通知键
- */
-function sendNotification(kind, eventId) {
-  post({ op: 'activity-mail-send', kind, eventId, serverId: worldMap.serverId() });
-}
-
 /** 等待扩展确认打开。旧桥接脚本和失效的扩展上下文也要给出恢复提示。 */
 function openSettings() {
+  const uid = getUid();
+  if (!uid) {
+    window.alert('登录游戏后再打开 QQ 邮箱配置。');
+    return;
+  }
   const id = `${NS}-mail-open-${++settingsRequestSequence}`;
   return new Promise((resolve) => {
     const timer = setTimeout(() => finish('bridge-unavailable'), 4000);
@@ -59,21 +59,24 @@ function openSettings() {
     }
 
     window.addEventListener('message', onReply);
-    post({ op: 'activity-mail-settings', id });
+    post({ op: MAIL_OPEN_SETTINGS_OP, id, uid });
   }).then((status) => {
     if (status === 'opened') return;
     if (status === 'settings-file-missing') {
       window.alert('邮箱设置页文件缺失。请覆盖完整的新版扩展目录，重新加载扩展后刷新游戏页。');
+    } else if (status === 'account-unavailable') {
+      window.alert('未能确认当前游戏账号，请进入主城后重新打开 QQ 邮箱配置。');
     } else {
-      window.alert(
-        '无法打开 QQ 邮箱设置。请在 chrome://extensions 重新加载 PocketCC，然后刷新游戏页。',
-      );
+      window.alert('无法打开 QQ 邮箱设置。请安装完整的新版 PocketCC，重新加载扩展后刷新游戏页。');
     }
   });
 }
 
-/** @param {object} msg 来自 chatpush 的单条频道消息。 */
-function onChatPush(msg) {
+/**
+ * @param {object} msg 来自 chatpush 的单条频道消息。
+ * @param {(kind: string, eventId: string) => void} sendNotification 提交当前角色收到的活动通知。
+ */
+function onChatPush(msg, sendNotification) {
   const share = readParadeShare(msg);
   if (!share) return;
   let eventId = '';
@@ -85,8 +88,11 @@ function onChatPush(msg) {
   sendNotification(share.float.id, eventId);
 }
 
-/** @param {object} ev 已解包的 13226 新箱广播。 */
-function onGiftPush(ev) {
+/**
+ * @param {object} ev 已解包的 13226 新箱广播。
+ * @param {(kind: string, eventId: string) => void} sendNotification 提交当前角色收到的活动通知。
+ */
+function onGiftPush(ev, sendNotification) {
   const box = ev?.data;
   if (!box || typeof box !== 'object') return;
   const { x, y, endTime } = box;
@@ -131,8 +137,18 @@ reactor.register({
   ],
   toModuleCfg: (cfg) => ({ enabled: !!cfg?.enabled }),
   run(ctx) {
-    ctx.on.chat('push', onChatPush);
-    ctx.on.push(CMD_PUSH_GIFT, onGiftPush);
+    let uid = getUid();
+
+    function sendNotification(kind, eventId) {
+      const currentUid = getUid();
+      // 等首次登录识别角色。同一页切号时，让旧监听等到页面重建再恢复投递。
+      uid ??= currentUid;
+      if (!uid || uid !== currentUid) return;
+      post({ op: MAIL_SEND_OP, uid, kind, eventId, serverId: worldMap.serverId() });
+    }
+
+    ctx.on.chat('push', (msg) => onChatPush(msg, sendNotification));
+    ctx.on.push(CMD_PUSH_GIFT, (ev) => onGiftPush(ev, sendNotification));
     window.addEventListener('message', onDeliveryResult, { signal: ctx.signal });
   },
 });
