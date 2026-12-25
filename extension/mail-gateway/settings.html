@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>QQ 邮箱配置 · PocketCC</title>
+    <title>活动邮件提醒 · PocketCC</title>
     <style>
       :root {
         color-scheme: dark;
@@ -147,6 +147,15 @@
       .form-actions {
         margin-top: 12px;
       }
+      .delivery-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0 0 10px;
+      }
+      .delivery-toggle input[type='checkbox'] {
+        margin: 0;
+      }
       .account-scope {
         margin: 0 0 10px;
       }
@@ -166,8 +175,24 @@
       .restoring .gateway {
         display: none;
       }
-      #mail-restore-list {
+      #mail-restore-list,
+      #wechat-restore-list,
+      .restore-values dd {
         overflow-wrap: anywhere;
+      }
+      .restore-heading {
+        margin: 14px 0 4px;
+        font-size: 14px;
+        color: #cfe8ff;
+      }
+      .restore-values {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 4px 10px;
+        margin: 10px 0;
+      }
+      .restore-values dd {
+        margin: 0;
       }
       .gateway-info {
         flex: 1 1 160px;
@@ -244,8 +269,26 @@
           </select>
         </label>
         <div id="mail-restore-panel" hidden>
-          <p id="mail-restore-note"></p>
-          <ul id="mail-restore-list"></ul>
+          <p id="restore-unavailable" hidden>此次导入已失效，请从设置备份重新导入。</p>
+          <div id="mail-restore-preview" hidden>
+            <p id="mail-restore-note"></p>
+            <ul id="mail-restore-list"></ul>
+          </div>
+          <div id="wechat-restore-preview" hidden>
+            <h3 class="restore-heading">公众号通知</h3>
+            <p id="wechat-restore-note"></p>
+            <dl class="restore-values">
+              <dt>AppID</dt>
+              <dd id="wechat-restore-app-id"></dd>
+              <dt>花车空投模板 ID</dt>
+              <dd id="wechat-restore-parade"></dd>
+              <dt>泰坦藏宝图模板 ID</dt>
+              <dd id="wechat-restore-titan"></dd>
+              <dt>自动发送</dt>
+              <dd id="wechat-restore-enabled"></dd>
+            </dl>
+            <ul id="wechat-restore-list" aria-label="微信接收人"></ul>
+          </div>
           <div class="actions">
             <button type="button" id="mail-restore-confirm" hidden>导入收件人</button>
             <a id="mail-restore-back" href="settings.html">返回邮箱配置</a>
@@ -253,6 +296,9 @@
         </div>
         <form id="mail-form" autocomplete="off" hidden>
           <fieldset id="mail-fields" disabled>
+            <label class="delivery-toggle">
+              <input id="mail-enabled" type="checkbox" /> 随活动推送自动发送 QQ 邮件
+            </label>
             <div class="sender-fields">
               <label>发件邮箱 <input id="mail-from" type="email" required /></label>
               <label
@@ -269,7 +315,7 @@
               role="group"
               aria-labelledby="recipient-label"
             ></div>
-            <p class="muted" id="empty-recipients" hidden>请添加收件邮箱</p>
+            <p class="muted" id="mail-empty-recipients" hidden>请添加收件邮箱</p>
             <div class="actions form-actions">
               <button type="submit" id="mail-save">保存配置</button>
               <button type="button" id="mail-clear" disabled>清空配置</button>
@@ -297,12 +343,83 @@
           在独立设置页授权
         </a>
       </section>
+      <section id="wechat-settings" aria-labelledby="wechat-title" hidden>
+        <h2 id="wechat-title">公众号通知</h2>
+        <p>
+          <a
+            href="https://mp.weixin.qq.com/debug/cgi-bin/sandbox?t=sandbox/login"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            微信公众号测试号管理
+          </a>
+        </p>
+        <form id="wechat-form" autocomplete="off" hidden>
+          <fieldset id="wechat-fields" disabled>
+            <p class="muted">公众号和 QQ 邮件可分别开启。</p>
+            <label class="delivery-toggle">
+              <input id="wechat-enabled" type="checkbox" /> 随活动推送自动发送
+            </label>
+            <div class="sender-fields">
+              <label
+                >AppID <input id="wechat-app-id" type="text" spellcheck="false" required
+              /></label>
+              <label>
+                AppSecret
+                <input id="wechat-app-secret" type="password" autocomplete="new-password" />
+              </label>
+              <label>
+                花车空投模板 ID
+                <input id="wechat-parade-template" type="text" spellcheck="false" required />
+              </label>
+              <label>
+                泰坦藏宝图模板 ID
+                <input id="wechat-titan-template" type="text" spellcheck="false" required />
+              </label>
+            </div>
+            <div class="recipient-header">
+              <span id="wechat-recipient-label">微信接收人（OpenID）</span>
+              <button type="button" id="wechat-add">添加接收人</button>
+            </div>
+            <div
+              class="recipient-list"
+              id="wechat-recipients"
+              role="group"
+              aria-labelledby="wechat-recipient-label"
+            ></div>
+            <p class="muted" id="wechat-empty-recipients" hidden>请添加并勾选接收人</p>
+            <div class="actions form-actions">
+              <button type="submit">保存配置</button>
+              <button type="button" id="wechat-clear" disabled>清空配置</button>
+            </div>
+            <div class="actions form-actions">
+              <button type="button" id="wechat-test-parade" disabled>测试花车空投</button>
+              <button type="button" id="wechat-test-titan" disabled>测试泰坦藏宝图</button>
+            </div>
+          </fieldset>
+        </form>
+        <p class="status" id="wechat-status" role="status"></p>
+        <button type="button" id="wechat-retry" hidden>重新读取公众号配置</button>
+      </section>
     </main>
-    <template id="recipient-row">
+    <template id="mail-recipient-row">
       <div class="recipient-row">
         <input type="checkbox" aria-label="接收活动邮件" />
         <input type="email" aria-label="收件邮箱" placeholder="输入收件邮箱" required />
         <button type="button" aria-label="移除此收件邮箱">移除</button>
+      </div>
+    </template>
+    <template id="wechat-recipient-row">
+      <div class="recipient-row">
+        <input type="checkbox" aria-label="接收公众号通知" />
+        <input
+          type="text"
+          aria-label="微信 OpenID"
+          placeholder="输入 OpenID"
+          spellcheck="false"
+          required
+        />
+        <button type="button" aria-label="移除此接收人">移除</button>
       </div>
     </template>
     <script type="module" src="settings.js"></script>

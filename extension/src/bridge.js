@@ -10,10 +10,14 @@ import {
   MAIL_SETTINGS_EXPORT_OP,
   MAIL_SETTINGS_FRAME_OP,
   MAIL_SETTINGS_PAGE,
+  NOTIFICATION_SETTINGS_IMPORT_OP,
+  WECHAT_SEND_OP,
+  WECHAT_SETTINGS_IMPORT_OP,
 } from '../mail-gateway/contract.mjs';
-import { NS } from './core/constants.js';
+import { ACTIVITY_MAIL_FEATURE_KEY, NS } from './core/constants.js';
 import { exportFileName } from './core/settings-io.js';
-import { isAllowedStorageKey } from './core/storage-policy.js';
+import { isAllowedStorageKey, isUidConfigKey } from './core/storage-policy.js';
+import { WECHAT_SETTINGS_FIELD } from './core/wechat-settings.js';
 
 const replyDirection = 'bridge->main';
 
@@ -86,6 +90,7 @@ const replyDirection = 'bridge->main';
   async function relayActivityMail(msg) {
     const opening = msg.op === MAIL_OPEN_SETTINGS_OP;
     let status = 'bridge-unavailable';
+    let wechatStatus;
     try {
       if (!contextDead) {
         const reply = await chrome.runtime.sendMessage({
@@ -95,8 +100,10 @@ const replyDirection = 'bridge->main';
           kind: msg.kind,
           eventId: msg.eventId,
           serverId: msg.serverId,
+          ...(msg.receivedAt === undefined ? {} : { receivedAt: msg.receivedAt }),
         });
         status = reply?.status || 'failed';
+        wechatStatus = reply?.wechatStatus;
       }
     } catch (error) {
       if (isContextGone(error)) contextDead = true;
@@ -108,30 +115,47 @@ const replyDirection = 'bridge->main';
         ev: opening ? 'activity-mail-settings-result' : 'activity-mail-result',
         id: opening ? msg.id : undefined,
         status,
+        ...(wechatStatus ? { wechatStatus } : {}),
       },
       '*',
     );
   }
 
-  /** 只从隔离世界下载收件名单。游戏页只能获得操作状态。 */
+  /** 隔离世界在备份文件中附上当前角色的通知配置。游戏页只获得操作结果。 */
   async function relaySettingsBackup(msg) {
     const exporting = msg.op === MAIL_SETTINGS_EXPORT_OP;
+    const importingWechat =
+      msg.op === WECHAT_SETTINGS_IMPORT_OP ||
+      (msg.op === NOTIFICATION_SETTINGS_IMPORT_OP && msg.wechatSettings !== undefined);
     let result;
     let error;
     try {
       if (contextDead) throw new Error('Extension context invalidated');
       const reply = await chrome.runtime.sendMessage({
         type: MAIL_MESSAGE,
-        action: exporting ? 'backup-export' : 'backup-import',
+        action: exporting
+          ? 'backup-export'
+          : importingWechat
+            ? 'backup-import-wechat'
+            : 'backup-import',
         uid: msg.uid,
         recipients: exporting ? undefined : msg.recipients,
+        ...(msg.mailEnabled === undefined ? {} : { mailEnabled: msg.mailEnabled }),
+        ...(importingWechat ? { wechatSettings: msg.wechatSettings } : {}),
       });
       if (exporting && reply?.status === 'ready') {
         const { envelope } = msg;
         if (!envelope || envelope.uid !== msg.uid) throw new Error('备份账号已变化，请重试。');
-        const backup = { ...envelope };
-        delete backup[MAIL_RECIPIENTS_FIELD];
+        const { kind, schema, uid, exportedAt, from } = envelope;
+        const settings = { ...envelope.settings };
+        delete settings[ACTIVITY_MAIL_FEATURE_KEY];
+        if (reply.mailEnabled !== undefined) {
+          settings[ACTIVITY_MAIL_FEATURE_KEY] = { enabled: reply.mailEnabled };
+        }
+        const backup = { kind, schema, uid, exportedAt, from, settings };
         if (reply.recipients !== undefined) backup[MAIL_RECIPIENTS_FIELD] = reply.recipients;
+        const hasWechatSettings = reply.wechatSettings !== undefined;
+        if (hasWechatSettings) backup[WECHAT_SETTINGS_FIELD] = reply.wechatSettings;
 
         const fileName = exportFileName(msg.uid, new Date(envelope.exportedAt));
         const text = JSON.stringify(backup, null, 2);
@@ -141,7 +165,13 @@ const replyDirection = 'bridge->main';
         link.download = fileName;
         setTimeout(() => URL.revokeObjectURL(url), 4000);
         link.click();
-        result = { status: 'exported', fileName, recipientCount: reply.recipients?.length };
+        result = {
+          status: 'exported',
+          fileName,
+          settingsCount: Object.keys(settings).length,
+          recipientCount: reply.recipients?.length,
+          ...(hasWechatSettings ? { hasWechatSettings } : {}),
+        };
       } else {
         result = { status: !reply || reply.status === 'forbidden' ? 'unsupported' : reply.status };
       }
@@ -150,6 +180,22 @@ const replyDirection = 'bridge->main';
       error = String(err?.message || err);
     }
     window.postMessage({ __ns: NS, dir: replyDirection, id: msg.id, result, error }, '*');
+  }
+
+  /** 旧的邮件开关可供后台兼容读取，游戏页保存其它配置时只保留其原值。 */
+  async function writePageStorage(key, value, removing) {
+    if (isUidConfigKey(key)) {
+      const previous = (await chrome.storage.local.get(key))[key]?.[ACTIVITY_MAIL_FEATURE_KEY];
+      if (previous !== undefined || Object.hasOwn(value ?? {}, ACTIVITY_MAIL_FEATURE_KEY)) {
+        const next = removing ? {} : { ...value };
+        if (previous === undefined) delete next[ACTIVITY_MAIL_FEATURE_KEY];
+        else next[ACTIVITY_MAIL_FEATURE_KEY] = previous;
+        await chrome.storage.local.set({ [key]: next });
+        return;
+      }
+    }
+    if (removing) await chrome.storage.local.remove(key);
+    else await chrome.storage.local.set({ [key]: value });
   }
 
   /**
@@ -253,11 +299,18 @@ const replyDirection = 'bridge->main';
       }
       return;
     }
-    if (msg.op === MAIL_OPEN_SETTINGS_OP || msg.op === MAIL_SEND_OP) {
+    if (msg.op === MAIL_OPEN_SETTINGS_OP || msg.op === MAIL_SEND_OP || msg.op === WECHAT_SEND_OP) {
       await relayActivityMail(msg);
       return;
     }
-    if (msg.op === MAIL_SETTINGS_EXPORT_OP || msg.op === MAIL_RECIPIENTS_IMPORT_OP) {
+    if (
+      [
+        MAIL_SETTINGS_EXPORT_OP,
+        MAIL_RECIPIENTS_IMPORT_OP,
+        WECHAT_SETTINGS_IMPORT_OP,
+        NOTIFICATION_SETTINGS_IMPORT_OP,
+      ].includes(msg.op)
+    ) {
       await relaySettingsBackup(msg);
       return;
     }
@@ -294,11 +347,8 @@ const replyDirection = 'bridge->main';
       if (!isAllowedStorageKey(key)) throw new Error(`storage key denied: ${key}`);
       if (op === 'get') {
         result = (await chrome.storage.local.get(key))[key];
-      } else if (op === 'set') {
-        await chrome.storage.local.set({ [key]: value });
-        result = true;
-      } else if (op === 'remove') {
-        await chrome.storage.local.remove(key);
+      } else if (op === 'set' || op === 'remove') {
+        await writePageStorage(key, value, op === 'remove');
         result = true;
       } else {
         throw new Error(`unknown op: ${op}`);

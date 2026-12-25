@@ -4,7 +4,9 @@ import {
   MAIL_SETTINGS_EMBED_QUERY,
   MAIL_SETTINGS_HEIGHT_MESSAGE,
   MAIL_SETTINGS_RELOAD_MESSAGE,
+  WECHAT_SETTINGS_RESTORED_MESSAGE,
 } from './contract.mjs';
+import { bindWechatSettings } from './wechat-settings.js';
 
 const form = document.getElementById('mail-form');
 const fields = document.getElementById('mail-fields');
@@ -15,17 +17,18 @@ const accountSelect = document.getElementById('mail-account');
 const switchAccount = document.getElementById('mail-switch-account');
 const retryAccount = document.getElementById('mail-account-retry');
 const reloadPage = document.getElementById('mail-context-reload');
+const mailTitle = document.getElementById('mail-title');
 const restorePanel = document.getElementById('mail-restore-panel');
+const restoreUnavailable = document.getElementById('restore-unavailable');
+const mailRestorePreview = document.getElementById('mail-restore-preview');
 const restoreList = document.getElementById('mail-restore-list');
 const restoreNote = document.getElementById('mail-restore-note');
+const wechatRestorePreview = document.getElementById('wechat-restore-preview');
 const restoreButton = document.getElementById('mail-restore-confirm');
 const restoreBack = document.getElementById('mail-restore-back');
+const mailEnabled = document.getElementById('mail-enabled');
 const from = document.getElementById('mail-from');
 const authCode = document.getElementById('mail-code');
-const recipients = document.getElementById('mail-recipients');
-const rowTemplate = document.getElementById('recipient-row');
-const emptyList = document.getElementById('empty-recipients');
-const addButton = document.getElementById('mail-add');
 const saveButton = document.getElementById('mail-save');
 const clearButton = document.getElementById('mail-clear');
 const formStatus = document.getElementById('mail-status');
@@ -45,9 +48,20 @@ let settingsUid = '';
 let contextInvalidated = false;
 let writingSettings = false;
 let recipientRead = null;
-let watchingRecipientRestores = false;
+let watchingActivityRestores = false;
 let lastHeight;
 let lastReady;
+
+const mailRecipients = bindRecipients('mail', 'email', (empty) => {
+  saveButton.disabled = empty;
+});
+const wechat = bindWechatSettings({
+  send,
+  show,
+  showContextInvalidated,
+  resetAccount,
+  bindRecipients,
+});
 
 function reportSize() {
   if (!embeddedContent) return;
@@ -66,7 +80,6 @@ if (embedded) {
 if (restoring) document.documentElement.classList.add('restoring');
 
 const nativePermission = { permissions: ['nativeMessaging'] };
-const recipientEmailSelector = 'input[type="email"]';
 const accountUnavailable = '无法确认当前游戏账号。进入游戏后点「重新读取账号」。';
 let canLaunch = false;
 const gatewayMessages = {
@@ -107,29 +120,59 @@ function showContextInvalidated(error) {
   probeButton.hidden = true;
   gatewayInstall.hidden = true;
   authLink.hidden = true;
+  wechat.invalidate();
   show(formStatus, `扩展连接已失效。请${reloadPage.textContent}后重新连接。`, true);
   show(gatewayStatus, '刷新页面后重新检查网关。');
   reportSize();
   return true;
 }
 
-function updateRecipientControls() {
-  const empty = recipients.childElementCount === 0;
-  emptyList.hidden = !empty;
-  saveButton.disabled = empty;
-}
+function bindRecipients(prefix, addressKey, onEdit) {
+  const list = document.getElementById(`${prefix}-recipients`);
+  const template = document.getElementById(`${prefix}-recipient-row`);
+  const emptyList = document.getElementById(`${prefix}-empty-recipients`);
+  const addButton = document.getElementById(`${prefix}-add`);
+  const addressSelector = 'input:not([type="checkbox"])';
+  const enabledSelector = 'input[type="checkbox"]';
 
-function makeRow({ email = '', enabled = true } = {}) {
-  const row = rowTemplate.content.firstElementChild.cloneNode(true);
-  row.querySelector('input[type="checkbox"]').checked = enabled;
-  row.querySelector(recipientEmailSelector).value = email;
-  row.querySelector('button').addEventListener('click', () => {
-    const next = row.nextElementSibling || row.previousElementSibling;
-    row.remove();
-    updateRecipientControls();
-    (next?.querySelector(recipientEmailSelector) || addButton).focus();
+  function updateEmpty() {
+    const empty = list.childElementCount === 0;
+    emptyList.hidden = !empty;
+    return empty;
+  }
+
+  function makeRow({ [addressKey]: address = '', enabled = true } = {}) {
+    const row = template.content.firstElementChild.cloneNode(true);
+    row.querySelector(addressSelector).value = address;
+    row.querySelector(enabledSelector).checked = enabled;
+    row.querySelector('button').addEventListener('click', () => {
+      const next = row.nextElementSibling || row.previousElementSibling;
+      row.remove();
+      onEdit(updateEmpty());
+      (next?.querySelector(addressSelector) || addButton).focus();
+    });
+    return row;
+  }
+
+  addButton.addEventListener('click', () => {
+    const row = makeRow();
+    list.append(row);
+    onEdit(updateEmpty());
+    row.querySelector(addressSelector).focus();
   });
-  return row;
+
+  return {
+    setRows(rows) {
+      list.replaceChildren(...rows.map(makeRow));
+      return updateEmpty();
+    },
+    getRows() {
+      return Array.from(list.children, (row) => ({
+        [addressKey]: row.querySelector(addressSelector).value.trim(),
+        enabled: row.querySelector(enabledSelector).checked,
+      }));
+    },
+  };
 }
 
 function updateSavedCode(hasAuthCode) {
@@ -140,11 +183,11 @@ function updateSavedCode(hasAuthCode) {
 }
 
 function renderRecipients(settings) {
+  if (typeof settings.mailEnabled === 'boolean') mailEnabled.checked = settings.mailEnabled;
   clearButton.disabled = !settings.hasAuthCode && !settings.recipients.length;
-  recipients.replaceChildren(
-    ...(settings.recipients.length ? settings.recipients.map(makeRow) : [makeRow()]),
+  saveButton.disabled = mailRecipients.setRows(
+    settings.recipients.length ? settings.recipients : [{}],
   );
-  updateRecipientControls();
 }
 
 function render(settings) {
@@ -172,6 +215,7 @@ async function refreshRestoredRecipients() {
   } catch (error) {
     if (recipientRead !== read || showContextInvalidated(error)) return;
     settingsUid = '';
+    wechat.hide();
     retryAccount.hidden = false;
     show(formStatus, '收件名单已更新。请重新读取账号后再保存。', true);
   } finally {
@@ -182,41 +226,82 @@ async function refreshRestoredRecipients() {
   }
 }
 
-function watchRecipientRestores() {
-  if (watchingRecipientRestores) return;
+function watchActivityRestores() {
+  if (watchingActivityRestores) return;
   chrome.runtime.onMessage?.addListener((message, sender) => {
     if (
-      !contextInvalidated &&
-      settingsUid &&
-      sender.id === chrome.runtime.id &&
-      message?.type === MAIL_RECIPIENTS_RESTORED_MESSAGE &&
-      message.uid === settingsUid
-    ) {
-      refreshRestoredRecipients();
-    }
+      contextInvalidated ||
+      !settingsUid ||
+      sender.id !== chrome.runtime.id ||
+      message?.uid !== settingsUid
+    )
+      return;
+    if (message.type === MAIL_RECIPIENTS_RESTORED_MESSAGE) refreshRestoredRecipients();
+    if (message.type === WECHAT_SETTINGS_RESTORED_MESSAGE) wechat.reloadAfterRestore(settingsUid);
   });
-  watchingRecipientRestores = true;
+  watchingActivityRestores = true;
 }
 
-function showRecipientRestore(settings) {
-  const rows = settings.restoreRecipients;
-  restoreBack.href = accountQuery(settings.uid);
-  restorePanel.hidden = false;
-  restoreButton.hidden = !Array.isArray(rows);
-  if (!Array.isArray(rows)) {
-    restoreNote.textContent = '此收件人导入已失效，请从设置备份重新导入。';
-    return;
-  }
-  restoreNote.textContent = rows.length
-    ? '导入将替换当前角色的收件名单。这个角色已有的发件邮箱和授权码会保留。'
-    : '备份的收件名单为空。导入后将清空当前角色的收件人，保留发件邮箱和授权码。';
-  restoreList.replaceChildren(
-    ...rows.map(({ email, enabled }) => {
+function previewRows(list, rows, addressKey) {
+  list.replaceChildren(
+    ...rows.map(({ [addressKey]: address, enabled }) => {
       const item = document.createElement('li');
-      item.textContent = `${email}（${enabled ? '已勾选' : '未勾选'}）`;
+      item.textContent = `${address}（${enabled ? '已勾选' : '未勾选'}）`;
       return item;
     }),
   );
+}
+
+function showMailRestore(rows, enabled) {
+  let note;
+  if (rows === undefined) {
+    note = '导入后沿用当前角色的收件名单。';
+  } else if (rows.length) {
+    note = '导入将替换当前角色的收件名单，保留发件邮箱和授权码。';
+  } else {
+    note = '导入将清空当前角色的收件名单，保留发件邮箱和授权码。';
+  }
+  if (enabled !== undefined) note += enabled ? 'QQ 邮件将开启。' : 'QQ 邮件将关闭。';
+  restoreNote.textContent = note;
+  previewRows(restoreList, rows || [], 'email');
+}
+
+function showWechatRestore(settings, needsAppSecret) {
+  const { appId, paradeTemplateId, titanTemplateId, enabled, recipients } = settings;
+  document.getElementById('wechat-restore-app-id').textContent = appId;
+  document.getElementById('wechat-restore-parade').textContent = paradeTemplateId;
+  document.getElementById('wechat-restore-titan').textContent = titanTemplateId;
+  document.getElementById('wechat-restore-enabled').textContent = enabled ? '已开启' : '已关闭';
+  const note = needsAppSecret
+    ? '导入后请前往公众号通知卡填写 AppSecret 并保存。'
+    : '导入后继续使用该角色已保存的同一 AppID 的 AppSecret。';
+  const empty = recipients.length ? '' : '备份中的微信接收人名单为空。';
+  document.getElementById('wechat-restore-note').textContent =
+    `导入将覆盖当前角色的公众号配置。${empty}${note}`;
+  previewRows(document.getElementById('wechat-restore-list'), recipients, 'openId');
+}
+
+function showActivityRestore(settings) {
+  const mail = settings.restoreRecipients;
+  const wechatSettings = settings.restoreWechatSettings;
+  const hasMail = Array.isArray(mail) || settings.restoreMailEnabled !== undefined;
+  const hasWechat = Array.isArray(wechatSettings?.recipients);
+  restoreBack.href = accountQuery(settings.uid);
+  restorePanel.hidden = false;
+  restoreUnavailable.hidden = hasMail || hasWechat;
+  restoreButton.hidden = !hasMail && !hasWechat;
+  mailRestorePreview.hidden = !hasMail;
+  wechatRestorePreview.hidden = !hasWechat;
+  if (hasMail) {
+    restoreButton.textContent = '导入 QQ 邮件设置';
+    showMailRestore(mail, settings.restoreMailEnabled);
+  }
+  if (hasWechat) {
+    mailTitle.textContent = '导入活动通知配置';
+    restoreBack.textContent = '返回活动提醒配置';
+    restoreButton.textContent = hasMail ? '导入活动通知配置' : '导入公众号配置';
+    showWechatRestore(wechatSettings, settings.wechatNeedsAppSecret);
+  }
 }
 
 async function updateGateway(start = false) {
@@ -248,16 +333,22 @@ async function updateGateway(start = false) {
   probeButton.disabled = false;
 }
 
+function resetAccount() {
+  settingsUid = '';
+  authLink.hidden = true;
+  form.hidden = true;
+  accountLabel.textContent = '';
+  if (embedded) accountScope.hidden = true;
+  render({ from: '', recipients: [], hasAuthCode: false });
+  wechat.hide();
+  retryAccount.hidden = false;
+  show(formStatus, accountUnavailable, true);
+  reportSize();
+}
+
 function checkWrite(result, expected, failureMessage) {
   if (result?.status === 'account-unavailable') {
-    settingsUid = '';
-    authLink.hidden = true;
-    form.hidden = true;
-    accountLabel.textContent = '';
-    if (embedded) accountScope.hidden = true;
-    render({ from: '', recipients: [], hasAuthCode: false });
-    retryAccount.hidden = false;
-    reportSize();
+    resetAccount();
     throw new Error(accountUnavailable);
   }
   if (result?.status !== expected) throw new Error(result?.error || failureMessage);
@@ -298,7 +389,7 @@ async function loadSettings() {
   accountLabel.textContent = `当前角色 UID ${settingsUid}`;
   accountScope.hidden = false;
   if (restoring) {
-    showRecipientRestore(settings);
+    showActivityRestore(settings);
     show(formStatus, '');
     return;
   }
@@ -306,7 +397,7 @@ async function loadSettings() {
   render(settings);
   form.hidden = false;
   syncFieldsAccess();
-  watchRecipientRestores();
+  watchActivityRestores();
   let note = '';
   if (settings.usesLegacySender) {
     note = '已带入旧版发件邮箱，请为当前角色添加收件人后保存。';
@@ -314,6 +405,7 @@ async function loadSettings() {
     note = '收件人已保存。填写发件邮箱和 SMTP 授权码后即可发送提醒。';
   }
   show(formStatus, note);
+  wechat.load(settingsUid);
 }
 
 async function readAccount() {
@@ -325,6 +417,7 @@ async function readAccount() {
     retryAccount.hidden = true;
   } catch (error) {
     if (!showContextInvalidated(error)) {
+      wechat.hide();
       retryAccount.hidden = false;
       show(formStatus, error.message || '邮箱配置读取失败，请重试。', true);
     }
@@ -350,10 +443,10 @@ restoreButton.addEventListener('click', async () => {
     if (contextInvalidated) return;
     if (result?.status === 'restore-unavailable') {
       restoreButton.hidden = true;
-      show(formStatus, '此收件人导入已失效，请从设置备份重新导入。', true);
+      show(formStatus, '此次导入已失效，请从设置备份重新导入。', true);
       return;
     }
-    checkWrite(result, 'restored', '收件人导入失败，请重试。');
+    checkWrite(result, 'restored', '活动通知配置导入失败，请重试。');
     window.location.replace(accountQuery(settingsUid));
   } catch (error) {
     if (!showContextInvalidated(error)) show(formStatus, error.message, true);
@@ -366,11 +459,23 @@ accountSelect.addEventListener('change', () => {
   if (accountSelect.value) location.search = accountQuery(accountSelect.value);
 });
 
-addButton.addEventListener('click', () => {
-  const row = makeRow();
-  recipients.append(row);
-  updateRecipientControls();
-  row.querySelector(recipientEmailSelector).focus();
+mailEnabled.addEventListener('change', async () => {
+  if (fields.disabled) return;
+  const enabled = mailEnabled.checked;
+  writingSettings = true;
+  syncFieldsAccess();
+  try {
+    const result = await send('mail-enabled', { uid: settingsUid, enabled });
+    if (contextInvalidated) return;
+    checkWrite(result, 'saved', 'QQ 邮件开关保存失败');
+    show(formStatus, enabled ? '已开启 QQ 邮件提醒。' : '已关闭 QQ 邮件提醒。');
+  } catch (error) {
+    mailEnabled.checked = !enabled;
+    if (!showContextInvalidated(error)) show(formStatus, error.message, true);
+  } finally {
+    writingSettings = false;
+    syncFieldsAccess();
+  }
 });
 
 form.addEventListener('submit', async (event) => {
@@ -379,10 +484,7 @@ form.addEventListener('submit', async (event) => {
   const draft = {
     from: from.value.trim(),
     smtpAuthCode: authCode.value,
-    recipients: Array.from(recipients.children, (row) => ({
-      email: row.querySelector(recipientEmailSelector).value.trim(),
-      enabled: row.querySelector('input[type="checkbox"]').checked,
-    })),
+    recipients: mailRecipients.getRows(),
   };
   if (!draft.recipients.length) return;
   writingSettings = true;

@@ -58,6 +58,8 @@ test('信封：字段齐备，导出件原样读得回来（含 uid 与导出时
   assert.deepEqual(r.settings, settings);
   assert.equal(Object.hasOwn(env, 'mailRecipients'), false);
   assert.equal(Object.hasOwn(r, 'mailRecipients'), false);
+  assert.equal(Object.hasOwn(env, 'wechatSettings'), false);
+  assert.equal(Object.hasOwn(r, 'wechatSettings'), false);
   assert.deepEqual(r.dropped, []);
   assert.equal(r.meta.uid, '42');
   assert.equal(r.meta.exportedAt, AT.toISOString());
@@ -89,6 +91,64 @@ test('备份允许只带收件名单，空数组保留显式清空的含义', ()
     assert.equal(r.ok, true, r.error);
     assert.deepEqual(r.settings, {});
     assert.deepEqual(r.mailRecipients, mailRecipients);
+  }
+});
+
+const wechatConfig = {
+  appId: 'wx0123456789abcdef',
+  paradeTemplateId: 'parade-template',
+  titanTemplateId: 'titan-template',
+  recipients: [
+    { openId: 'receiver-a', enabled: true },
+    { openId: 'receiver-b', enabled: false },
+  ],
+  enabled: true,
+};
+
+test('公众号备份完整往返，只保留 AppID、模板、接收人及开关', () => {
+  const input = {
+    ...wechatConfig,
+    appId: ` ${wechatConfig.appId} `,
+    appSecret: 'local-test-secret',
+    encryptedAppSecret: { iv: [1], ciphertext: [2] },
+    accessToken: 'local-test-token',
+    recipients: [
+      { openId: ' receiver-a ', enabled: true, note: 'ignored' },
+      wechatConfig.recipients[1],
+    ],
+  };
+  const env = buildEnvelope({ uid: '42', wechatSettings: input, now: AT });
+  assert.deepEqual(env.wechatSettings, wechatConfig);
+  assert.doesNotMatch(JSON.stringify(env), /appSecret|AppSecret|accessToken|local-test/);
+
+  const result = parseSettings(JSON.stringify({ ...env, wechatSettings: input }));
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.settings, {});
+  assert.deepEqual(result.wechatSettings, wechatConfig);
+});
+
+test('公众号备份保留关闭开关和空接收人列表，拒收无效字段', () => {
+  const backup = buildEnvelope({
+    uid: '42',
+    wechatSettings: { ...wechatConfig, enabled: false, recipients: [] },
+  });
+  const result = parseSettings(JSON.stringify(backup));
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.wechatSettings, { ...wechatConfig, enabled: false, recipients: [] });
+
+  for (const fields of [
+    { appId: 'invalid' },
+    { paradeTemplateId: '' },
+    { titanTemplateId: null },
+    { enabled: 'false' },
+    { recipients: [{ openId: 'bad address', enabled: false }] },
+    { recipients: [{ openId: 'receiver-a', enabled: 1 }] },
+  ]) {
+    const bad = parseSettings(
+      JSON.stringify({ ...backup, wechatSettings: { ...wechatConfig, ...fields } }),
+    );
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /公众号配置无效/);
   }
 });
 

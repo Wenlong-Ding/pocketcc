@@ -44,7 +44,7 @@ export const mailSettingsType = {
   kind: 'box',
   cls: 'pc-mail-settings',
   render() {
-    return '<iframe class="pc-mail-settings-frame" title="活动邮件配置" referrerpolicy="no-referrer"></iframe>';
+    return '<iframe class="pc-mail-settings-frame" title="活动提醒配置" referrerpolicy="no-referrer"></iframe>';
   },
   assembleSel: '.pc-mail-settings',
   assemble: requestFrame,

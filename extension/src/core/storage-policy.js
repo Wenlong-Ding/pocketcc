@@ -32,6 +32,11 @@ const RAW_FEAT_KEY_RE = /^pocketcc\.feat\.[A-Za-z0-9_]+$/;
 
 /** @type {RegExp} UID 命名空间：`pocketcc.u123.` 且后随至少一个字符 */
 const UID_RE = new RegExp(`^${escapeRe(UID_PREFIX)}\\d+\\..+$`);
+const UID_CONFIG_RE = new RegExp(`^${escapeRe(UID_PREFIX)}\\d+\\.pocketcc\\.config$`);
+
+export function isUidConfigKey(key) {
+  return UID_CONFIG_RE.test(key);
+}
 
 /**
  * 转义正则元字符（STORAGE_ROOT 含 `.` 与可能的通道后缀点）

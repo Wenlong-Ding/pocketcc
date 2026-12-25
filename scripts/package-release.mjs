@@ -109,6 +109,7 @@ for (const file of [
   'server.mjs',
   'settings.html',
   'settings.js',
+  'wechat-settings.js',
   'register-native-host.mjs',
 ]) {
   await cp(`${root}extension/mail-gateway/${file}`, `${outDir}/mail-gateway/${file}`);

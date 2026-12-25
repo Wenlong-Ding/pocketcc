@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import {
+  MAIL_SEND_OP,
   MAIL_SETTINGS_EMBED_QUERY,
   MAIL_SETTINGS_HEIGHT_MESSAGE,
   MAIL_SETTINGS_PAGE,
+  WECHAT_SEND_OP,
 } from '../../extension/mail-gateway/contract.mjs';
 
 globalThis.window = Object.assign(new EventTarget(), {
@@ -22,7 +24,7 @@ before(async (t) => {
   assert.equal(await ready, uid);
 });
 
-async function captureNotifications() {
+async function captureNotifications(mailEnabled = true) {
   await import('../../extension/src/feats/activity/activity-mail/index.js');
   const { reactor } = await import('../../extension/src/core/reactor.js');
   const feature = reactor.list().find(({ id }) => id === 'activityMail');
@@ -30,6 +32,7 @@ async function captureNotifications() {
   const chat = new Map();
   const pushes = new Map();
   globalThis.window.postMessage = (message) => messages.push(message);
+  feature.configure(feature.toModuleCfg({ enabled: mailEnabled }));
   feature.run({
     signal: new AbortController().signal,
     on: {
@@ -71,7 +74,7 @@ test('花车分享即使没有行军 ID 或已过期，仍按聊天消息投递'
     [4251, 4252],
   );
   assert.ok(messages.every((message) => message.uid === uid));
-  assert.ok(messages.every((message) => message.op === 'activity-mail-send-v2'));
+  assert.ok(messages.every((message) => message.op === MAIL_SEND_OP));
   assert.ok(messages[0].eventId.includes('received-card-1'));
   assert.notEqual(messages[0].eventId, messages[1].eventId);
   assert.ok(!JSON.stringify(messages).includes('4857138598478209026'));
@@ -97,6 +100,18 @@ test('泰坦只监听新箱广播，同一箱保留相同的通知键', async ()
   assert.ok(messages.every((message) => message.uid === uid));
   assert.equal(messages[0].eventId, messages[1].eventId);
   assert.notEqual(messages[0].eventId, messages[2].eventId);
+});
+
+test('活动请求保留旧桥接的邮件开关兼容，两种状态都监听公众号推送', async () => {
+  const { messages, pushes, feature } = await captureNotifications(false);
+  assert.equal(feature.startWhenDisabled, true);
+  pushes.get(13226)({ data: { x: 7, y: 12, endTime: 1 } });
+  feature.configure(feature.toModuleCfg({ enabled: true }));
+  pushes.get(13226)({ data: { x: 8, y: 12, endTime: 1 } });
+  assert.deepEqual(
+    messages.map(({ op }) => op),
+    [WECHAT_SEND_OP, MAIL_SEND_OP],
+  );
 });
 
 test('旧桥接脚本拒绝新版设置操作时提示安装并重载扩展', async () => {

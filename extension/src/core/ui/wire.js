@@ -4,6 +4,8 @@
 import {
   MAIL_RECIPIENTS_IMPORT_OP,
   MAIL_SETTINGS_EXPORT_OP,
+  NOTIFICATION_SETTINGS_IMPORT_OP,
+  WECHAT_SETTINGS_IMPORT_OP,
 } from '../../../mail-gateway/contract.mjs';
 import { createLog } from '../log.js';
 import {
@@ -17,7 +19,7 @@ import {
 import { requestMailBackup, storage } from '../storage.js';
 import { getUid } from '../player.js';
 import { assertUrl, identityOf, revision } from '../update.js';
-import { CHANNEL_NAME } from '../constants.js';
+import { ACTIVITY_MAIL_FEATURE_KEY, CHANNEL_NAME } from '../constants.js';
 import { buildEnvelope, exportFileName, parseSettings } from '../settings-io.js';
 import { collectFeatureIds } from '../menu.js';
 import { isCombat, setCombatMode } from '../mode.js';
@@ -512,8 +514,8 @@ function saveTextFile(name, text) {
 }
 
 /**
- * 普通设置从卡内确认后导入，桌面扩展通过隔离桥导出角色收件名单。
- * 收件名单在扩展自有邮箱配置页确认后生效。
+ * 普通设置从卡内确认后导入，桌面扩展通过隔离桥导出角色的活动通知配置。
+ * 活动通知配置在扩展自有设置页确认后生效。
  * 元素一律现查不缓存：面板整块重建（mountUI 重挂）后旧引用会指向孤儿节点，现查最多得到 null 而不报错。
  * @param {Element} panel 面板根元素
  */
@@ -579,6 +581,15 @@ function wireSettings(panel) {
     logCore.warn('%s failed: %s', what, msg);
   };
 
+  const activitySettingsLabel = ({ mailEnabled, mailRecipients, wechatSettings }) => {
+    const labels = [];
+    if (mailEnabled !== undefined && mailRecipients !== undefined) labels.push('QQ 邮件设置');
+    else if (mailEnabled !== undefined) labels.push('QQ 邮件开关');
+    else if (mailRecipients !== undefined) labels.push('邮件收件名单');
+    if (wechatSettings !== undefined) labels.push('公众号配置');
+    return labels.join('和');
+  };
+
   /** 导出：取不到 UID 就先拦下（命名空间未设时读盘会 reject，那串英文异常不该上界面） */
   const doExport = async () => {
     const uid = getUid();
@@ -603,15 +614,17 @@ function wireSettings(panel) {
     if (!window.__pccNative) {
       const result = await requestMailBackup(MAIL_SETTINGS_EXPORT_OP, { uid, envelope: env });
       if (result?.status === 'exported') {
+        const exported = result.settingsCount ?? n;
         const mail =
           result.recipientCount === undefined ? '' : `及 ${result.recipientCount} 个收件地址`;
-        setStatus(`已导出 ${n} 项设置${mail}：${result.fileName}`, false, true);
-        logCore.info('settings exported: %s (items=%d)', result.fileName, n);
+        const wechat = result.hasWechatSettings ? '，包含公众号配置' : '';
+        setStatus(`已导出 ${exported} 项设置${mail}${wechat}：${result.fileName}`, false, true);
+        logCore.info('settings exported: %s (items=%d)', result.fileName, exported);
         return;
       }
       if (result?.status !== 'unsupported')
-        throw new Error('无法读取当前角色的收件名单，请重新导出。');
-      note = '（当前扩展不支持备份收件名单）';
+        throw new Error('无法读取当前角色的活动通知配置，请重新导出。');
+      note = '（当前扩展不支持备份活动通知配置）';
     }
     if (!saveTextFile(name, JSON.stringify(env, null, 2))) {
       setStatus('导出失败：无法写入下载目录，详见控制台日志', true);
@@ -629,41 +642,48 @@ function wireSettings(panel) {
   const applyImport = async ({ parsed, fileName, curUid: cur, items }) => {
     if (getUid() !== cur) throw new Error('账号已切换，请重新导入。');
     const res = items ? await storage.mergeConfig(parsed.settings) : { applied: [], rejected: [] };
+    if (getUid() !== cur) throw new Error('账号已切换，请回原角色查看导入结果。');
     if (items) await reloadConfigsAndApply('settings imported');
     // 两类没落盘的项合并播报：dropped 是键名形态不合法（含注入键），rejected 是 blob 自身的保留键
     const skipped = res.rejected.length + parsed.dropped.length;
     const skip = skipped ? `，忽略 ${skipped} 项非设置键` : '';
     const summary = items ? `已导入 ${res.applied.length} 项设置，即时生效${skip}` : '已读取备份';
-    const hasMail = parsed.mailRecipients !== undefined;
+    const activitySettings = activitySettingsLabel(parsed);
+    const hasWechat = parsed.wechatSettings !== undefined;
     let failed = false;
-    let mailStatus = '';
-    if (hasMail) {
+    let activityStatus = '';
+    if (activitySettings) {
       if (window.__pccNative) {
         failed = true;
-        mailStatus = '，当前环境无法导入邮件收件名单';
+        activityStatus = `，当前环境无法导入${activitySettings}`;
       } else {
         try {
           if (getUid() !== cur) throw new Error('账号已切换');
-          const result = await requestMailBackup(MAIL_RECIPIENTS_IMPORT_OP, {
+          let operation = hasWechat ? WECHAT_SETTINGS_IMPORT_OP : MAIL_RECIPIENTS_IMPORT_OP;
+          if (parsed.mailEnabled !== undefined) operation = NOTIFICATION_SETTINGS_IMPORT_OP;
+          const result = await requestMailBackup(operation, {
             uid: cur,
             recipients: parsed.mailRecipients,
+            ...(parsed.mailEnabled === undefined ? {} : { mailEnabled: parsed.mailEnabled }),
+            ...(hasWechat ? { wechatSettings: parsed.wechatSettings } : {}),
           });
           if (result?.status === 'opened') {
-            mailStatus = '，请在打开的 QQ 邮箱配置页确认收件名单';
+            const page = hasWechat ? '活动提醒配置页' : 'QQ 邮箱配置页';
+            activityStatus = `，请在打开的${page}确认${activitySettings}`;
           } else {
             failed = true;
-            mailStatus =
+            activityStatus =
               result?.status === 'unsupported'
-                ? '，请更新扩展后重新导入收件名单'
-                : '，未打开收件名单确认页，请重新导入';
+                ? `，请更新扩展后重新导入${activitySettings}`
+                : `，未打开${activitySettings}确认页，请重新导入`;
           }
         } catch (error) {
           failed = true;
-          mailStatus = `，收件名单尚未导入。${error.message}`;
+          activityStatus = `，${activitySettings}尚未导入。${error.message}`;
         }
       }
     }
-    setStatus(`${summary}${mailStatus}`, failed, !failed);
+    setStatus(`${summary}${activityStatus}`, failed, !failed);
     logCore.info(
       'settings imported from %s: items=%d dropped=%d rejected=%d',
       fileName,
@@ -687,7 +707,10 @@ function wireSettings(panel) {
       logCore.warn('settings import rejected: %s (%s)', parsed.error, file.name);
       return;
     }
-    const items = Object.keys(parsed.settings).length;
+    const { [ACTIVITY_MAIL_FEATURE_KEY]: mailConfig, ...settings } = parsed.settings;
+    if (typeof mailConfig?.enabled === 'boolean') parsed.mailEnabled = mailConfig.enabled;
+    parsed.settings = settings;
+    const items = Object.keys(settings).length;
     const cur = getUid();
     if (cur == null) {
       hideConfirm();
@@ -696,21 +719,24 @@ function wireSettings(panel) {
     }
     const backupUid = parsed.meta.uid;
     const crossUid = backupUid && String(backupUid) !== String(cur) ? backupUid : '';
+    const activitySettings = activitySettingsLabel(parsed);
+    const hasWechat = parsed.wechatSettings !== undefined;
     showConfirm({
       fileName: file.name,
       exportedAt: parsed.meta.exportedAt || '',
       items,
       crossUid,
       curUid: cur,
+      activitySettings: !window.__pccNative ? activitySettings : '',
       parsed,
     });
-    const mail = parsed.mailRecipients;
-    const hint =
-      mail === undefined
-        ? ''
-        : window.__pccNative
-          ? '，当前环境仅支持导入普通设置'
-          : '，收件名单需在 QQ 邮箱配置页确认';
+    let hint = '';
+    if (activitySettings) {
+      const page = hasWechat ? '活动提醒配置页' : 'QQ 邮箱配置页';
+      hint = window.__pccNative
+        ? '，当前环境仅支持导入普通设置'
+        : `，${activitySettings}需在${page}确认`;
+    }
     setStatus(`已读取 ${items} 项设置，等待确认${hint}`);
   };
 

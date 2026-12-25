@@ -66,10 +66,8 @@ export function setNamespace(prefix) {
     return;
   }
   ns = prefix;
-  // blob 内存缓存的归属跟着命名空间走：换前缀必须丢掉上一位玩家（以及前缀未设期间）的快照，
-  // 否则下一次整块写回会把旧快照覆写到新前缀键上。队列里在飞的那笔写入无法撤销，
-  // 但换号已由 player.js 安排整页 reload 重建，实际不经过这条路。
-  for (const k of Object.keys(blobs)) delete blobs[k];
+  // 换号时换一份缓存，上一位玩家尚未返回的读盘回执仍只写入旧缓存。
+  blobs = Object.create(null);
   log.info('namespace: %s (blob cache dropped)', ns || '(none)');
 }
 
@@ -134,7 +132,7 @@ const CONFIG_KEY = 'pocketcc.config';
 /** @type {string} 运行期数据 blob 存储键（与配置互不干扰） */
 const DATA_KEY = 'pocketcc.data';
 /** @type {Object<string, object>} blobKey -> 内存缓存（仅在读盘成功后填充） */
-const blobs = Object.create(null);
+let blobs = Object.create(null);
 /** @type {Object<string, Promise>} blobKey -> 串行写队列尾（避免并发 read-modify-write 覆盖） */
 const queues = Object.create(null);
 
@@ -164,10 +162,11 @@ function enqueue(blobKey, task) {
  * @returns {Promise<object>} blob
  */
 async function loadBlob(blobKey) {
-  if (blobs[blobKey]) return blobs[blobKey];
+  const cache = blobs;
+  if (cache[blobKey]) return cache[blobKey];
   const v = await call('get', blobKey);
-  blobs[blobKey] = v && typeof v === 'object' ? v : {};
-  return blobs[blobKey];
+  cache[blobKey] ??= v && typeof v === 'object' ? v : {};
+  return cache[blobKey];
 }
 
 /**
@@ -189,12 +188,15 @@ async function blobGet(blobKey, name) {
  * @returns {Promise<*>}
  */
 async function blobSet(blobKey, name, value) {
+  const cache = blobs;
   return enqueue(blobKey, async () => {
+    if (cache !== blobs) return;
     if (!ns) {
       if (value !== undefined) log.warn('drop set %s/%s: namespace not set', blobKey, name);
       return;
     }
     const b = await loadBlob(blobKey);
+    if (cache !== blobs) return;
     if (value === undefined) {
       if (name in b) delete b[name];
     } else {
@@ -209,12 +211,21 @@ async function blobSet(blobKey, name, value) {
  * 不走 blobSet 逐键写：那样 N 项就是 N 次整块 read-modify-write，中途任何一笔失败都留下半份导入态。
  * 保留键（两个 blob 自身的字面键）拒收：外来文件把整份配置当成一个键塞进来会自我嵌套，而 data 根本不属于设置。
  * 写入用 defineProperty：`b['__proto__'] = v` 会撞到 Object.prototype 上的 setter 而换掉整块 blob 的原型。
+ * 排队和读盘期间切号则取消导入；发出的写入绑定确认时的角色，成功后才更新该角色的缓存。
  * @param {Object<string, *>} patch 逻辑键 -> 值
  * @returns {Promise<{applied:string[], rejected:string[]}>} 已落盘的键与被拒的保留键
  */
 async function mergeConfig(patch) {
+  const prefix = ns;
+  const cache = blobs;
+  const checkNamespace = () => {
+    if (cache !== blobs) throw new Error('账号已切换，请重新导入。');
+  };
   return enqueue(CONFIG_KEY, async () => {
-    const b = await loadBlob(CONFIG_KEY); // 命名空间未设时 reject：认不出该写进哪个账号就不写
+    if (!prefix) throw new Error(`storage get blocked: namespace not set (${CONFIG_KEY})`);
+    checkNamespace();
+    const b = { ...(await loadBlob(CONFIG_KEY)) };
+    checkNamespace();
     const applied = [];
     const rejected = [];
     for (const k of Object.keys(patch || {})) {
@@ -230,7 +241,9 @@ async function mergeConfig(patch) {
       });
       applied.push(k);
     }
-    await call('set', CONFIG_KEY, b);
+    await call('set', prefix + CONFIG_KEY, b, true);
+    if (contextInvalidated) throw new Error('扩展连接已失效，请刷新游戏页后重试。');
+    cache[CONFIG_KEY] = b;
     return { applied, rejected };
   });
 }
@@ -275,7 +288,7 @@ export function requestMailBackup(op, payload) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       pending.delete(id);
-      reject(new Error('邮箱备份请求超时，请稍后重试。'));
+      reject(new Error('活动通知备份请求超时，请稍后重试。'));
     }, 10000);
     pending.set(id, {
       resolve(result) {

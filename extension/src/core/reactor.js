@@ -149,6 +149,7 @@ bus.on(EVT.WORLD_CHANGE, recomputeAll);
  * symbols：本功能依赖的游戏 bundle 符号（能力语义名，解析表见 core/game-api.js CAPS；'?' 后缀=软依赖），
  * setConfig 首次 install 前由框架统一校验，缺则不跑 install 直接记安装失败。
  * @param {object} spec { id, label, storageKey, defaults, toModuleCfg, fields?, kinds?, places?, symbols?, available?, install?(ctx), configure?(cfg), run?(ctx), pause?(ctx) }
+ *   // startWhenDisabled?:boolean 启动时仍推配置，由 toModuleCfg 决定是否监听。
  *   // 配置字段演化（由 core/registry.js 消费，均可缺省）：version?:number 当前配置版本号；
  *   // migrate?:(cfg,fromVersion)=>cfg 旧版落后时的迁移纯函数；strictConfig?:boolean 读盘剔除未声明的历史残留键。
  *   // available?:()=>boolean|{ok:boolean,reason?:string} feat 自有可用性闸（活动未开/玩法未开放等），

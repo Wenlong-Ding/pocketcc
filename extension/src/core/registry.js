@@ -489,9 +489,9 @@ export function startFeatures() {
   const event = eventApi;
   if (event && event.install) event.install();
   for (const f of features()) {
-    // 启动策略：reactor 功能仅启用时推配置（未启用的保持 reactor 默认停摆，不空推）；
+    // 启动时只推启用的 reactor 功能，或需要根据多个开关决定运行态的功能。
     // internal 一律交 applyFeature（有 apply 的恢复持久化态，须在两个底座 install 之后；无 apply 的内联 no-op）。
-    if (!f.internal && !configs[f.id].enabled) continue;
+    if (!f.internal && !f.startWhenDisabled && !configs[f.id].enabled) continue;
     applyFeature(f);
   }
 }

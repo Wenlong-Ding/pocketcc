@@ -11,6 +11,21 @@ const messageHandlers = [];
 const fakeStore = new Map();
 /** @type {number} 落盘笔数（证明「整块只写一次」） */
 let setCount = 0;
+let heldOperation;
+let nextWriteError;
+
+function holdOperation(op) {
+  let signal;
+  let release;
+  const requested = new Promise((resolve) => {
+    signal = resolve;
+  });
+  const wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  heldOperation = { op, signal, wait };
+  return { requested, release };
+}
 
 globalThis.window = globalThis.window || {
   addEventListener(type, fn) {
@@ -21,17 +36,28 @@ globalThis.window = globalThis.window || {
   document: {},
   postMessage(msg) {
     if (!msg || msg.__ns !== NS || msg.dir !== 'main->bridge') return;
-    queueMicrotask(() => {
+    const value = structuredClone(msg.value);
+    queueMicrotask(async () => {
       let result;
-      if (msg.op === 'get') result = fakeStore.get(msg.key);
+      let error;
+      if (msg.op === 'get') result = structuredClone(fakeStore.get(msg.key));
       else if (msg.op === 'set') {
-        setCount++;
-        // 走一次序列化，模拟真实存储：写进去的就是盘上那份，不留内存引用别名
-        fakeStore.set(msg.key, JSON.parse(JSON.stringify(msg.value == null ? null : msg.value)));
+        error = nextWriteError;
+        nextWriteError = undefined;
+        if (!error) {
+          setCount++;
+          fakeStore.set(msg.key, value);
+        }
       } else if (msg.op === 'remove') fakeStore.delete(msg.key);
+      if (heldOperation?.op === msg.op) {
+        const hold = heldOperation;
+        heldOperation = undefined;
+        hold.signal(msg.key);
+        await hold.wait;
+      }
       const reply = {
         source: globalThis.window,
-        data: { __ns: NS, dir: 'bridge->main', id: msg.id, result },
+        data: { __ns: NS, dir: 'bridge->main', id: msg.id, result, error },
       };
       for (const h of messageHandlers) h(reply);
     });
@@ -54,6 +80,8 @@ const { storage, setNamespace } = await import('../../extension/src/core/storage
 const NS_UID = 'pocketcc.u7.';
 /** @type {string} 配置 blob 的落盘全键 */
 const CFG = NS_UID + 'pocketcc.config';
+const otherUid = 'pocketcc.u8.';
+const otherConfigKey = otherUid + 'pocketcc.config';
 
 test('命名空间未设：mergeConfig 报错而不是静默成功', async () => {
   setCount = 0;
@@ -99,4 +127,69 @@ test('getAllConfig 只给配置 blob 的拷贝，运行数据不在导出面里'
   delete all['pocketcc.a']; // 浅拷贝只护顶层键集：删拷贝里的键不得动到内存 blob
   const again = await storage.getAllConfig();
   assert.ok('pocketcc.a' in again);
+});
+
+test('合并等待前序写入期间切号，取消导入且不修改两个角色的设置', async () => {
+  const targetSettings = { 'pocketcc.other': true };
+  fakeStore.set(otherConfigKey, targetSettings);
+  const { requested, release } = holdOperation('set');
+  const precedingWrite = storage.set('pocketcc.preceding', true);
+  assert.equal(await requested, CFG);
+
+  const imported = assert.rejects(storage.mergeConfig({ 'pocketcc.imported': true }), /账号已切换/);
+  setNamespace(otherUid);
+  release();
+  await precedingWrite;
+  await imported;
+
+  assert.equal(fakeStore.get(CFG)['pocketcc.imported'], undefined);
+  assert.deepEqual(fakeStore.get(otherConfigKey), targetSettings);
+});
+
+test('合并读取旧角色设置期间切号，延迟回执不会污染新角色缓存', async () => {
+  setNamespace(NS_UID);
+  fakeStore.set(CFG, { 'pocketcc.original': true });
+  const targetSettings = { 'pocketcc.other': true };
+  fakeStore.set(otherConfigKey, targetSettings);
+  const { requested, release } = holdOperation('get');
+  const imported = assert.rejects(storage.mergeConfig({ 'pocketcc.imported': true }), /账号已切换/);
+  assert.equal(await requested, CFG);
+
+  setNamespace(otherUid);
+  assert.deepEqual(await storage.getAllConfig(), targetSettings);
+  release();
+  await imported;
+  await storage.set('pocketcc.next', true);
+
+  assert.deepEqual(fakeStore.get(CFG), { 'pocketcc.original': true });
+  assert.deepEqual(fakeStore.get(otherConfigKey), { ...targetSettings, 'pocketcc.next': true });
+});
+
+test('合并发出写盘后切号，写入仍归原角色且不更新新角色缓存', async () => {
+  setNamespace(NS_UID);
+  fakeStore.set(CFG, { 'pocketcc.original': true });
+  const targetSettings = { 'pocketcc.other': true };
+  fakeStore.set(otherConfigKey, targetSettings);
+  const { requested, release } = holdOperation('set');
+  const imported = storage.mergeConfig({ 'pocketcc.imported': true });
+  assert.equal(await requested, CFG);
+
+  setNamespace(otherUid);
+  assert.deepEqual(await storage.getAllConfig(), targetSettings);
+  release();
+  assert.deepEqual(await imported, { applied: ['pocketcc.imported'], rejected: [] });
+  assert.deepEqual(await storage.getAllConfig(), targetSettings);
+  assert.deepEqual(fakeStore.get(CFG), { 'pocketcc.original': true, 'pocketcc.imported': true });
+});
+
+test('合并落盘失败后，后续写入不会提交上一次的导入内容', async () => {
+  setNamespace(NS_UID);
+  const original = { 'pocketcc.original': true };
+  fakeStore.set(CFG, original);
+  nextWriteError = '写盘失败';
+
+  await assert.rejects(storage.mergeConfig({ 'pocketcc.imported': true }), /写盘失败/);
+  assert.deepEqual(await storage.getAllConfig(), original);
+  await storage.set('pocketcc.next', true);
+  assert.deepEqual(fakeStore.get(CFG), { ...original, 'pocketcc.next': true });
 });

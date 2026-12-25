@@ -248,7 +248,10 @@ function renderFeatureCard(node, open = false) {
   const f = findFeature(fid);
   const expandable = !!node.showFields && !!f;
   const label = node.label || (f && f.label) || fid;
-  const chk = `<input type="checkbox" class="pc-en" data-id="${fid}" aria-label="启用 ${escAttr(label)}" ${c.enabled ? 'checked' : ''}>`;
+  const chk =
+    fid === 'activityMail'
+      ? ''
+      : `<input type="checkbox" class="pc-en" data-id="${fid}" aria-label="启用 ${escAttr(label)}" ${c.enabled ? 'checked' : ''}>`;
   const head = cardHead(label, chk, expandable, panelOpenBtn(f, fid), open);
   if (!expandable) return `<div class="pc-sec" data-fid="${fid}">${head}</div>`;
   const fields = buildFieldsHTML(fid, f);
@@ -708,7 +711,7 @@ export function buildSettingsSys() {
 
 /**
  * 设置导入行内确认区 HTML（不再弹独立对话框）：文件信息 + 同名覆盖提示 + 跨账号危险提示 + 取消/确认。
- * @param {{fileName?:string, exportedAt?:string, items?:number, crossUid?:string|number, curUid?:string|number}|null} pending 待确认备份
+ * @param {{fileName?:string, exportedAt?:string, items?:number, crossUid?:string|number, curUid?:string|number, activitySettings?:string}|null} pending 待确认备份
  * @returns {string}
  */
 export function renderImportConfirm(pending) {
@@ -721,6 +724,14 @@ export function renderImportConfirm(pending) {
         SIDE_ACT_ICONS.alert,
         '这份备份来自其他账号',
         `备份账号 ${pending.crossUid} · 当前账号 ${pending.curUid}，请确认不是误选文件。`,
+      )
+    : '';
+  const activity = pending.activitySettings
+    ? dlgBanner(
+        'warn',
+        SIDE_ACT_ICONS.alert,
+        `${pending.activitySettings}需另行确认`,
+        '继续后将在活动提醒配置页显示导入内容。',
       )
     : '';
   return (
@@ -736,6 +747,7 @@ export function renderImportConfirm(pending) {
       '导入后即时生效；备份中不存在的设置保持不动。',
     ) +
     cross +
+    activity +
     `<div class="pc-upd-btns pc-inlineacts">` +
     `<button type="button" class="pc-btn" data-cfg-act="cancel-import">取消</button>` +
     `<button type="button" class="pc-btn pc-btn-primary" data-variant="warn" data-cfg-act="import-ok">确认导入</button>` +
@@ -766,8 +778,14 @@ function dlgBanner(tone, icon, title, small) {
 function countEnabled(node) {
   const ids = NODE_FEATURE_IDS.get(node.id) || [];
   let on = 0;
-  for (const id of ids) if (configs[id] && configs[id].enabled) on++;
-  return { on, total: ids.length };
+  let total = 0;
+  for (const id of ids) {
+    // 活动通知的两个开关都在扩展设置页。
+    if (id === 'activityMail') continue;
+    if (configs[id]?.enabled) on++;
+    total++;
+  }
+  return { on, total };
 }
 
 /**

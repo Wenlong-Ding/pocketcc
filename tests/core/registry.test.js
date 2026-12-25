@@ -104,7 +104,7 @@ function ensureConfigs() {
   }
 }
 
-test('startFeatures：底座 install 先于 internal apply；reactor 只推启用', () => {
+test('startFeatures：底座先安装，显式要求启动的条目按运行配置决定监听', () => {
   const order = [];
   const realNetInstall = netApi.install;
   const realEventInstall = eventApi.install;
@@ -128,6 +128,13 @@ test('startFeatures：底座 install 先于 internal apply；reactor 只推启�
     reactor.register(
       makeSpec('reg-start-off', { configure: (cfg) => pushed.push(['off', cfg.enabled]) }),
     );
+    reactor.register(
+      makeSpec('reg-start-listener', {
+        startWhenDisabled: true,
+        toModuleCfg: (cfg) => ({ enabled: true, channelEnabled: cfg.enabled }),
+        configure: (cfg) => pushed.push(['listener', cfg.enabled, cfg.channelEnabled]),
+      }),
+    );
     ensureConfigs();
     registry.configs['reg-start-on'].enabled = true;
     registry.startFeatures();
@@ -138,8 +145,11 @@ test('startFeatures：底座 install 先于 internal apply；reactor 只推启�
     );
     assert.deepEqual(
       pushed,
-      [['on', true]],
-      '未启用功能启动期不推（保持 reactor 默认停摆，不空推）',
+      [
+        ['on', true],
+        ['listener', true, false],
+      ],
+      '只向启用的功能或明确要求由运行配置决定启停的功能推配置',
     );
   } finally {
     netApi.install = realNetInstall;

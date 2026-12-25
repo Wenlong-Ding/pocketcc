@@ -150,6 +150,21 @@ test('pickBundle：shellMin 命中即判「必须换壳」，刷新无用故不�
   assert.equal(U.pickBundle({ readyVer: '1.4.0', latest, shellVer: '2.0.0' }).action, 'download');
 });
 
+test('公众号通知升级：1.0.3 壳使用新基线，1.0.2 壳被清单拦截', () => {
+  const cached = { ver: '1.0.2', text: '旧邮件正文' };
+  const baseline = { ver: '1.0.3', text: '活动通知正文' };
+  const latest = manifest({ latest: baseline.ver, shellMin: baseline.ver });
+  assert.equal(U.chooseReady({ cached, baseline }).from, 'baseline');
+  assert.equal(
+    U.pickBundle({ readyVer: cached.ver, latest, shellVer: cached.ver }).action,
+    'block-shell',
+  );
+  assert.equal(
+    U.pickBundle({ readyVer: cached.ver, latest, shellVer: baseline.ver }).action,
+    'download',
+  );
+});
+
 test('pickBundle：min 闸门——目标须够格且带地址，否则判为不支持', () => {
   // latest 高于 min：直接取 latest
   const ok = manifest({

@@ -26,6 +26,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   assertUrl,
+  cmpVer,
   makeLatest,
   makeShell,
   parseLatest,
@@ -33,6 +34,9 @@ import {
   shaTag,
 } from '../extension/src/core/update.js';
 import { UPDATE_PUBKEY_SPKI, UPDATE_SIG_ALG } from '../extension/src/core/update-keys.js';
+
+// 公众号通知与备份使用 1.0.3 新增的扩展后台权限和桥接协议。
+const activityNotificationsShellMin = '1.0.3';
 
 /** @type {string} 仓库根目录（正斜杠、带尾斜杠） */
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -452,7 +456,7 @@ const uploads = [];
 if (remoteMode) {
   // ---- 6. 生成/合并远程体清单 latest.json ----
   const latestPath = `${ossDir}/latest.json`;
-  /** @type {ReturnType<typeof parseLatest>|undefined} 既往清单（首次发布或文件损坏归 null）；min/shellMin 属人工吊销旋钮，绝不自动上抬 */
+  /** @type {ReturnType<typeof parseLatest>|undefined} 既往清单（首次发布或文件损坏归 null） */
   let prev;
   try {
     prev = parseLatest(await readFile(latestPath, 'utf8'));
@@ -461,7 +465,14 @@ if (remoteMode) {
   }
   const notes = String(argVal('notes') || '');
   const min = String(argVal('min') ?? (prev ? prev.min : '')).trim();
-  const shellMin = String(argVal('shell-min') ?? (prev ? prev.shellMin : '')).trim();
+  const requestedShellMin = String(argVal('shell-min') ?? (prev ? prev.shellMin : '')).trim();
+  const shellMin =
+    cmpVer(requestedShellMin, activityNotificationsShellMin) < 0
+      ? activityNotificationsShellMin
+      : requestedShellMin;
+  if (shellMin !== requestedShellMin) {
+    console.info(`[publish-oss] 活动通知要求扩展壳版本至少为 ${shellMin}。`);
+  }
   // 同号不同摘要：正式通道是误操作（客户端按版本号高低决定要不要重下，已拿到该号的机器不会再拉）；
   // 快照通道则正是设计本意——靠摘要而非版本号推更新，新版名字不撞、客户端 pickBundle 也会按摘要放行。
   if (

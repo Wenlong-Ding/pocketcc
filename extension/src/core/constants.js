@@ -28,6 +28,12 @@ export const ACTIVITY_MAIL_CONFIG_KEY = `${STORAGE_ROOT}.activityMail.credential
 /** @type {string} 后台私有的角色邮箱配置表，以游戏 UID 为键。 */
 export const ACTIVITY_MAIL_ACCOUNTS_KEY = `${STORAGE_ROOT}.activityMail.accounts`;
 
+/** @type {string} 旧版邮件开关在角色配置和设置备份中的键。 */
+export const ACTIVITY_MAIL_FEATURE_KEY = 'pocketcc.feat.activityMail';
+
+/** @type {string} 后台私有的角色公众号配置表，以游戏 UID 为键。 */
+export const ACTIVITY_WECHAT_ACCOUNTS_KEY = `${STORAGE_ROOT}.activityWechat.accounts`;
+
 /**
  * 多账号凭证库的 chrome.storage.local 键（字面键，不参与远程体 storage 的 UID 前缀）。
  * 写者：popup（增删改/导入整库）与 auto-login 的登录成功回写（只刷新已存在记录的 token）；
