@@ -1,17 +1,22 @@
-// OSS 发布一条龙（仅构建期，零第三方依赖）：
-//   npm run publish:release      # 正式通道
-//   npm run publish:snapshot     # 快照通道
-// 职责：跑一次 release 构建 → 对远程体算 sha256 + HMAC（仅兼容旧壳）+ ECDSA 签名（新壳验签）
-//      → 落「待上传件」到该通道的目录 → 生成/合并 latest.json → 自检升级地址/公钥三处同值 → 打印 OSS 控制台的上传清单与顺序。
+// 扩展发布打包（仅构建期，零第三方依赖；统一入口经 scripts/pack.mjs）：
+//   npm run pack:extension:remote -- --channel=release    # 正式通道：只出远程体 + latest.json（需签名密钥）
+//   npm run pack:extension:shell  -- --channel=release    # 正式通道：只出壳：壳目录 + 壳 zip + shell.json（不需要任何密钥）
+// 两条线各自独立发布：remote 由 latest.json 驱动远程体升级，shell 由 shell.json 驱动壳更新提醒；
+// 客户端两侧判据互不引用（壳号 = manifest.version 构建时冻结，远程体号 = 正文构建时冻结），
+// 所以发壳不要求同批发远程体，反之亦然——各自只写各自那份待上传件与清单。
+// remote 职责：跑一次 release 构建（--remote-only）→ 对远程体算 sha256 + HMAC（仅兼容旧壳）+ ECDSA 签名（新壳验签）
+//            → 落远程体到该通道 oss 目录 → 生成/合并 latest.json → 自检升级地址/公钥三处同值 → 打印 OSS 上传清单与顺序。
+// shell 职责：跑 package-release 组装壳目录 → 自检基址/公钥/manifest → 打壳 zip + 生成 shell.json（无签名、无 versions 史）
+//            → 落该通道 oss 目录 → 打印 OSS 上传清单与顺序。
 // 密钥：ECDSA 私钥在仓库根 `.update-sign-key.pem`，HMAC 兼容钥在 `.update-hmac-key`（都 gitignore，绝不入库/进客户端）；
-//      公钥在 extension/src/core/update-keys.js。两者都可用命令行/环境变量覆写，读取顺序见各自声明处。
+//      公钥在 extension/src/core/update-keys.js。两者只在 remote 模式读取，均可用命令行/环境变量覆写。
 // 过渡纪律：清单同时带 hmac（已分发的旧壳只认它）与 sig（新壳只认它）；先发带 sig 的清单，再发内置公钥的新壳。
-// 本脚本不直连 OSS：AccessKey 不落脚本、不进仓库，上传由控制台或 ossutil 手动执行（一次性配置见 extension/README.md）。
+// 本脚本不直连 OSS：AccessKey 不落脚本、不进仓库；上传走 npm run publish:extension:remote|shell（scripts/oss-upload.mjs）。
 // 清单判据（字段名、versions 归并、相对路径合法性、字段缺省）一律复用客户端的 core/update.js，两侧不留第二套口径。
 //
 // 发布通道（--channel=snapshot|release，缺省 release）是单一旋钮，一次定下三件事：
-//   基址（由 esbuild 的 UPDATE_BASES 按通道取）、待上传目录、分发壳目录；三条线各自一份 latest.json，
-//   所以快照不会推给正式版用户。两条通道的**发布身份**不同：正式按版本号（升不升号由你拿主意，转正就重跑一次 publish:release），
+//   基址（由 esbuild 的 UPDATE_BASES 按通道取）、待上传目录、分发壳目录；两条线各自一份 latest.json / shell.json，
+//   所以快照不会推给正式版用户。两条通道的**发布身份**不同：正式按版本号（升不升号由你拿主意，转正就重跑一次），
 //   快照按「版本号@摘要前 8 位」：版本号可以长期钉在同一个号上，每次重发都是一份新正文（文件名与清单标签都跟着摘要走）。
 import { readFile, writeFile, mkdir, rm, mkdtemp } from 'node:fs/promises';
 import { createHash, createHmac, createPublicKey, sign as cryptoSign } from 'node:crypto';
@@ -57,8 +62,17 @@ function die(message) {
 
 /** @type {boolean} 干跑：只算摘要与自检，不落任何待上传件 */
 const dryRun = process.argv.includes('--dry-run');
-/** @type {boolean} 同批发壳：额外产出 zip 安装包与 shell.json 提醒清单（日常只发远程体时不带此旗标，两个壳件一个字不碰） */
-const withShell = process.argv.includes('--shell');
+/** @type {'remote'|'shell'|''} 打包模式：remote=只出远程体与 latest.json；shell=只出壳目录 + zip + shell.json */
+const mode = String(argVal('mode') ?? '').trim();
+if (mode !== 'remote' && mode !== 'shell') {
+  die(
+    `--mode 只认 remote / shell（经 npm run pack:extension:remote|shell 调用），收到「${mode || '(空)'}」。`,
+  );
+}
+/** @type {boolean} 远程体线 */
+const remoteMode = mode === 'remote';
+/** @type {boolean} 壳线 */
+const shellMode = mode === 'shell';
 
 /** @type {'dev'|'snapshot'|'release'} 发布通道：目录与基址全由它派生（--oss-dir / --pkg-dir / --oss-base 可逐项覆写） */
 const channel = String(argVal('channel') ?? 'release').trim();
@@ -71,7 +85,7 @@ if (channel !== 'snapshot' && channel !== 'release') {
   die(`--channel 只认 dev / snapshot / release，收到「${channel}」`);
 }
 
-/** @type {{[k:string]:string}} 各通道的待上传目录（各持一份 latest.json，版本史互不串味）；与分发壳同在一个通道目录下，两者统一收在 extension/out/ 这个分发出口 */
+/** @type {{[k:string]:string}} 各通道的待上传目录（各持一份 latest.json / shell.json，版本史互不串味）；与分发壳同在一个通道目录下，两者统一收在 extension/out/ 这个分发出口 */
 const OSS_DIRS = {
   release: 'extension/out/release/oss',
   snapshot: 'extension/out/snapshot/oss',
@@ -116,9 +130,11 @@ const customOssDir = argVal('oss-dir') !== undefined;
 const ossDir = resolvePath(argVal('oss-dir')) || `${root}${OSS_DIRS[channel]}`;
 /** @type {string} 本通道的分发目录缺省值 */
 const pkgDefault = `${root}${PKG_DIRS[channel]}`;
-/** @type {string} 分发目录（壳 + 包内基线）；--pkg-dir= 优先，其次由 --oss-dir 派生，否则按通道取 */
-let pkgDir =
-  resolvePath(argVal('pkg-dir')) || (customOssDir ? derivePkg(ossDir) : '') || pkgDefault;
+/** @type {string} 分发目录（壳目录）；只出远程体时不解析也不触碰 */
+let pkgDir = '';
+if (shellMode) {
+  pkgDir = resolvePath(argVal('pkg-dir')) || (customOssDir ? derivePkg(ossDir) : '') || pkgDefault;
+}
 
 /**
  * 相对仓库根的显示形式，供日志用
@@ -129,13 +145,14 @@ function rel(dir) {
   return dir.startsWith(root) ? dir.slice(root.length) : dir;
 }
 
-if (channel !== 'release' || pkgDir !== pkgDefault) {
+if (channel !== 'release' || (shellMode && pkgDir !== pkgDefault)) {
   console.log(
-    `[publish-oss] 通道 ${channel}：待上传件→ ${rel(ossDir)}/，分发壳→ ${rel(pkgDir)}/` +
+    `[publish-oss] 通道 ${channel}：待上传件→ ${rel(ossDir)}/` +
+      (shellMode ? `，分发壳→ ${rel(pkgDir)}/` : '（只发远程体，不产壳也不碰壳目录）') +
       `（正式通道仍为 ${OSS_DIRS.release}/ 与 ${PKG_DIRS.release}/）`,
   );
 }
-if (channel !== 'release' && pkgDir === PKG_DEFAULT) {
+if (shellMode && channel !== 'release' && pkgDir === PKG_DEFAULT) {
   console.warn(
     `[publish-oss] 注意：${channel} 通道仍会把壳写进 ${rel(PKG_DEFAULT)}/，那是要发朋友的那一份。` +
       ` 请用 --pkg-dir= 指一个独立目录（或干脆不传，脚本会按通道落到 ${pkgDefault.slice(root.length)}/）。`,
@@ -147,76 +164,83 @@ if (channel !== 'release' && pkgDir === PKG_DEFAULT) {
 /** @type {string} 真实分发壳目录（仅供展示；干跑时构建会被引到临时位，这里仍指人手上那一份） */
 const pkgReal = pkgDir;
 
-// 干跑绝不碰分发壳：只为取到与待传件同批的 remote.js 算摘要，壳构建固定落到临时位，
-// 绝不覆盖人手上真实分发包的目录（那里可能正用于重装/比对）。壳里只嵌入基址与公开公钥，私钥不落任何产物。
-if (dryRun) pkgDir = `${root}.reviewtmp/dryrun-pkg-${channel}`;
+// 干跑绝不碰分发壳：发壳模式下只为取到与待传件同批的壳目录，壳构建固定落到临时位，
+// 绝不覆盖人手上真实分发包的目录（那里可能正用于重装/比对）。只发远程体时本就不组装壳目录。
+if (shellMode && dryRun) pkgDir = `${root}.reviewtmp/dryrun-pkg-${channel}`;
 
-/** @type {string} HMAC 兼容钥文件：--update-key-file= > 环境变量 PCC_UPDATE_KEY_FILE > 仓库根 .update-hmac-key */
-const hmacKeyFile =
-  resolvePath(argVal('update-key-file')) ||
-  resolvePath(process.env.PCC_UPDATE_KEY_FILE) ||
-  `${root}.update-hmac-key`;
-/** @type {string} HMAC 兼容钥：只为已分发的旧壳生成清单里的 hmac 字段（新壳已改用签名，不碰它） */
-let key = String(argVal('update-key') || '').trim();
-/** @type {string} 本次密钥来源（只记路径/来源名，密钥本体绝不打印） */
-let keyFrom = key ? '--update-key' : '';
-if (!key) {
-  try {
-    key = String(await readFile(hmacKeyFile, 'utf8')).trim();
-    if (key) keyFrom = hmacKeyFile;
-  } catch {
-    // 文件不存在就走环境变量兜底（兼容 CI / 临时会话）
-  }
-  if (key.includes('\n')) {
-    die(`${hmacKeyFile} 里只能有一行密钥（不要夹带换行/多行内容）。`);
-  }
-}
-if (!key) {
-  key = String(process.env.PCC_UPDATE_KEY || '').trim();
-  if (key) keyFrom = '环境变量 PCC_UPDATE_KEY';
-}
-if (!key) {
-  die(
-    `缺 HMAC 兼容钥：把密钥写进 ${hmacKeyFile}（已 gitignore），或设环境变量 PCC_UPDATE_KEY，` +
-      '或传 --update-key=<密钥>。它必须与已分发旧壳内置的那把相同（旧壳只认 hmac）；新壳验签不依赖它。',
-  );
-}
-console.log(
-  `[publish-oss] HMAC 兼容钥已读取（来源：${keyFrom}；仅生成旧壳兼容字段，密钥本体不打印）`,
-);
-
-/** @type {string} 签名私钥路径：--sign-key= > 环境变量 PCC_SIGN_KEY_FILE > 仓库根 .update-sign-key.pem */
-const signKeyPath =
-  resolvePath(argVal('sign-key')) ||
-  resolvePath(process.env.PCC_SIGN_KEY_FILE) ||
-  `${root}.update-sign-key.pem`;
-/** @type {string} 签名私钥（PEM）：只在本脚本内存中使用，绝不写进任何产物 */
+/** @type {string} HMAC 兼容钥（仅 remote 模式使用；只记来源名，密钥本体绝不打印） */
+let key = '';
+/** @type {string} 本次 HMAC 密钥来源 */
+let keyFrom;
+/** @type {string} 签名私钥 PEM（仅 remote 模式使用，绝不写进任何产物） */
 let signPem = '';
-try {
-  signPem = await readFile(signKeyPath, 'utf8');
-} catch {
-  die(
-    `读不到签名私钥 ${signKeyPath}：先跑 node scripts/gen-update-sign-key.mjs，` +
-      '或用 --sign-key= / 环境变量 PCC_SIGN_KEY_FILE 指定。',
+
+if (remoteMode) {
+  /** @type {string} HMAC 兼容钥文件：--update-key-file= > 环境变量 PCC_UPDATE_KEY_FILE > 仓库根 .update-hmac-key */
+  const hmacKeyFile =
+    resolvePath(argVal('update-key-file')) ||
+    resolvePath(process.env.PCC_UPDATE_KEY_FILE) ||
+    `${root}.update-hmac-key`;
+  key = String(argVal('update-key') || '').trim();
+  keyFrom = key ? '--update-key' : '';
+  if (!key) {
+    try {
+      key = String(await readFile(hmacKeyFile, 'utf8')).trim();
+      if (key) keyFrom = hmacKeyFile;
+    } catch {
+      // 文件不存在就走环境变量兜底（兼容 CI / 临时会话）
+    }
+    if (key.includes('\n')) {
+      die(`${hmacKeyFile} 里只能有一行密钥（不要夹带换行/多行内容）。`);
+    }
+  }
+  if (!key) {
+    key = String(process.env.PCC_UPDATE_KEY || '').trim();
+    if (key) keyFrom = '环境变量 PCC_UPDATE_KEY';
+  }
+  if (!key) {
+    die(
+      `缺 HMAC 兼容钥：把密钥写进 ${hmacKeyFile}（已 gitignore），或设环境变量 PCC_UPDATE_KEY，` +
+        '或传 --update-key=<密钥>。它必须与已分发旧壳内置的那把相同（旧壳只认 hmac）；新壳验签不依赖它。',
+    );
+  }
+  console.log(
+    `[publish-oss] HMAC 兼容钥已读取（来源：${keyFrom}；仅生成旧壳兼容字段，密钥本体不打印）`,
   );
-}
-if (!UPDATE_PUBKEY_SPKI) {
-  die(
-    '客户端内置公钥为空：先跑 node scripts/gen-update-sign-key.mjs 生成密钥对（公钥会写进 update-keys.js）。',
-  );
-}
-/** @type {string} 由私钥导出的公钥（base64）：必须与客户端内置的那把逐字相同，否则新壳全部验签失败 */
-let pubFromKey = '';
-try {
-  pubFromKey = createPublicKey(signPem).export({ type: 'spki', format: 'der' }).toString('base64');
-} catch {
-  die(`签名私钥不是合法的 PEM（${signKeyPath}）`);
-}
-if (pubFromKey !== UPDATE_PUBKEY_SPKI) {
-  die(
-    '签名私钥与客户端内置公钥不是一对：签出来的清单新壳会全部验签失败。' +
-      '确认 --sign-key 指向的私钥文件；确需轮换请重跑 gen-update-sign-key --force 并随新壳发布公钥。',
-  );
+
+  /** @type {string} 签名私钥路径：--sign-key= > 环境变量 PCC_SIGN_KEY_FILE > 仓库根 .update-sign-key.pem */
+  const signKeyPath =
+    resolvePath(argVal('sign-key')) ||
+    resolvePath(process.env.PCC_SIGN_KEY_FILE) ||
+    `${root}.update-sign-key.pem`;
+  try {
+    signPem = await readFile(signKeyPath, 'utf8');
+  } catch {
+    die(
+      `读不到签名私钥 ${signKeyPath}：先跑 node scripts/gen-update-sign-key.mjs，` +
+        '或用 --sign-key= / 环境变量 PCC_SIGN_KEY_FILE 指定。',
+    );
+  }
+  if (!UPDATE_PUBKEY_SPKI) {
+    die(
+      '客户端内置公钥为空：先跑 node scripts/gen-update-sign-key.mjs 生成密钥对（公钥会写进 update-keys.js）。',
+    );
+  }
+  /** @type {string} 由私钥导出的公钥（base64）：必须与客户端内置的那把逐字相同，否则新壳全部验签失败 */
+  let pubFromKey = '';
+  try {
+    pubFromKey = createPublicKey(signPem)
+      .export({ type: 'spki', format: 'der' })
+      .toString('base64');
+  } catch {
+    die(`签名私钥不是合法的 PEM（${signKeyPath}）`);
+  }
+  if (pubFromKey !== UPDATE_PUBKEY_SPKI) {
+    die(
+      '签名私钥与客户端内置公钥不是一对：签出来的清单新壳会全部验签失败。' +
+        '确认 --sign-key 指向的私钥文件；确需轮换请重跑 gen-update-sign-key --force 并随新壳发布公钥。',
+    );
+  }
 }
 
 /**
@@ -225,7 +249,7 @@ if (pubFromKey !== UPDATE_PUBKEY_SPKI) {
  */
 const overrides = [`--channel=${channel}`];
 if (argVal('oss-base') !== undefined) overrides.push(`--oss-base=${argVal('oss-base')}`);
-if (pkgDir !== pkgDefault) overrides.push(`--out-dir=${pkgDir}`);
+if (shellMode && pkgDir !== pkgDefault) overrides.push(`--out-dir=${pkgDir}`);
 
 /**
  * 直跑一个 node 脚本并回 stdout；非零退出即中断
@@ -327,9 +351,14 @@ if (cfg.channel && cfg.channel !== channel) {
 
 // 文件名在算完摘要之后才定得下（快照通道要把摘要编进名字），故这一步推到 §4；此处先校验版本号形态与通道一致性。
 
-// ---- 2. 一次构建出全套产物（同一次构建保证「要传 OSS 的正文」与「分发包内基线」逐字节一致）----
-// pkgDir / ossDir 已在前面按 --oss-dir / --pkg-dir 定好，快照通道下两者都偏离默认值。
-run('scripts/package-release.mjs', overrides, true);
+// ---- 2. 一次构建出所需产物 ----
+// remote：直接跑 --remote-only，仅重建 dist/remote.js，不组装/不触碰壳目录。
+// shell：package-release 组装分发壳目录（含包内基线 remote.js 与壳内容身份 dist/shell-id.json）。
+if (remoteMode) {
+  run('esbuild.config.mjs', ['--release', '--remote-only', ...overrides], true);
+} else {
+  run('scripts/package-release.mjs', overrides, true);
+}
 
 /**
  * 读一个文本文件，读不到即中断
@@ -345,103 +374,146 @@ async function mustRead(path, hint) {
   }
 }
 
-// ---- 3. 算完整性标记与签名（node:crypto 口径，与客户端 crypto.subtle 同结果由 tests/core/update-integrity.test.js 守住）----
-const text = await mustRead(`${pkgDir}/dist/remote.js`, '先确认 npm run pack:release 能正常出包');
-if (!text.trim()) die('远程体为空，拒绝发布');
-const sha256 = createHash('sha256').update(text, 'utf8').digest('hex');
-const hmac = createHmac('sha256', key).update(text, 'utf8').digest('hex');
-const size = Buffer.byteLength(text, 'utf8');
-// 签名对象与客户端逐字节一致：`${ver}\n${sha256}`；格式必须是 IEEE P1363（WebCrypto 口径），Node 默认 DER 会验不过
-const sig = cryptoSign('sha256', Buffer.from(`${version}\n${sha256}`, 'utf8'), {
-  key: signPem,
-  dsaEncoding: 'ieee-p1363',
-}).toString('base64');
+/** @type {string} 远程体正文（仅 remote 模式） */
+let remoteText = '';
+/** @type {string} 正文 sha256（仅 remote 模式） */
+let sha256 = '';
+/** @type {string} 正文 HMAC 兼容摘要（仅 remote 模式） */
+let hmac = '';
+/** @type {number} 正文字节数（仅 remote 模式） */
+let size = 0;
+/** @type {string} 正文 ECDSA 签名 base64（仅 remote 模式） */
+let sig = '';
+/** @type {string} 正文对象名（仅 remote 模式） */
+let file = '';
 
-// ---- 4. 正文文件名：拿到摘要才定得了名，所以必放在 §3 之后 ----
-// 正式通道：名字只含版本号，一号一份，「你在用哪版」由版本号回答；同号重发属误操作（下面 §6 会给出警告）。
-// 快照通道：名字带摘要前 8 位（与客户端 identityOf 的身份串同源），于是同一版本号的重发是一份新对象，
-//   而不是把旧对象覆盖掉——正文走 immutable 长缓存，同名不同字节会让已下过旧正文的机器直接验签失败并计入熔断。
-// 两种形态都必须过客户端 assertUrl，否则清单里的 file 拼不出地址。
-const file =
-  channel === 'release'
-    ? `pocketcc-remote-${version}.js`
-    : `pocketcc-remote-${version}-${shaTag(sha256)}.js`;
-if (!assertUrl(file, base)) die(`正文文件名被客户端判为非法路径：${file}`);
-
-// ---- 5. 地址/公钥三处同值自检：源码常量 → 已内联进壳的产物 → manifest 放行域名 ----
-const built = await mustRead(`${pkgDir}/dist/background.js`, '壳的 service worker 产物缺失');
-if (!built.includes(base)) {
-  die('构建产物里找不到升级基址，说明 __OSS_BASE__ 注入没生效（检查 esbuild 构建日志）。');
-}
-if (!built.includes(UPDATE_PUBKEY_SPKI)) {
-  die(
-    '构建产物里找不到验签公钥：壳未重新构建，或 update-keys.js 尚未生成（先跑 gen-update-sign-key）。',
+if (remoteMode) {
+  // ---- 3. 算完整性标记与签名（node:crypto 口径，与客户端 crypto.subtle 同结果由 tests/core/update-integrity.test.js 守住）----
+  remoteText = await mustRead(
+    `${root}extension/dist/remote.js`,
+    '先确认 pack:extension:remote 能正常出包',
   );
+  if (!remoteText.trim()) die('远程体为空，拒绝发布');
+  sha256 = createHash('sha256').update(remoteText, 'utf8').digest('hex');
+  hmac = createHmac('sha256', key).update(remoteText, 'utf8').digest('hex');
+  size = Buffer.byteLength(remoteText, 'utf8');
+  // 签名对象与客户端逐字节一致：`${ver}\n${sha256}`；格式必须是 IEEE P1363（WebCrypto 口径），Node 默认 DER 会验不过
+  sig = cryptoSign('sha256', Buffer.from(`${version}\n${sha256}`, 'utf8'), {
+    key: signPem,
+    dsaEncoding: 'ieee-p1363',
+  }).toString('base64');
+
+  // ---- 4. 正文文件名：拿到摘要才定得了名，所以必放在 §3 之后 ----
+  // 正式通道：名字只含版本号，一号一份，「你在用哪版」由版本号回答；同号重发属误操作（下面 §6 会给出警告）。
+  // 快照通道：名字带摘要前 8 位（与客户端 identityOf 的身份串同源），于是同一版本号的重发是一份新对象，
+  //   而不是把旧对象覆盖掉——正文走 immutable 长缓存，同名不同字节会让已下过旧正文的机器直接验签失败并计入熔断。
+  // 两种形态都必须过客户端 assertUrl，否则清单里的 file 拼不出地址。
+  file =
+    channel === 'release'
+      ? `pocketcc-remote-${version}.js`
+      : `pocketcc-remote-${version}-${shaTag(sha256)}.js`;
+  if (!assertUrl(file, base)) die(`正文文件名被客户端判为非法路径：${file}`);
 }
-const manifest = JSON.parse(await mustRead(`${pkgDir}/manifest.json`, '分发包缺 manifest.json'));
+
+// ---- 5. 地址/公钥同值自检：源码常量 →产物内联 → manifest 放行域名 ----
+if (shellMode) {
+  const built = await mustRead(`${pkgDir}/dist/background.js`, '壳的 service worker 产物缺失');
+  if (!built.includes(base)) {
+    die('构建产物里找不到升级基址，说明 __OSS_BASE__ 注入没生效（检查 esbuild 构建日志）。');
+  }
+  if (!built.includes(UPDATE_PUBKEY_SPKI)) {
+    die(
+      '构建产物里找不到验签公钥：壳未重新构建，或 update-keys.js 尚未生成（先跑 gen-update-sign-key）。',
+    );
+  }
+}
+const manifestPath = remoteMode ? `${root}extension/manifest.json` : `${pkgDir}/manifest.json`;
+const manifest = JSON.parse(
+  await mustRead(manifestPath, remoteMode ? '扩展缺 manifest.json' : '分发包缺 manifest.json'),
+);
 const needHost = `${baseObj.origin}/*`;
 if (!Array.isArray(manifest.host_permissions) || !manifest.host_permissions.includes(needHost)) {
   die(
-    `分发包 manifest.host_permissions 缺 ${needHost}（缺则 SW 的 GET 直接被浏览器拦掉）。` +
+    `manifest.host_permissions 缺 ${needHost}（缺则 SW 的 GET 直接被浏览器拦掉）。` +
       ' 正常由 esbuild 构建时自动追加，若仍缺失请检查 manifest 里 host_permissions 数组的书写形态。',
   );
 }
 if (manifest.version !== version) {
   die(
-    `分发包 manifest.version=${manifest.version} 与版本真相源 ${version} 不一致（壳与远程体必须同批）。`,
+    `manifest.version=${manifest.version} 与版本真相源 ${version} 不一致（壳的版本号在出壳时冻结进 manifest）。`,
   );
 }
 
-// ---- 6. 生成/合并清单 ----
-const latestPath = `${ossDir}/latest.json`;
-/** @type {ReturnType<typeof parseLatest>|undefined} 既往清单（首次发布或文件损坏归 null）；min/shellMin 属人工吊销旋钮，绝不自动上抬 */
-let prev;
-try {
-  prev = parseLatest(await readFile(latestPath, 'utf8'));
-} catch {
-  prev = null;
-}
-const notes = String(argVal('notes') || '');
-const min = String(argVal('min') ?? (prev ? prev.min : '')).trim();
-const shellMin = String(argVal('shell-min') ?? (prev ? prev.shellMin : '')).trim();
-// 同号不同摘要：正式通道是误操作（客户端按版本号高低决定要不要重下，已拿到该号的机器不会再拉）；
-// 快照通道则正是设计本意——靠摘要而非版本号推更新，新版名字不撞、客户端 pickBundle 也会按摘要放行。
-if (
-  channel === 'release' &&
-  prev &&
-  prev.latest === version &&
-  prev.sha256 &&
-  prev.sha256 !== sha256
-) {
-  console.warn(
-    `[publish-oss] 注意：清单里 v${version} 已有一份摘要不同的正文。客户端按版本高低决定要不要重下，` +
-      `已拿到 v${version} 的机器不会再拉这一份——同版本号重发请升版本（patch++）。`,
+/** @type {string} 本批的发布身份串（与客户端 identityOf 同口径：正式=版本号，快照=版本号@摘要前 8 位） */
+let identity;
+/** @type {string[]} 上传清单行（数据文件在前、清单最后） */
+const uploads = [];
+
+if (remoteMode) {
+  // ---- 6. 生成/合并远程体清单 latest.json ----
+  const latestPath = `${ossDir}/latest.json`;
+  /** @type {ReturnType<typeof parseLatest>|undefined} 既往清单（首次发布或文件损坏归 null）；min/shellMin 属人工吊销旋钮，绝不自动上抬 */
+  let prev;
+  try {
+    prev = parseLatest(await readFile(latestPath, 'utf8'));
+  } catch {
+    prev = null;
+  }
+  const notes = String(argVal('notes') || '');
+  const min = String(argVal('min') ?? (prev ? prev.min : '')).trim();
+  const shellMin = String(argVal('shell-min') ?? (prev ? prev.shellMin : '')).trim();
+  // 同号不同摘要：正式通道是误操作（客户端按版本号高低决定要不要重下，已拿到该号的机器不会再拉）；
+  // 快照通道则正是设计本意——靠摘要而非版本号推更新，新版名字不撞、客户端 pickBundle 也会按摘要放行。
+  if (
+    channel === 'release' &&
+    prev &&
+    prev.latest === version &&
+    prev.sha256 &&
+    prev.sha256 !== sha256
+  ) {
+    console.warn(
+      `[publish-oss] 注意：清单里 v${version} 已有一份摘要不同的正文。客户端按版本高低决定要不要重下，` +
+        `已拿到 v${version} 的机器不会再拉这一份——同版本号重发请升版本（patch++）。`,
+    );
+  }
+
+  /** @type {object} 待上传的清单：由客户端同一模块的 makeLatest 生成，字段名不可能与 parseLatest 走岔 */
+  const manifestJson = makeLatest({
+    latest: version,
+    min: min,
+    shellMin: shellMin,
+    file: file,
+    sha256: sha256,
+    hmac: hmac,
+    sig: sig,
+    sigAlg: UPDATE_SIG_ALG,
+    size: size,
+    notes: notes,
+    prev: prev,
+    added: [{ ver: version, file: file, notes: notes, sha256: sha256, hmac: hmac, sig: sig }],
+    publishedAt: new Date().toISOString(),
+  });
+
+  // ---- 7. 落待上传件（旧版本正文留在目录里不删，供 versions[] 回滚索引）----
+  if (dryRun) {
+    console.log(
+      `[publish-oss] 干跑结束：待上传件未落盘；只重建了 extension/dist/remote.js，壳目录未动。`,
+    );
+  } else {
+    await mkdir(ossDir, { recursive: true });
+    await writeFile(`${ossDir}/${file}`, remoteText);
+    await writeFile(latestPath, JSON.stringify(manifestJson, null, 2) + '\n');
+  }
+
+  identity = channel === 'release' ? version : `${version}@${shaTag(sha256)}`;
+  uploads.push(
+    `  1) ${rel(ossDir)}/${file}  →  ${base}${file}`,
+    '     Cache-Control: public, max-age=31536000, immutable',
+    `  2) ${rel(ossDir)}/latest.json  →  ${base}latest.json`,
+    '     Cache-Control: no-cache   ← 必设，否则新版被缓存挡住，最长要等一轮 alarms 才看得见',
   );
-}
-
-/** @type {object} 待上传的清单：由客户端同一模块的 makeLatest 生成，字段名不可能与 parseLatest 走岔 */
-const manifestJson = makeLatest({
-  latest: version,
-  min: min,
-  shellMin: shellMin,
-  file: file,
-  sha256: sha256,
-  hmac: hmac,
-  sig: sig,
-  sigAlg: UPDATE_SIG_ALG,
-  size: size,
-  notes: notes,
-  prev: prev,
-  added: [{ ver: version, file: file, notes: notes, sha256: sha256, hmac: hmac, sig: sig }],
-  publishedAt: new Date().toISOString(),
-});
-
-// ---- 6b. 壳安装包与提醒清单（--shell）：同批发壳才产出，日常发远程体一个字不碰 ----
-/** @type {string} 壳安装包文件名（本次发布没有壳件时为空串） */
-let shellZipName = '';
-/** @type {ReturnType<typeof makeShell>|null} 壳清单（null = 本批不发壳） */
-let shellJson = null;
-if (withShell) {
+} else {
+  // ---- 6b. 壳安装包与壳更新清单 shell.json（免密钥；不碰 latest.json / 远程体正文）----
   // 壳内容身份（快照通道的发布身份靠它）：package-release 已按包内容摘要写进 dist/shell-id.json，这里与清单共用同一份
   let shellId = '';
   try {
@@ -454,7 +526,7 @@ if (withShell) {
   if (!shellId) die(`分发包缺 dist/shell-id.json（package-release 未写壳身份）：${pkgDir}`);
   // 壳安装包文件名：正式通道只含版本号（一号一份，重发即误操作）；快照通道带内容摘要前 8 位，
   // 与远程体正文同一纪律——同号换包落在不同对象名上，immutable 缓存不被违背，客户端也靠它认出「同号换包」。
-  shellZipName =
+  const shellZipName =
     channel === 'release'
       ? `pocketcc-extension-${version}.zip`
       : `pocketcc-extension-${version}-${shaTag(shellId)}.zip`;
@@ -488,85 +560,70 @@ if (withShell) {
         '正式通道客户端只按版本号高低提醒，同号重发壳不会触发任何提示——发壳请抬版本号（Z++）。',
     );
   }
-  shellJson = makeShell({
+  const notes = String(argVal('shell-notes') ?? argVal('notes') ?? '');
+  const shellJson = makeShell({
     latest: version,
     id: shellId,
     file: shellZipName,
     sha256: zipSha,
     size: zipSize,
-    notes: String(argVal('shell-notes') ?? notes),
+    notes: notes,
     publishedAt: new Date().toISOString(),
   });
   console.log(
     `[publish-oss] 壳安装包：${shellZipName}（${(zipSize / 1024 / 1024).toFixed(2)} MiB，id=${shaTag(shellId)}，zip sha256=${zipSha.slice(0, 12)}…）`,
   );
   if (dryRun) await rm(zipRoot, { recursive: true, force: true });
-}
 
-// ---- 7. 落待上传件（旧版本正文留在目录里不删，供 versions[] 回滚索引）----
-if (dryRun) {
-  console.log(
-    `[publish-oss] 干跑结束：待上传件未落盘；分发壳只构建到 ${rel(pkgDir)}/，${rel(pkgReal)}/ 未动。`,
-  );
-} else {
-  await mkdir(ossDir, { recursive: true });
-  await writeFile(`${ossDir}/${file}`, text);
-  // zip 已由 6b 直接写进 ossDir；两个清单最后落盘（与上传顺序同纪律）
-  if (shellJson) await writeFile(`${ossDir}/shell.json`, JSON.stringify(shellJson, null, 2) + '\n');
-  await writeFile(latestPath, JSON.stringify(manifestJson, null, 2) + '\n');
-}
+  // ---- 7. 落待上传件（zip 已由 6b 直接写进 ossDir；shell.json 最后落盘，与上传顺序同纪律）----
+  if (dryRun) {
+    console.log(
+      `[publish-oss] 干跑结束：待上传件未落盘；分发壳只构建到 ${rel(pkgDir)}/，${rel(pkgReal)}/ 未动。`,
+    );
+  } else {
+    await mkdir(ossDir, { recursive: true });
+    await writeFile(`${ossDir}/shell.json`, JSON.stringify(shellJson, null, 2) + '\n');
+  }
 
-/** @type {string} 本批的发布身份串（与客户端 identityOf 同口径：正式=版本号，快照=版本号@摘要前 8 位） */
-const identity = channel === 'release' ? version : `${version}@${shaTag(sha256)}`;
-
-// ---- 8. 打印上传清单与顺序（顺序反了会让客户端指向一个还不存在的文件）----
-/** @type {string[]} 上传行（数据文件在前，清单最后；正文与 zip 走 immutable，两个清单 no-cache） */
-const uploads = [
-  `  1) ${rel(ossDir)}/${file}  →  ${base}${file}`,
-  '     Cache-Control: public, max-age=31536000, immutable',
-];
-if (shellJson) {
+  identity = channel === 'release' ? version : `${version}@${shaTag(shellId)}`;
   uploads.push(
-    `  2) ${rel(ossDir)}/${shellZipName}  →  ${base}${shellZipName}`,
+    `  1) ${rel(ossDir)}/${shellZipName}  →  ${base}${shellZipName}`,
     '     Cache-Control: public, max-age=31536000, immutable',
-  );
-}
-// 清单序号随壳件有无推移：永远是最末尾的一到两个
-const listIdx = shellJson ? 3 : 2;
-uploads.push(
-  `  ${listIdx}) ${rel(ossDir)}/latest.json  →  ${base}latest.json`,
-  '     Cache-Control: no-cache   ← 必设，否则新版被缓存挡住，最长要等一轮 alarms 才看得见',
-);
-if (shellJson) {
-  uploads.push(
-    `  ${listIdx + 1}) ${rel(ossDir)}/shell.json  →  ${base}shell.json`,
+    `  2) ${rel(ossDir)}/shell.json  →  ${base}shell.json`,
     '     Cache-Control: no-cache',
   );
 }
+
+// ---- 8. 打印上传清单与顺序（顺序反了会让客户端指向一个还不存在的文件）----
 console.log(
   [
     '',
-    `[publish-oss] v${version}（通道 ${channel}）待上传件已就绪${dryRun ? '（干跑，未落盘）' : ''}：`,
+    `[publish-oss] v${version}（通道 ${channel} · ${remoteMode ? '远程体' : '壳'}）待上传件已就绪${dryRun ? '（干跑，未落盘）' : ''}：`,
     ...uploads,
     '',
     '  先传数据文件并确认能 GET 到，再传清单。',
     `  发布身份：v${identity}` +
       (channel === 'release'
         ? ''
-        : '（版本号不动、靠摘要推更新；页脚/面板/正文文件名都是这一段，报障时念得出是哪一份）'),
-    `  正文 sha256=${sha256.slice(0, 12)}… hmac=${hmac.slice(0, 12)}…（仅旧壳） size=${size}B`,
-    `  签名 sig=${sig.slice(0, 16)}… sigAlg=${UPDATE_SIG_ALG} 公钥指纹=${createHash('sha256').update(UPDATE_PUBKEY_SPKI).digest('hex').slice(0, 16)}`,
-    `  清单 min=${min || '(不限)'} shellMin=${shellMin || '(不限)'} versions=[${manifestJson.versions.map((v) => v.ver).join(', ')}]`,
-    ...(shellJson
+        : '（版本号不动、靠摘要推更新；页脚/面板/清单标签都是这一段，报障时念得出是哪一份）'),
+    ...(remoteMode
       ? [
-          `  壳提醒 shell.json：latest=${version}${channel === 'release' ? '' : `@${shaTag(shellJson.id)}`} file=${shellZipName}（装了旧壳的机器拉到此清单才看得到提示；旧壳不拉）`,
+          `  正文 sha256=${sha256.slice(0, 12)}… hmac=${hmac.slice(0, 12)}…（仅旧壳） size=${size}B`,
+          `  签名 sig=${sig.slice(0, 16)}… sigAlg=${UPDATE_SIG_ALG} 公钥指纹=${createHash('sha256').update(UPDATE_PUBKEY_SPKI).digest('hex').slice(0, 16)}`,
         ]
-      : []),
+      : [
+          `  壳号 v${version} 在出壳时冻结进 manifest，与远程体号各走各的线（发壳不要求同批发远程体）。`,
+        ]),
     '',
     `  本批基址：${base}`,
+    remoteMode
+      ? '  朋友侧无需任何动作（刷新页面即在下一次启动时生效）。本批只发远程体，未构建/未触碰壳目录与壳安装包。'
+      : `  壳更新提醒走 shell.json（客户端每 12h 最多拉一次）；日常只发远程体请用 pack:extension:remote。`,
     channel === 'release'
-      ? `  朋友侧无需任何动作（刷新页面即在下一次启动时生效）。只有壳改了才需重发 ${rel(pkgReal)}/。`
+      ? ''
       : `  本批只影响装了 ${channel} 通道壳的机器（扩展 ID 与正式版不同）；` +
         `正式通道用户读的是另一个基址，看不到 ${base}，不受影响。`,
-  ].join('\n'),
+  ]
+    .filter((line) => line !== '')
+    .join('\n'),
 );

@@ -15,8 +15,8 @@ import { configs } from './registry.js';
 import { worldSignals } from './acl/world.js';
 import { worldState } from './world/state.js';
 
-/** @type {ReturnType<createLog>} 模块日志器（tag=NET，与网络层共用一个面） */
-const logNet = createLog('NET');
+/** @type {ReturnType<createLog>} 模块日志器（tag=RECONNECT，供运行日志翻译自动重连） */
+const logReconnect = createLog('RECONNECT');
 
 /** @type {number} 秘境场景内的重连等待（毫秒）：秘境是限时玩法，沿用主城 300s 等待会把整场打没 */
 const REALM_RELOAD_DELAY_MS = 20 * 1000;
@@ -69,7 +69,7 @@ let healthy = false;
 function setHealthy(reason) {
   if (healthy) return;
   healthy = true;
-  logNet.info('session healthy: %s', reason);
+  logReconnect.info('session healthy: %s', reason);
   bus.emit(EVT.SESSION_HEALTHY, { reason: reason });
 }
 
@@ -80,7 +80,7 @@ function setHealthy(reason) {
 function setUnhealthy(reason) {
   if (!healthy) return;
   healthy = false;
-  logNet.warn('session unhealthy: %s', reason);
+  logReconnect.warn('session unhealthy: %s', reason);
   bus.emit(EVT.SESSION_UNHEALTHY, { reason: reason });
 }
 
@@ -159,7 +159,7 @@ function scheduleReload(reason) {
   if (!allowReload()) {
     if (!reloadLimitLogged) {
       reloadLimitLogged = true;
-      logNet.info(
+      logReconnect.info(
         'reload limit reached within window, auto-reconnect halted, manual action required',
       );
     }
@@ -168,10 +168,10 @@ function scheduleReload(reason) {
   reloadLimitLogged = false;
   // 秘境限时玩法不走用户给主城配的长等待：卡死 20s 内就刷新，避免整场被 300s 等待拖没。
   const delay = inRealm() ? REALM_RELOAD_DELAY_MS : rc.intervalSec * 1000;
-  logNet.info(`stuck detected: ${reason}, reloading in ${(delay / 1000).toFixed(0)}s`);
+  logReconnect.info(`stuck detected: ${reason}, reloading in ${(delay / 1000).toFixed(0)}s`);
   reloadTimer = setTimeout(() => {
     pushReloadLog();
-    logNet.info(`auto-reconnect: reloading page (${reason})`);
+    logReconnect.info(`auto-reconnect: reloading page (${reason})`);
     window.location.reload();
   }, delay);
 }
@@ -340,7 +340,7 @@ export function installLaunchWatchdog() {
     if (loginConfirmed) return;
     const inBoot = worldSignals.sceneSemantic() === 'boot';
     bootSince = inBoot ? Date.now() : 0;
-    if (inBoot) logNet.debug('launch watchdog: entered boot scene %s', name);
+    if (inBoot) logReconnect.debug('launch watchdog: entered boot scene %s', name);
   });
   // 兜底自检：安装时可能已身处 boot 且错过初次 scene.change（scene-watcher 早于本 hook 广播过）
   if (worldSignals.sceneSemantic() === 'boot') bootSince = bootSince || Date.now();
@@ -358,7 +358,9 @@ export function installLaunchWatchdog() {
       return;
     }
     if (Date.now() - bootSince < LAUNCH_GRACE_MS) return;
-    logNet.info('launch watchdog: pre-login maintenance stall in boot scene, reloading to retry');
+    logReconnect.info(
+      'launch watchdog: pre-login maintenance stall in boot scene, reloading to retry',
+    );
     bootSince = Date.now(); // 复位计时（刷新后本上下文即销毁，此行仅防御同页重复刷新）
     window.location.reload();
   }, WATCHDOG_POLL_MS);
@@ -375,7 +377,7 @@ export function watchLoginSuccess() {
   const FWSMvc = game.get('FWSMvc');
   const conn = new FWSMvc.FMessageConnectionAbstract();
   conn.onFMessage_LOGIN_SUCCESS = () => {
-    logNet.info('LOGIN_SUCCESS captured');
+    logReconnect.info('LOGIN_SUCCESS captured');
     clearLoginModeFlag(); // 扫码标签首次登录成功：下次刷新恢复免密回放
     syncCredentialToken(); // 本次 serverlist 新签发的 token 回写账号库，避免库里长期停在旧 token
     resetReloadLog(); // 会话恢复健康，清零重连计数

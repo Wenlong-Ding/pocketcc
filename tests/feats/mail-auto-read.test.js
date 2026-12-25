@@ -267,3 +267,62 @@ test('⑥ spec 契约：id/label/storageKey/defaults/软依赖符号/pabExempt/o
   setup(mm);
   assert.equal(spec.fields[0].get(), '未读 16', '7 组 unread 之和');
 });
+
+test('⑦ groupTitles：纯读缓存，优先未读标题按时间倒序、无未读退回全组，缓存为空回 []', () => {
+  const init = emptyGroups();
+  init[6] = { unread: 2, unreward: 0, total: 3 };
+  const { mm } = makeManager(init);
+  mm.getGroupMails = (g) =>
+    g === 6
+      ? [
+          { mailId: '1', title: '已读旧邮件', status: 1, sendTime: 100 },
+          { mailId: '2', title: '领取夺宝成功道具', status: 0, sendTime: 300 },
+          { mailId: '3', title: '遗迹区域刷新', status: 0, sendTime: 200 },
+        ]
+      : [];
+  setup(mm);
+  assert.deepEqual(
+    mailBridge.groupTitles(6, 5),
+    ['领取夺宝成功道具', '遗迹区域刷新'],
+    '只取未读且按 sendTime 倒序',
+  );
+
+  // 无未读（例如只为补领奖励）：退回全组按 sendTime 倒序，受 limit 截断
+  mm.getGroupMails = () => [
+    { mailId: '1', title: '旧标题', status: 1, sendTime: 100 },
+    { mailId: '2', title: '新标题', status: 1, sendTime: 300 },
+  ];
+  assert.deepEqual(mailBridge.groupTitles(2, 1), ['新标题']);
+  assert.deepEqual(
+    mailBridge.groupTitles(2, 1, true),
+    [],
+    'unreadOnly 下缓存无未读邮件不拿已读凑数',
+  );
+
+  // 标题清洗：剔除换行与字段分隔符，超长截断
+  mm.getGroupMails = () => [
+    { mailId: '1', title: '  很长的标题;带分隔|符\n换行  ', status: 0, sendTime: 1 },
+  ];
+  const t = mailBridge.groupTitles(2, 5)[0];
+  assert.ok(t && !/[;|\n]/.test(t), '标题不含分隔符/换行');
+
+  // 缓存为空 / manager 缺失回空数组
+  mm.getGroupMails = () => [];
+  assert.deepEqual(mailBridge.groupTitles(2, 5), []);
+  setup(null);
+  assert.deepEqual(mailBridge.groupTitles(2, 5), []);
+
+  // 缺 getGroupMails 方法时退回 getMailGroupList() 条目里的 mails
+  const { mm: mm2 } = makeManager(init);
+  mm2.getMailGroupList = () => [
+    {
+      showType: 6,
+      unreadCount: 1,
+      unRewardCount: 0,
+      serverAllMallCount: 1,
+      mails: [{ title: '掉落奖励', status: 0, sendTime: 9 }],
+    },
+  ];
+  setup(mm2);
+  assert.deepEqual(mailBridge.groupTitles(6, 5), ['掉落奖励']);
+});

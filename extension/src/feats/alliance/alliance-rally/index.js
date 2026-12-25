@@ -4,7 +4,7 @@
  * 事件驱动，无轮询：服务器推 12003（PUSH_ALLIANCE_Assembly_Created）
  *   → 按 itemId 在「集结目标目录」里查行（战锤 44 / 惧星 9100 / 难民营 12 / 雷达集结怪 94·95 / …）
  *   → 启用 + 有余位 + 家族闸门过 + 全局行军未满 → 延迟后按该目标的出兵方式发 1204 加入
- *     （缺省单兵跟随：最低级可派兵 ×1；配置了战斗编队 N 则整队参战，编队不可用则跳过本次、计数不加）。
+ *     （缺省单兵跟随：最低级可派兵 ×1；配置了战斗预设 N 则整队参战，战斗预设不可用则跳过本次、计数不加）。
  *
  * 目标清单来源（表驱动 + 自学习，不再手写；面板行集与 cfg.targets 都由 catalog() 给出）：
  *   ① 表反查 buildTableRows()：auto_hunt ⨝ MONSTER_GROUP，入选口径逐项对齐游戏 MonthCardController.getAutoHuntMonsterList ——
@@ -60,6 +60,7 @@
  */
 import { todayStr, rejectText } from '../../../core/util.js';
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { game } from '../../../core/game.js';
 import { gameConf, gameData, l10n } from '../../../core/game-api.js';
 import { reactor } from '../../../core/reactor.js';
@@ -68,11 +69,15 @@ import { bus, EVT } from '../../../core/bus.js';
 import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { createSnapshotPool } from '../../../core/snapshot-pool.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import { CMD_PUSH_ASSEMBLY_CREATED, CMD_ASSEMBLY_JOIN } from './constants.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=ALLIANCE_RALLY） */
 const log = createLog('ALLIANCE_RALLY');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('allianceRally');
 
 /** @type {number} MarchType.ALLIANCE_RALLY_BATTLE，集结主行军类型（普通集结） */
 const MARCH_TYPE_RALLY = 8;
@@ -93,11 +98,11 @@ const JOINABLE_MARCH_TYPES = { [MARCH_TYPE_RALLY]: 8005, [MARCH_TYPE_SUPER_RALLY
 /** @type {number} MarchState.INIT：还在召集态才能加（游戏 joinAssemlby 的第一道闸） */
 const MARCH_STATE_INIT = 0;
 
-/** @type {number} 战斗预设编队数上限（PresetMarchController 默认 8 队） */
+/** @type {number} 战斗预设数上限（PresetMarchController 默认 8） */
 const PRESET_MAX = 8;
 
 /**
- * 出兵方式归一：0=单兵（缺省），1~8=战斗编队；非法值回落 0。
+ * 出兵方式归一：0=单兵（缺省），1~8=战斗预设；非法值回落 0。
  * @param {*} v 面板/存档值
  * @returns {number}
  */
@@ -107,13 +112,11 @@ function clampPreset(v) {
 }
 
 /**
- * 面板「编队」下拉选项：单兵 + 编队1~8（每目标独立选择）。
+ * 面板「战斗预设」下拉选项：单兵 + 战斗1~8（每目标独立选择）。
  * @returns {Array<{value:number,label:string}>}
  */
 function presetOptions() {
-  var out = [{ value: 0, label: '单兵' }];
-  for (var i = 1; i <= PRESET_MAX; i++) out.push({ value: i, label: '编队' + i });
-  return out;
+  return battlePresetOptions('单兵');
 }
 
 // ── WorldMapEntityType（游戏 WorldMapCommon 枚举的实证值）：家族闸门的判据身份 ────────────
@@ -810,7 +813,7 @@ const pool = createSnapshotPool({
     return ctxRef;
   },
   onWake: function (key, payload) {
-    return joinFlow(payload.key, key, payload.expireTime).catch(function (err) {
+    return joinFlow(payload.key, key, payload.expireTime, payload.label).catch(function (err) {
       log.warn('join flow threw!', err);
     });
   },
@@ -1013,26 +1016,16 @@ function onAssemblyCreated(ev) {
     return;
   }
 
-  // 每日参与上限闸门（dailyLimit=0 意味无限）
+  // 每日参与上限闸门（dailyLimit=0 意味无限）：每目标每天只播一行，延迟复查撞限共用同一闸门
   if (isDailyLimitReached(target.key)) {
-    // 已达上限是预期的空闲态：每目标每天只在首次命中时播报一行（生命周期），之后 push 静默返回，不刷日志
-    var announceKey = dailyState.date + '|' + target.key;
-    if (!limitAnnounced.has(announceKey)) {
-      limitAnnounced.add(announceKey);
-      log.info(
-        'daily limit reached, going idle today. target=%s;count=%d/%d (further skips muted)',
-        target.label,
-        dailyState.counts[target.key] | 0,
-        tcfg.dailyLimit,
-      );
-    }
+    announceDailyLimit(target.key, target.label);
     return;
   }
 
   // 入池即去重（同 teamId 在池期间重复 push 拒入不续命）；wake.at=joinDelayMs 错峰，TTL=expireTime
   var accepted = pool.offer(
     teamId,
-    { key: target.key, expireTime: d.expireTime },
+    { key: target.key, label: target.label, expireTime: d.expireTime },
     {
       wakeAt: Date.now() + Math.max(0, tcfg.joinDelayMs | 0),
       expireAt: d.expireTime > 0 ? d.expireTime * 1000 : 0,
@@ -1116,6 +1109,29 @@ function isDailyLimitReached(key) {
 }
 
 /**
+ * 播报「某目标今日已达上限」：每目标每天只播一行（push 撞限与延迟复查撞限共用同一闸门，
+ * 避免「已达上限」随每次集结推送/在途队伍唤醒反复刷日志区）。
+ * @param {string} key 目标 key
+ * @param {string} [label] 目标标签（缺省回 key）
+ */
+function announceDailyLimit(key, label) {
+  rollDateIfNeeded();
+  var announceKey = dailyState.date + '|' + key;
+  if (limitAnnounced.has(announceKey)) return;
+  limitAnnounced.add(announceKey);
+  var tcfg = cfg.targets[key];
+  var limit = (tcfg && tcfg.dailyLimit) | 0;
+  var count = dailyState.counts[key] | 0;
+  log.info(
+    'daily limit reached, going idle today. target=%s;count=%d/%d (further skips muted)',
+    label || key,
+    count,
+    limit,
+  );
+  behavior.notice('「' + (label || key) + '」集结已达今日上限（' + count + '/' + limit + '）');
+}
+
+/**
  * 当前面板展示的“今日已参与”纯计数：只返数字本体（无 / 上限后缀），与自动打野 huntlist「已打」格同口径，
  * 保持一列窄格内容不撑宽（上限信息已可由同一行的「每日上限」 input 直接看到）。
  * 纯展示函数：不再调 rollDateIfNeeded——首次渲染（mountUI→get）早于异步读盘完成，
@@ -1186,41 +1202,49 @@ function releaseSaveLatch(seq) {
 }
 
 /**
- * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 按目标出兵方式组兵（单兵 / 战斗编队）→ 发 1204。永不 reject。
+ * 单次加入流程（快照池 onWake 回调）：过期复查 → 行军复查 → 按目标出兵方式组兵（单兵 / 战斗预设）→ 发 1204。永不 reject。
  * 去重/到期剔除/一次性出池已由快照池兜住；这里的 expireTime 复查留作双保险（时钟漂移边界）。
  * @param {string} key 目标 key
  * @param {string} teamId 集结队伍 id
  * @param {number} expireTime 集结过期时间戳（秒）
+ * @param {string} [label] 目标标签（日志展示用）
  * @returns {Promise<void>}
  */
-async function joinFlow(key, teamId, expireTime) {
+async function joinFlow(key, teamId, expireTime, label) {
   if (!aliveFn()) return;
+  var targetName = label || key;
 
   // 过期检查：集结已开始（expireTime 已过）则放弃
   if (expireTime && Date.now() / 1000 > expireTime) {
-    log.info('rally expired, abandon. target=%s;teamId=%s', key, teamId);
+    log.info('rally expired, abandon. target=%s;teamId=%s', targetName, teamId);
     return;
   }
 
   // 行军闸门复查
   if (!march.canMarch()) {
-    log.info('no march slot (recheck), abandon. target=%s;teamId=%s', key, teamId);
+    log.info('no march slot (recheck), abandon. target=%s;teamId=%s', targetName, teamId);
     return;
   }
 
   var preset = (cfg.targets[key] && cfg.targets[key].preset) | 0;
+  var dailyLimit = (cfg.targets[key] && cfg.targets[key].dailyLimit) | 0;
   var marchData;
   if (preset > 0) {
-    // 战斗编队整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
+    // 战斗预设整队参战：排除在途、容量按重算器校准；不可用（无兵 / 英雄全外派）跳过本次，不回退单兵
     marchData = new Battle().plan().preset(preset).adjust().build();
     if (!marchData.armyListNew.length) {
-      log.info('preset has no army, abandon. target=%s;teamId=%s;preset=%d', key, teamId, preset);
+      log.info(
+        'preset has no army, abandon. target=%s;teamId=%s;preset=%d',
+        targetName,
+        teamId,
+        preset,
+      );
       return;
     }
     if (marchData.presetHasHeroes && !marchData.heroList.length) {
       log.info(
         'preset heroes all out, abandon. target=%s;teamId=%s;preset=%d',
-        key,
+        targetName,
         teamId,
         preset,
       );
@@ -1229,14 +1253,14 @@ async function joinFlow(key, teamId, expireTime) {
   } else {
     marchData = new Battle().plan().minimal().build();
     if (!marchData.armyListNew.length) {
-      log.info('no army available, abandon. target=%s;teamId=%s', key, teamId);
+      log.info('no army available, abandon. target=%s;teamId=%s', targetName, teamId);
       return;
     }
   }
 
   // 发送前复查每日上限（延迟期间可能上一刚刚发成一条，同目标计数会变）
   if (isDailyLimitReached(key)) {
-    log.info('daily limit reached (recheck), abandon. target=%s;teamId=%s', key, teamId);
+    announceDailyLimit(key, label);
     return;
   }
 
@@ -1244,22 +1268,35 @@ async function joinFlow(key, teamId, expireTime) {
   if (ret.ok) {
     bumpDailyCount(key);
     log.info(
-      'join ok. target=%s;teamId=%s;preset=%d;armyId=%d;today=%d',
-      key,
+      'join ok. target=%s;teamId=%s;preset=%d;armyId=%d;today=%d;limit=%d',
+      targetName,
       teamId,
       preset,
       marchData.armyListNew[0].armyId,
       dailyState.counts[key] | 0,
+      dailyLimit,
+    );
+    behavior.ok(
+      '已加入「' +
+        targetName +
+        '」集结（今日 ' +
+        (dailyState.counts[key] | 0) +
+        '/' +
+        (dailyLimit > 0 ? dailyLimit : '不限') +
+        '）',
     );
   } else {
     // 加入被拒（目标已满/已过期/不可加入等 code=3）属预期业务态，非错误：降为 info（真实网络失败另由 sendJoin 的 join send error warn 兜底）
     log.info(
-      'join rejected. target=%s;teamId=%s;code=%d;data=%s',
-      key,
+      'join rejected. target=%s;teamId=%s;code=%d;data=%s;today=%d;limit=%d',
+      targetName,
       teamId,
       ret.code,
       rejectText(ret) || '-',
+      dailyState.counts[key] | 0,
+      dailyLimit,
     );
+    behavior.fail('加入「' + targetName + '」集结失败');
   }
 }
 
@@ -1356,7 +1393,7 @@ function buildRallyRows() {
         key: r.key + 'Preset',
         options: presetOptions(),
         title:
-          '出兵方式：单兵=最低级可派兵×1（缺省）；编队1~8=战斗预设整队参战，无兵/英雄未归时跳过本次集结',
+          '出兵方式：单兵=最低级可派兵×1（缺省）；战斗1~8=按对应战斗预设整队参战，无兵/英雄未归时跳过本次集结',
       },
       delay: { key: r.key + 'DelaySec', min: 0, step: 1 },
       limit: {
@@ -1433,15 +1470,15 @@ reactor.register({
   },
   fields: [
     {
-      // 联盟集结目标紧凑表：一行六列（目标名 · 编队下拉 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
+      // 联盟集结目标紧凑表：一行六列（目标名 · 战斗预设下拉 · 延迟入队(秒)输入 · 每日上限输入 · 今日已打文本 · 启用 checkbox）。
       // 行集不再写死：rows 是 getter，每次渲染实时取 catalogRows()（表反查 + 12003 自学习），于是赛季新增/下线集结目标自动增减行。
       //   行子格元数据（min/step/zeroUnlimited）挂在 delay/limit 上，wire.js 数字委托按 rows 下探；
-      //   preset 下拉的选项由 buildRallyRows 给出（单兵 + 编队1~8），值写回扁平键 r.key+'Preset'；
+      //   preset 下拉的选项由 buildRallyRows 给出（单兵 + 战斗1~8），值写回扁平键 r.key+'Preset'；
       //   count 只读格的 data-fkey 接 r.count.get，refreshTexts 同路径下探。
       //   控件身份钉在每格的 key（而非行下标）上，所以目录重排/增删不会把已存值写到别的怪行上。
       type: 'rallygrid',
       key: 'rallyGrid',
-      cols: ['', '编队', '延迟', '上限', '今日', ''],
+      cols: ['', '战斗预设', '延迟', '上限', '今日', ''],
       get rows() {
         return buildRallyRows();
       },

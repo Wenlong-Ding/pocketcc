@@ -1493,55 +1493,117 @@ function buildDefaults() {
 }
 
 /**
- * 面板 fields：状态 text 置顶（多行内联，每腿一行）+ 三腿开关行 + 巨熊宝藏物品（itemlist 动态池）。
- *   状态读起来是「阶段 X / 礼盒 x/10 / 巨熊宝藏 y/上限[（过滤 n 物）] / 奖励宝箱 本场 z · 已领 d/limit」。
+ * 当前阶段结束秒戳：GATHER→beginTime / FEED→endTime / SHOW(3)→displayEndTime；未知阶段 0。
+ * @param {object|null} phase currentPhase()
+ * @returns {number}
+ */
+function phaseEndSec(phase) {
+  if (!phase) return 0;
+  if (phase.state === PHASE_GATHER) return Number(phase.beginTime) || 0;
+  if (phase.state === PHASE_FEED) return Number(phase.endTime) || 0;
+  if (phase.state === 3) return Number(phase.displayEndTime) || 0;
+  return 0;
+}
+
+/**
+ * 状态区「盛宴阶段」：阶段名 + 当前阶段剩余（服务器钟，mm:ss）。
+ * @returns {string}
+ */
+function phaseStatusText() {
+  if (!gameData.cq26IsOpen()) return '—';
+  var phase = currentPhase();
+  if (!phase) return '阶段未知';
+  var txt = PHASE_LABELS[phase.state] || '阶段' + phase.state;
+  var endSec = phaseEndSec(phase);
+  var nowSec = gameData.serverTime() | 0;
+  if (endSec > 0 && nowSec > 0) {
+    var left = endSec - nowSec;
+    if (left > 0) {
+      var m = Math.floor(left / 60);
+      var s = left % 60;
+      txt += ' · 剩余 ' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    }
+  }
+  return txt;
+}
+
+/**
+ * 状态区「今日礼盒」：已领礼盒数 / 礼盒点位总数。
+ * @returns {string}
+ */
+function giftStatusText() {
+  if (!gameData.cq26IsOpen()) return '—';
+  return mergeClaimed(claimedAuth, claimedOpt).size + '/' + GIFT_COUNT;
+}
+
+/**
+ * 状态区「今日巨熊宝藏」：已领 / 上限（快照未达 / 上限不可读显 '?'，不冒充 0）+ 可选过滤数。
+ * @returns {string}
+ */
+function secretStatusText() {
+  if (!gameData.cq26IsOpen()) return '—';
+  var pl = currentPlayer();
+  var cap = Number(gameConf.dataConfig(CFG_SECRET_CAP)) || 0;
+  var wl = MCFG.secretItems || [];
+  return (
+    (pl ? pl.secretGiftCount : '?') +
+    '/' +
+    (cap > 0 ? cap : '?') +
+    (wl.length > 0 ? '（过滤 ' + wl.length + ' 物）' : '')
+  );
+}
+
+/**
+ * 状态区「今日奖励宝箱」：本场开箱数 + 已知共享额度时的已领/日上限；
+ *   额度与「遗失之箱」共享（22072 权威）：已领 = 日上限 − 剩余（夹 [0,上限]），快照未达不拿 0 冒充已领。
+ * @returns {string}
+ */
+function chestStatusText() {
+  if (!gameData.cq26IsOpen()) return '—';
+  var wi = gameData.cq26WlInfo();
+  var txt = '本场 ' + chestOpenedCount;
+  var limit = wi ? Number(wi.chestDailyLimit) || 0 : 0;
+  var remain = wi && wi.remainChestNum != null ? Number(wi.remainChestNum) : NaN;
+  if (limit > 0 && Number.isFinite(remain)) {
+    var done = Math.max(0, Math.min(limit, limit - remain));
+    txt += ' · 已领 ' + done + '/' + limit;
+  }
+  return txt;
+}
+
+/**
+ * 面板 fields：状态区四行（盛宴阶段 / 今日礼盒 / 今日巨熊宝藏 / 今日奖励宝箱）+ 三腿开关行 + 巨熊宝藏物品（itemlist 动态池）。
  * @returns {object[]}
  */
 function buildFields() {
   return [
     {
-      key: '_feastInfo',
+      key: '_feastPhase',
       type: 'text',
-      label: '状态',
-      multiline: true,
-      inline: true,
-      get: function () {
-        if (!gameData.cq26IsOpen()) return '—';
-        var phase = currentPhase();
-        var ph = phase ? PHASE_LABELS[phase.state] || '阶段' + phase.state : '阶段未知';
-        var pl = currentPlayer();
-        var claimed = mergeClaimed(claimedAuth, claimedOpt);
-        var cap = Number(gameConf.dataConfig(CFG_SECRET_CAP)) || 0;
-        var wl = MCFG.secretItems || [];
-        var secretPart =
-          '巨熊宝藏 ' +
-          (pl ? pl.secretGiftCount : '?') +
-          '/' +
-          (cap > 0 ? cap : '?') +
-          (wl.length > 0 ? '（过滤 ' + wl.length + ' 物）' : '');
-        // 奖励宝箱额度与「遗失之箱」共享（22072 权威）：已领 = 日上限 − 剩余（夹 [0,上限]）；
-        //   快照未达 / 上限不可读只显本场开箱数，不拿 0 冒充已领（额度已完成口径）
-        var wi = gameData.cq26WlInfo();
-        var chestPart = '奖励宝箱 本场 ' + chestOpenedCount;
-        var limit = wi ? Number(wi.chestDailyLimit) || 0 : 0;
-        var remain = wi && wi.remainChestNum != null ? Number(wi.remainChestNum) : NaN;
-        if (limit > 0 && Number.isFinite(remain)) {
-          var done = Math.max(0, Math.min(limit, limit - remain));
-          chestPart += ' · 已领 ' + done + '/' + limit;
-        }
-        return (
-          '阶段 ' +
-          ph +
-          '\n礼盒 ' +
-          claimed.size +
-          '/' +
-          GIFT_COUNT +
-          '\n' +
-          secretPart +
-          '\n' +
-          chestPart
-        );
-      },
+      label: '盛宴阶段',
+      status: true,
+      get: phaseStatusText,
+    },
+    {
+      key: '_feastGift',
+      type: 'text',
+      label: '今日礼盒',
+      status: true,
+      get: giftStatusText,
+    },
+    {
+      key: '_feastSecret',
+      type: 'text',
+      label: '今日巨熊宝藏',
+      status: true,
+      get: secretStatusText,
+    },
+    {
+      key: '_feastChest',
+      type: 'text',
+      label: '今日奖励宝箱',
+      status: true,
+      get: chestStatusText,
     },
     { key: 'gift', type: 'checkbox', label: '自动礼盒' },
     { key: 'secret', type: 'checkbox', label: '自动巨熊宝藏' },

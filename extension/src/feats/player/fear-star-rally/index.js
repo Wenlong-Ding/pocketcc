@@ -4,11 +4,11 @@
  * 用户口径（面板）：
  *   等级 —— 单选一个档位 level（1~5）；搜点时把它展开成区间 [level, level]（906 minLevel/maxLevel 同值）。
  *   方式 —— 「单打」(902 marchType 79) 或「集结」(1201 marchType 8 创建集结)。
- *   今日剩余 —— 只读，= DataConfig 941300 - 游戏侧 thorSearchNum（1026 GET_JION_ALL_RCTIME 应答，源码
+ *   今日（剩余） —— 只读，= DataConfig 941300 - 游戏侧 thorSearchNum（1026 GET_JION_ALL_RCTIME 应答，源码
  *     WorldMapMonsterSearchComponentNew：_residueThorSearchNum 同口径）。计数落 data blob（按日期跳日归零），
  *     面板重载先显示盘上值；激活/重载/跨日各补一次 1026 校正（体力不足也发这一次），
  *     其余运行期仅体力充足、真正要判定余量时才重同步，等待期不发包。
- *   预设队伍 —— 单选一个出兵预设 preset（1~8，下拉单选；内部归一化为 0/1 长度池）；该预设本轮无兵则不出兵、等其回城再派。
+ *   战斗预设 —— 单选一个出兵预设 preset（1~8，下拉单选；内部归一化为 0/1 长度池）；该预设本轮无兵则不出兵、等其回城再派。
  *   面板排版 —— 上述四项排成一张表（type:'ctrlrow' + table），与自动打野怪物清单同外观：表头行说明各列含义 + 一行数据（无逐行 checkbox）。
  *
  * 惧星隐性规则（用户口径）：
@@ -37,7 +37,7 @@
  *
  * 生命周期由 reactor 托管：places 限定 base/world、kinds homeland、战斗模式暂停（offInCombat，同 auto-hunt）；
  *   触发源（run 点火 / 10019 回城唤醒 / 10021 体力变化 / 配置变更 / 兜底定时）全部汇入 cycle.kick，在飞合并为一次补扫。
- *   「今日剩余」落 data blob（按日期跳日归零），跨页重载不失忆（面板不显示 '-'）；激活/重载/跨日先补一次 1026 校正（盘上缺今日记录时靠它收敛），
+ *   「今日剩余」数据落 data blob（按日期跳日归零），跨页重载不失忆（面板不显示 '-'）；激活/重载/跨日先补一次 1026 校正（盘上缺今日记录时靠它收敛），
  *   运行期以 1026 为准重同步，每次搜点乐观自增。
  *
  * 配置链路（防「激活不打」，同 auto-hunt）：registry 把 {enabled, ...toModuleCfg(c)} 推给 reactor.setConfig → configure。
@@ -54,6 +54,7 @@ import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { map } from '../../../core/map.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import { CMD_CREATE_RALLY, CMD_GET_JION_ALL_RCTIME, PUSH_ENERGY } from './constants.js';
 
@@ -229,7 +230,7 @@ function energyCost() {
   return isFinite(cost) && cost > 0 ? cost : FALLBACK_ENERGY_COST;
 }
 
-/** 推一次面板刷新（刷新「今日剩余」只读格）；收口事件名。 */
+/** 推一次面板刷新（刷新「今日」只读格）；收口事件名。 */
 function pokePanel() {
   bus.emit(EVT.UI_REFRESH);
 }
@@ -840,13 +841,28 @@ function buildDefaults() {
 }
 
 /**
- * 生成 fields：整卡一张表（ctrlrow + table），与自动打野怪物清单同外观——表头行说明各列（等级 | 方式 | 预设队伍 | 今日剩余）。
- * 一行数据：等级/方式/预设队伍 为下拉、今日剩余为只读（惧星只一种怪，无需逐行 checkbox）。
- * 行内控件各自持存档键（level/mode/preset），remainingCount 只读不入库；key 'fearStarRow' 只是行级标识。
+ * 生成 fields：状态区「今日剩余」独立只读行 + 下方设置表（ctrlrow + table，三列：等级 | 方式 | 战斗预设）。
+ * 表格行内控件各自持存档键（level/mode/preset）；key 'fearStarRow' 只是行级标识。
  * @returns {object[]}
  */
 function buildFields() {
   return [
+    {
+      key: '_todayRemaining',
+      label: '今日剩余',
+      type: 'text',
+      status: true,
+      get: function () {
+        // 面板渲染时兜底读盘：功能未启用/被门控暂停时也能显示上次同步的剩余，而不是 '-'
+        if (!dailyHydrated) ensureDailyHydrated();
+        if (!fearStar.loaded) return '—';
+        var cap = fearStar.cap > 0 ? fearStar.cap : dailyCap();
+        if (!(cap > 0)) return '—';
+        // 跨 0 点但尚未跑过 cyclePass 时按新的一天显示（服务端计数由下一次 1026 校正）
+        var used = fearStar.date === todayKey() ? fearStar.searchNum : 0;
+        return Math.max(cap - used, 0) + ' 次';
+      },
+    },
     {
       key: 'fearStarRow',
       label: '惧星打野',
@@ -872,29 +888,9 @@ function buildFields() {
         },
         {
           key: 'preset',
-          label: '预设队伍',
-          title: '单选一个出兵预设（战斗 1~8）；该预设本轮无兵则不出兵，等其回城再派',
-          options: [{ value: 0, label: '未设置' }].concat(
-            Array.apply(null, { length: 8 }).map(function (_, i) {
-              return { value: i + 1, label: '战斗' + (i + 1) };
-            }),
-          ),
-        },
-        {
-          key: 'remainingCount',
-          label: '今日剩余',
-          type: 'text',
-          title: '今日剩余可搜惧星次数（DataConfig 941300 - thorSearchNum，与游戏同口径）',
-          get: function () {
-            // 面板渲染时兜底读盘：功能未启用/被门控暂停时也能显示上次同步的剩余，而不是 '-'
-            if (!dailyHydrated) ensureDailyHydrated();
-            if (!fearStar.loaded) return '-';
-            var cap = fearStar.cap > 0 ? fearStar.cap : dailyCap();
-            if (!(cap > 0)) return '-';
-            // 跨 0 点但尚未跑过 cyclePass 时按新的一天显示（服务端计数由下一次 1026 校正）
-            var used = fearStar.date === todayKey() ? fearStar.searchNum : 0;
-            return String(Math.max(cap - used, 0));
-          },
+          label: '战斗预设',
+          title: '单选一个出兵战斗预设（战斗1~8）；该战斗预设本轮无兵则不出兵，等其回城再派',
+          options: battlePresetOptions('未设置'),
         },
       ],
     },

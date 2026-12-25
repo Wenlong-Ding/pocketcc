@@ -14,7 +14,7 @@
  *   → 正常 header.s=0；示例给出的是 s=3（超过点赞上限）的错误应答，d 里带 selfTodayCanLikeNum。
  *
  * 计数口径（服务器为真相）：玩家可能与脚本一起点，这 10 次是共享额度。每次应答都读
- *   data.selfTodayCanLikeNum（今日剩余），把「已用 = 上限 - 剩余」钳制区间后落盘并显示（N / 10）；
+ *   data.selfTodayCanLikeNum（今日剩余），把「已用 = 上限 - 剩余」钳制区间后落盘并显示（已赞 N/10）；
  *   命中上限（code===LIKE_CODE_LIMIT 或剩余<=0，含成功应答里剩余归零）即直接置满，停到下次重置。
  *   当日已用计数另落 storage 数据 blob（按日期跳日归零），跨页重载不失忆。
  *
@@ -326,16 +326,16 @@ function markUsedUp() {
 }
 
 /**
- * 当前面板展示的「今日已赞」文本：N / 10。
+ * 当前面板展示的「今日」点赞进度：已赞 N/10。
  * 纯展示函数：不触发日期改写与落盘；未读回时借这次渲染补发一次加载并显示占位符。
  * @returns {string}
  */
 function formatToday() {
   if (!dailyLoaded) {
     ensureDailyLoaded();
-    return '-';
+    return '—';
   }
-  return (daily.used | 0) + ' / ' + LIKE_DAILY_MAX;
+  return '已赞 ' + (daily.used | 0) + '/' + LIKE_DAILY_MAX;
 }
 
 // ─────────────────────────── 调度 ───────────────────────────
@@ -593,8 +593,9 @@ reactor.register({
     },
     {
       key: 'todayLike',
-      label: '今日已赞',
+      label: '今日点赞',
       type: 'text',
+      status: true,
       get: function () {
         return formatToday();
       },

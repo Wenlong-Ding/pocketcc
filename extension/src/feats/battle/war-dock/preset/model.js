@@ -1,11 +1,12 @@
 /**
- * 预设队列纯逻辑（无游戏/浏览器依赖，供控制器与单测共用）：
+ * 预设槽纯逻辑（无游戏/浏览器依赖，供控制器与单测共用）：
  * 行军匹配（英雄门槛 + 兵种构成/军阵指纹 + 一对一分配；无英雄预设不参与匹配）、
  * 目标与可派缺口（可派数 + 本预设匹配行军有效单位回加）、
  * 匹配行军时战损口径（有效战斗单位 / 出征数）、缺失机甲格补位、行军位置插值。
  * 指纹：兵种构成（多重集数量，含 extraArmy）+ formationV2 军阵（两侧都有时强信号），
  * 阵位序 LCS 仅作同分辅助。
  */
+import { presetLabel } from '../../../../core/preset-label.js';
 
 /** 单条行军兵员的有效战斗单位（游戏口径 HealthyArmyNum：PowerLack 时 armNum-1）。 */
 function healthyNum(a) {
@@ -423,7 +424,7 @@ export function marchPos(march, now) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-/** 槽位文案名（无英雄/头像无效回退「编队N」，明确不是「战斗N」）。 */
+/** 槽位文案名（无英雄/头像无效回退「战斗N」）。 */
 export function presetName(index) {
-  return '编队' + (Number(index) || 0);
+  return presetLabel(Number(index) || 0);
 }

@@ -19,6 +19,7 @@
 import { safeParse } from '../../../core/util.js';
 import { storage } from '../../../core/storage.js';
 import { reactor } from '../../../core/reactor.js';
+import { configs } from '../../../core/registry.js';
 import { chatApi } from '../../../core/chat.js';
 import { netApi } from '../../../core/net.js';
 import { bus, EVT } from '../../../core/bus.js';
@@ -50,10 +51,11 @@ function toggleOverlay() {
   return vis;
 }
 
-/** Ctrl+K window 捕获监听（install 时装，全场景生效） */
+/** Ctrl+K window 捕获监听（install 时装，仅功能启用时响应；未启用时不消费事件） */
 function onKeydown(e) {
   if (!(e.ctrlKey || e.metaKey)) return;
   if (e.key !== 'k' && e.code !== 'KeyK') return;
+  if (!(configs.chatWindow && configs.chatWindow.enabled)) return;
   e.preventDefault();
   if (!S.ctxRef || !S.ctxRef.alive()) return; // 功能未激活时热键静默
   toggleOverlay();
@@ -267,6 +269,7 @@ function run(ctx) {
 reactor.register({
   id: 'chatWindow',
   label: '聊天窗口',
+  panelHotkey: 'Ctrl+K',
   storageKey: 'pocketcc.chatWindow.config',
   symbols: ['dataCenter', 'tableManager', 'tableUtils', 'long64Bit', 'chatCommon?', 'navFly?'],
   defaults: {
@@ -286,15 +289,14 @@ reactor.register({
     { key: 'quickPm', label: '私聊', type: 'checkbox', section: '快捷切换栏' },
     { key: 'quickCross', label: '跨服', type: 'checkbox', section: '快捷切换栏' },
     { key: 'quickGroup', label: '群聊', type: 'checkbox', section: '快捷切换栏' },
-    { key: 'showTime', label: '显示消息时间戳', type: 'checkbox', section: '消息显示' },
+    { key: 'showTime', label: '显示消息时间戳', type: 'checkbox', section: '时间戳格式' },
     {
       key: 'showDate',
       label: '时间含年月日',
       type: 'checkbox',
-      section: '消息显示',
+      section: '时间戳格式',
       hint: '仅在开启时间戳时生效',
     },
-    { key: 'opacity', label: '不透明度(%)', min: 30, step: 5 },
   ],
   toModuleCfg: function (c) {
     return {
@@ -313,14 +315,22 @@ reactor.register({
   install: function (ctx) {
     return install(ctx);
   },
-  // 手机无快捷键：面板行内「唤出」按钮（core/ui 面板级委托调用）——开浮层并像点空白处一样收起面板
+  // 面板行内「唤出」按钮（core/ui 面板级委托调用）——仅功能启用时开浮层并像点空白处一样收起面板；
+  // 面板取消勾选时调 panelClose 自动关闭已打开浮层。
   panelOpen: function () {
+    if (!(configs.chatWindow && configs.chatWindow.enabled)) {
+      log.debug('panelOpen skipped: feature disabled');
+      return;
+    }
     if (!S.overlay) {
-      log.debug('panelOpen skipped: overlay not installed (feature disabled?)');
+      log.debug('panelOpen skipped: overlay not installed');
       return;
     }
     toggleOverlay();
     bus.emit(EVT.PANEL_CLOSE);
+  },
+  panelClose: function () {
+    if (S.overlay) S.overlay.hide();
   },
   configure: configure,
   run: run,

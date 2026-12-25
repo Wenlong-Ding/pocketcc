@@ -292,7 +292,6 @@ export const GRID_STYLE = {
 export const DEFAULTS = {
   enabled: false,
   dwellMs: 2200, // 每块停留毫秒（≥ 单块 RT，压总 QPS）
-  jitterMs: 500, // 停留附加随机抖动上限（错峰，去机械规律）
   viewLevel: 1, // 901 视口层级（高度）：网格按 level 1 回点窗定标，固定不可切，见 SCAN_GRID
   ttlHours: 24, // 持久数据有效期（小时），超期提示重扫
   showMarch: false, // 是否绘制行军（v1 默认关，仅存关键项）

@@ -1,4 +1,4 @@
-// 面板事件绑定：wirePanel 把 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 登出 / 战斗模式
+// 面板事件绑定：wirePanel 把类别 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关 / 各类字段改值 / 战斗模式
 // 统一挂到面板根。动态可增删行的字段（ranges/multiopts/minerules/farmrules）走面板级事件委托。
 // 从 core/ui.js 迁出。骨架渲染在 panel.js，有状态控件装配在 field-types 各 module（assemble 钩子），纯 HTML 在 fields.js。
 import {
@@ -6,7 +6,6 @@ import {
   MAIL_SETTINGS_EXPORT_OP,
 } from '../../../mail-gateway/contract.mjs';
 import { createLog } from '../log.js';
-import { session } from '../game-api.js';
 import {
   configs,
   findFeature,
@@ -23,13 +22,22 @@ import { buildEnvelope, exportFileName, parseSettings } from '../settings-io.js'
 import { collectFeatureIds } from '../menu.js';
 import { isCombat, setCombatMode } from '../mode.js';
 import { updateCmd, updateSnapshot } from '../update-client.js';
+import { dashcamAvailable } from '../host.js';
+import { LOG_LEVEL_LABELS, normalizeLogLevel } from '../log-level.js';
+import { emitBehavior, clearBehaviorLog } from '../behavior-log.js';
 import {
   findMenuNode,
   syncFeatureChecks,
+  syncCustomControls,
   refreshTexts,
   refreshFieldVisibility,
   refreshFeatureAvailability,
+  refreshTreeCounts,
   activateTab,
+  updateCanReload,
+  setUpdateSysView,
+  renderImportConfirm,
+  chatQuickKey,
 } from './panel.js';
 import { refreshFieldBox } from './fields.js';
 import { findFieldDescriptor, findFieldOwner } from './dom.js';
@@ -63,21 +71,19 @@ const makeCtx = (f, fd, c, box, el) => ({
 });
 
 /**
- * 给面板绑定交互：TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关（以上面板chrome）+ 卡内字段控件（wireControls）
+ * 给面板绑定交互：类别 TAB 切换 / 卡片折叠 / 组主闸门级联 / 功能开关（以上面板 chrome）+ 卡内字段控件（wireControls）
  *   + 容器型字段的面板级委托（wireContainerFields）。
  * 所有改动即存档（saveFeature/saveGroup）并实时编排（applyFeature）。
  * @param {Element} panel 面板根元素
  */
 export function wirePanel(panel) {
-  // TAB 切换：只换右栏 pane 的可见性，切换后刷一次只读 text 字段（与活动闸门回退同走 activateTab）。
-  // 带 gate 的类别在活动未开启时被 panel.js refreshTabGates 置 disabled，原生不再派发 click，这里无需再判。
+  // 类别 TAB 点击切换：带 gate 的 TAB 未开时被 refreshTreeGates 置 disabled，原生不派发 click
   panel.querySelectorAll('.pc-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       activateTab(panel, tab.dataset.tab);
     });
   });
-
-  // TAB 方向键导航（APG tabs）：上下/左右换选、Home/End 跳首尾，只在未禁用的 TAB 间循环（配合 activateTab 的漫游 tabindex）
+  // TAB 方向键导航（APG tabs）：上下/左右换选、Home/End 跳首尾，只在未禁用的 TAB 间循环
   const tabbar = panel.querySelector('.pc-tabbar');
   if (tabbar) {
     tabbar.addEventListener('keydown', (e) => {
@@ -103,7 +109,7 @@ export function wirePanel(panel) {
     btn.addEventListener('click', () => {
       const sec = btn.closest('.pc-sec');
       const body = sec.querySelector('.pc-sec-body');
-      if (!body) return; // 无展开内容的卡片（快捷战斗/日志）不折叠
+      if (!body) return; // 无展开内容的卡片（快捷战斗/更新/备份）不折叠
       const open = body.hidden;
       body.hidden = !open;
       sec.classList.toggle('open', open);
@@ -152,9 +158,15 @@ export function wirePanel(panel) {
       const sec = cb.closest('.pc-sec');
       if (sec) syncFeatureChecks(sec);
       refreshFeatureAvailability(panel); // 跨功能置灰（如广告奖励领取随至尊月卡开关）同拍跟上
+      refreshTreeCounts(panel); // 级联改了整组子项的 enabled，左树类别小计/叶子状态灯随拍重算
+      syncCustomControls(panel); // 子项级联停用时同步「唤出」置灰并关闭已打开浮层
       logCore.info(
         `group ${gid} ${cb.checked ? 'enabled' : 'disabled'} (cascade ${ids.length} features)`,
       );
+      emitBehavior(gid, {
+        tone: cb.checked ? 'ok' : 'notice',
+        text: `分组「${(node && node.label) || gid}」已${cb.checked ? '开启' : '关闭'}`,
+      });
     });
   });
 
@@ -167,21 +179,34 @@ export function wirePanel(panel) {
         logCore.warn('feature not registered: %s', cb.dataset.id);
         return;
       }
+      if (f.id === 'dashcam' && !dashcamAvailable()) {
+        cb.checked = false;
+        syncCustomControls(panel);
+        return;
+      }
       configs[f.id].enabled = cb.checked;
       configs[f.id].intentEnabled = cb.checked;
       saveFeature(f);
       applyFeature(f);
       // 开关可能改变其它功能的可用性（如开启至尊月卡 → 广告奖励领取置灰），即刻重算
       refreshFeatureAvailability(panel);
+      refreshTreeCounts(panel); // 左树类别「已启用/总数」与叶子状态灯随开关变化
+      syncCustomControls(panel); // 同步「唤出」置灰态，功能停用时关闭已打开浮层并刷新卡内控件
       logCore.info(`feature ${f.id} ${cb.checked ? 'enabled' : 'disabled'}`);
+      const what = f.id === 'dashcam' ? '系统日志实时上报' : '功能';
+      emitBehavior(f.id, {
+        tone: cb.checked ? 'ok' : 'notice',
+        text: `${what}已${cb.checked ? '开启' : '关闭'}`,
+      });
     });
   });
 
-  // 行内「唤出」按钮（聊天窗口/全局地图/镜头跳转）：手机无快捷键时点此直接开浮层并收起面板。
+  // 行内「唤出」按钮（聊天窗口/全局地图/镜头跳转/运行日志）：手机无快捷键时点此直接开浮层并收起面板；
+  // 未启用时按钮 disabled（原生不触发 click），这里再挡一道。
   // 走面板级委派：卡片可能被 rerenderFeatureCard 整卡重建，直接绑在按钮上会随旧 DOM 一起失效。
   panel.addEventListener('click', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('.pc-sec-open') : null;
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const f = findFeature(btn.dataset.fid);
     if (!f || typeof f.panelOpen !== 'function') return;
     try {
@@ -195,27 +220,214 @@ export function wirePanel(panel) {
   //   换出来的新控件若不重走一遍绑定就一个监听都没有——表现是「照常可点、看着像勾上了，值却不落盘也不生效」（面板级委托只管容器型字段）。
   wireControls(panel);
   wireContainerFields(panel);
+  wireCustomControls(panel);
+  syncCustomControls(panel);
 
-  // 升级通道的手动入口（横幅三按钮 + 系统 tab 两按钮一开关）。
-  // 必须走面板级委派：横幅每次状态广播整块换 innerHTML、升级区卡体就地重绘，直接绑上去的监听会跟着 DOM 一起没了。
   wireUpdate(panel);
-  // 设置备份（导出/导入）：同走面板级委派，卡体不随卡重建，但状态行要现查不缓存（见 wireSettings 注释）。
+  // 设置备份（导出/导入）在卡内联确认；状态行现查不缓存（见 wireSettings 注释）。
   wireSettings(panel);
 }
 
 /**
+ * 自定义卡片控件（聊天窗口快捷切换栏多选 / 时间戳格式 / 日志等级）：
+ * 面板级事件委托，不写进字段类型注册表（这些控件走专用 DOM 与回写规则）。
+ * @param {Element} panel 面板根元素
+ */
+function wireCustomControls(panel) {
+  panel.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const behBtn = t.closest('[data-beh-act]');
+    if (behBtn) {
+      e.stopPropagation();
+      const box = behBtn.closest('.ms-dashbeh');
+      if (!box) return;
+      const ask = box.querySelector('#pc-beh-clear');
+      const confirm = box.querySelector('[data-beh-confirm]');
+      const act = behBtn.dataset.behAct;
+      if (act === 'ask') {
+        if (ask) ask.hidden = true;
+        if (confirm) {
+          confirm.hidden = false;
+          const cancel = confirm.querySelector('[data-beh-act="cancel"]');
+          if (cancel && typeof cancel.focus === 'function') cancel.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (act === 'cancel') {
+        if (confirm) confirm.hidden = true;
+        if (ask) {
+          ask.hidden = false;
+          if (typeof ask.focus === 'function') ask.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (act === 'clear') {
+        behBtn.disabled = true;
+        if (confirm) confirm.hidden = true;
+        if (ask) {
+          ask.disabled = true;
+          ask.hidden = false;
+        }
+        logCore.info('behavior log clear requested');
+        clearBehaviorLog()
+          .catch(() => {})
+          .finally(() => {
+            if (ask) ask.disabled = false;
+          });
+        return;
+      }
+      return;
+    }
+    const btn = t.closest('.pc-msel-btn');
+    if (btn) {
+      e.stopPropagation();
+      const sel = btn.closest('.pc-msel');
+      const p = sel && sel.querySelector('.pc-msel-panel');
+      if (!sel || !p) return;
+      const willOpen = p.hidden;
+      p.hidden = !willOpen;
+      sel.dataset.open = willOpen ? '1' : '0';
+      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      return;
+    }
+    if (t.closest('.pc-msel')) return;
+    panel.querySelectorAll('.pc-msel[data-open="1"]').forEach((sel) => {
+      const p = sel.querySelector('.pc-msel-panel');
+      const b = sel.querySelector('.pc-msel-btn');
+      if (p) p.hidden = true;
+      sel.dataset.open = '0';
+      if (b) b.setAttribute('aria-expanded', 'false');
+    });
+  });
+  panel.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t) return;
+    if (t.classList && t.classList.contains('pc-quickchk')) {
+      const f = findFeature('chatWindow');
+      const c = configs.chatWindow;
+      const key = chatQuickKey(t.value);
+      if (!f || !c || !key) return;
+      c[key] = !!t.checked;
+      saveFeature(f);
+      applyFeature(f);
+      syncCustomControls(panel);
+      logCore.info(`chatWindow ${key} ${c[key] ? 'on' : 'off'}`);
+      emitBehavior('chatWindow', {
+        tone: 'notice',
+        text: `快捷入口 ${t.value} 已${c[key] ? '开启' : '关闭'}`,
+      });
+      return;
+    }
+    if (t.id === 'chatTimeFmt') {
+      const f = findFeature('chatWindow');
+      const c = configs.chatWindow;
+      if (!f || !c) return;
+      const v = t.value;
+      c.showTime = v !== 'none';
+      if (v === 'time') c.showDate = false;
+      else if (v === 'datetime') c.showDate = true;
+      saveFeature(f);
+      applyFeature(f);
+      syncCustomControls(panel);
+      logCore.info(`chatWindow time format ${v}`);
+      emitBehavior('chatWindow', {
+        tone: 'notice',
+        text: `消息时间格式设为 ${v}`,
+      });
+      return;
+    }
+    if (t.id === 'pc-dash-lvl') {
+      const level = normalizeLogLevel(t.value);
+      const f = findFeature('dashcam');
+      const c = configs.dashcam;
+      if (!f || !c) return;
+      c.minLvl = level;
+      saveFeature(f);
+      applyFeature(f);
+      syncCustomControls(panel);
+      logCore.info(`system log level ${level}`);
+      emitBehavior('dashcam', {
+        tone: 'notice',
+        text: `系统日志等级设为「${LOG_LEVEL_LABELS[level] || level}」`,
+      });
+    }
+  });
+}
+
+/**
  * 升级提示的交互绑定（命令一律转后台，新快照经广播回流再重画，本处不直接改任何读数）。
+ * 覆盖：横幅按钮、系统 pane 内联更新卡片（立即刷新/清除新包在卡内二次确认、检查更新、稍后、自动检查开关）；
+ * 壳下载按钮沿用 .pc-upd-shell/.pc-upd-remind 类，横幅与卡片共用。
  * @param {Element} panel 面板根元素
  */
 function wireUpdate(panel) {
   const pick = (e, sel) => (e.target && e.target.closest ? e.target.closest(sel) : null);
+  const focusCancel = () => {
+    const btn = panel.querySelector('.pc-sec[data-upd="1"] .pc-upd-cancel');
+    if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+  };
+  const focusMain = (selector) => {
+    const btn = panel.querySelector(selector);
+    if (btn && typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+  };
 
   panel.addEventListener('click', (e) => {
     const el = pick(
       e,
-      '.pc-upd-go,.pc-upd-later,.pc-upd-shell,.pc-upd-later-shell,.pc-upd-remind,#pc-upd-check,#pc-upd-clear',
+      '.pc-upd-go,.pc-upd-later,.pc-upd-shell,.pc-upd-later-shell,.pc-upd-remind,#pc-upd-check,[data-upd-act]',
     );
     if (!el) return;
+    const updAct = el.dataset && el.dataset.updact;
+    if (updAct) {
+      // 内联更新卡：立即刷新 / 清除新包先切卡内二次确认态，确认后才真正执行
+      if (updAct === 'reload-ask') {
+        setUpdateSysView(panel, 'reload');
+        focusCancel();
+        return;
+      }
+      if (updAct === 'reload-ok') {
+        if (!updateCanReload(updateSnapshot())) {
+          setUpdateSysView(panel, 'main');
+          focusMain('#pc-upd-check');
+          return;
+        }
+        window.location.reload();
+        return;
+      }
+      if (updAct === 'clear-ask') {
+        setUpdateSysView(panel, 'clear');
+        focusCancel();
+        return;
+      }
+      if (updAct === 'clear-ok') {
+        const snap = updateSnapshot() || {};
+        if (!snap.pendingId) {
+          setUpdateSysView(panel, 'main');
+          focusMain('#pc-upd-check');
+          return;
+        }
+        updateCmd('clear').finally(() => setUpdateSysView(panel, 'main'));
+        return;
+      }
+      if (updAct === 'cancel') {
+        const body = panel.querySelector('[data-upd-body]');
+        const prev = body && body.dataset ? body.dataset.updView : 'main';
+        setUpdateSysView(panel, 'main');
+        focusMain(
+          prev === 'clear'
+            ? '#pc-upd-clear'
+            : prev === 'reload'
+              ? '#pc-upd-reload'
+              : '#pc-upd-check',
+        );
+        return;
+      }
+    }
+    if (el.id === 'pc-upd-check') {
+      updateCmd('refresh');
+      return;
+    }
     // 立即刷新：运行期永不热替换远程体（会打断在途行军与 reactor 态），刷新是唯一生效途径
     if (el.classList.contains('pc-upd-go')) {
       window.location.reload();
@@ -246,15 +458,6 @@ function wireUpdate(panel) {
     if (el.classList.contains('pc-upd-remind')) {
       const url = String(el.dataset.url || '');
       if (url) window.open(url, '_blank', 'noopener');
-      return;
-    }
-    if (el.id === 'pc-upd-check') {
-      updateCmd('refresh');
-      return;
-    }
-    if (el.id === 'pc-upd-clear') {
-      // 丢的就是已下载的新版包（不动当前运行），但不刷新就再下一遍，故先二次确认
-      if (window.confirm('确认清除已下载的新版包？下次检查更新会重新下载。')) updateCmd('clear');
     }
   });
 
@@ -309,23 +512,59 @@ function saveTextFile(name, text) {
 }
 
 /**
- * 「设置备份」卡交互：普通配置仍在 MAIN 侧读写，桌面版由隔离桥把角色收件名单附入备份。
- * 备份里的收件名单在扩展自有邮箱页确认后生效。
+ * 普通设置从卡内确认后导入，桌面扩展通过隔离桥导出角色收件名单。
+ * 收件名单在扩展自有邮箱配置页确认后生效。
  * 元素一律现查不缓存：面板整块重建（mountUI 重挂）后旧引用会指向孤儿节点，现查最多得到 null 而不报错。
  * @param {Element} panel 面板根元素
  */
 function wireSettings(panel) {
+  /** @type {boolean} 导入落盘进行中：防确认态双击重复写盘 */
+  let applying = false;
+  /** @type {{fileName:string, exportedAt:string, items:number, crossUid:string|number, curUid:string|number, parsed:object}|null} 待确认导入 */
+  let pendingImport = null;
+
+  /** 卡内导入确认区元素（现查） */
+  const confirmBox = () => panel.querySelector('[data-cfg-confirm]');
+
+  /** 收起导入确认区并清空暂存 */
+  const hideConfirm = () => {
+    pendingImport = null;
+    const box = confirmBox();
+    if (box) {
+      box.hidden = true;
+      box.innerHTML = '';
+    }
+  };
+
+  /** 在卡内展开导入确认区，并把焦点放到取消按钮（避免回车误触覆盖） */
+  const showConfirm = (pending) => {
+    pendingImport = pending;
+    const box = confirmBox();
+    if (!box) return;
+    box.innerHTML = renderImportConfirm(pending);
+    box.hidden = false;
+    const cancel = box.querySelector('[data-cfg-act="cancel-import"]');
+    if (cancel && typeof cancel.focus === 'function') cancel.focus({ preventScroll: true });
+  };
+
   /**
-   * 写状态行（bad=true 转红）；元素不在（系统 pane 未构建）就当无事发生，导/导入的日志仍会落盘
+   * 写状态行（bad=true 转红，ok=true 转绿）；元素不在（弹窗处于确认态）就当无事发生
    * @param {string} text 文案
    * @param {boolean} [bad] 是否失败态
+   * @param {boolean} [ok] 是否成功态
    */
-  const setStatus = (text, bad) => {
+  const setStatus = (text, bad, ok) => {
     const el = panel.querySelector('[data-cfg-status]');
     if (!el) return;
     el.textContent = text;
-    if (bad) el.setAttribute('data-cfg-err', '1');
-    else el.removeAttribute('data-cfg-err');
+    if (bad) {
+      el.setAttribute('data-cfg-err', '1');
+      el.removeAttribute('data-cfg-ok');
+    } else {
+      el.removeAttribute('data-cfg-err');
+      if (ok) el.setAttribute('data-cfg-ok', '1');
+      else el.removeAttribute('data-cfg-ok');
+    }
   };
 
   /**
@@ -366,7 +605,7 @@ function wireSettings(panel) {
       if (result?.status === 'exported') {
         const mail =
           result.recipientCount === undefined ? '' : `及 ${result.recipientCount} 个收件地址`;
-        setStatus(`已导出 ${n} 项设置${mail}：${result.fileName}`);
+        setStatus(`已导出 ${n} 项设置${mail}：${result.fileName}`, false, true);
         logCore.info('settings exported: %s (items=%d)', result.fileName, n);
         return;
       }
@@ -379,45 +618,15 @@ function wireSettings(panel) {
       logCore.warn('settings export failed: %s', name);
       return;
     }
-    setStatus(`已导出 ${n} 项设置${note}：${name}`);
+    setStatus(`已导出 ${n} 项设置${note}：${name}`, false, true);
     logCore.info('settings exported: %s (items=%d)', name, n);
   };
 
   /**
-   * 导入：一句拒绝文案直接上状态行（parsed.error 已是人话），确认后才落盘
-   * @param {File} file 选中的备份件
-   * @returns {Promise<void>}
+   * 落盘导入并全量重推（确认后执行）：完成后回显结果
+   * @param {{parsed:object,fileName:string,curUid:string,items:number}} pending 已确认的导入信息
    */
-  const doImport = async (file) => {
-    const parsed = parseSettings(await file.text());
-    if (!parsed.ok) {
-      setStatus(parsed.error, true);
-      logCore.warn('settings import rejected: %s (%s)', parsed.error, file.name);
-      return;
-    }
-    const items = Object.keys(parsed.settings).length;
-    const cur = getUid();
-    if (cur == null) {
-      setStatus('还没取到账号 ID，请登录后再导入。', true);
-      return;
-    }
-    const hasMail = parsed.mailRecipients !== undefined;
-    const cross =
-      parsed.meta.uid && String(parsed.meta.uid) !== String(cur)
-        ? `；这份备份来自账号 ${parsed.meta.uid}，当前是 ${cur}`
-        : '';
-    const when = parsed.meta.exportedAt ? `（备份于 ${parsed.meta.exportedAt.slice(0, 10)}）` : '';
-    // 导入会盖掉当前账号的同名项，属破坏性动作，与登出/清包同口径先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm
-    const mailHint = hasMail && !window.__pccNative ? '收件名单将在独立邮箱配置页确认。' : '';
-    if (
-      items &&
-      !window.confirm(
-        `确认导入 ${items} 项设置${when}？同名项会覆盖当前账号的对应设置${cross}。${mailHint}`,
-      )
-    ) {
-      setStatus('已取消，未改动任何设置');
-      return;
-    }
+  const applyImport = async ({ parsed, fileName, curUid: cur, items }) => {
     if (getUid() !== cur) throw new Error('账号已切换，请重新导入。');
     const res = items ? await storage.mergeConfig(parsed.settings) : { applied: [], rejected: [] };
     if (items) await reloadConfigsAndApply('settings imported');
@@ -425,6 +634,7 @@ function wireSettings(panel) {
     const skipped = res.rejected.length + parsed.dropped.length;
     const skip = skipped ? `，忽略 ${skipped} 项非设置键` : '';
     const summary = items ? `已导入 ${res.applied.length} 项设置，即时生效${skip}` : '已读取备份';
+    const hasMail = parsed.mailRecipients !== undefined;
     let failed = false;
     let mailStatus = '';
     if (hasMail) {
@@ -453,28 +663,97 @@ function wireSettings(panel) {
         }
       }
     }
-    setStatus(`${summary}${mailStatus}`, failed);
+    setStatus(`${summary}${mailStatus}`, failed, !failed);
     logCore.info(
       'settings imported from %s: items=%d dropped=%d rejected=%d',
-      file.name,
+      fileName,
       res.applied.length,
       parsed.dropped.length,
       res.rejected.length,
     );
   };
 
+  /**
+   * 导入校验：统一在设置备份卡内展开确认区（带覆盖范围与跨账号提醒，不落盘）。
+   * 统一走这条路径，不再退回原生 confirm。
+   * @param {File} file 选中的备份件
+   * @returns {Promise<void>}
+   */
+  const doImport = async (file) => {
+    const parsed = parseSettings(await file.text());
+    if (!parsed.ok) {
+      hideConfirm();
+      setStatus(parsed.error, true);
+      logCore.warn('settings import rejected: %s (%s)', parsed.error, file.name);
+      return;
+    }
+    const items = Object.keys(parsed.settings).length;
+    const cur = getUid();
+    if (cur == null) {
+      hideConfirm();
+      setStatus('还没取到账号 ID，请登录后再导入。', true);
+      return;
+    }
+    const backupUid = parsed.meta.uid;
+    const crossUid = backupUid && String(backupUid) !== String(cur) ? backupUid : '';
+    showConfirm({
+      fileName: file.name,
+      exportedAt: parsed.meta.exportedAt || '',
+      items,
+      crossUid,
+      curUid: cur,
+      parsed,
+    });
+    const mail = parsed.mailRecipients;
+    const hint =
+      mail === undefined
+        ? ''
+        : window.__pccNative
+          ? '，当前环境仅支持导入普通设置'
+          : '，收件名单需在 QQ 邮箱配置页确认';
+    setStatus(`已读取 ${items} 项设置，等待确认${hint}`);
+  };
+
+  /** 打开备份文件选择器（卡内导入入口；文件输入在卡内） */
+  const pickFile = () => {
+    const file = panel.querySelector('.pc-cfg-file');
+    if (!file) return;
+    file.value = ''; // 清掉上一次的选择：否则连选同一个文件不再触发 change
+    file.click();
+  };
+
   panel.addEventListener('click', (e) => {
     const el =
-      e.target && e.target.closest ? e.target.closest('#pc-cfg-export,#pc-cfg-import') : null;
+      e.target && e.target.closest
+        ? e.target.closest('#pc-cfg-export,#pc-cfg-import,[data-cfg-act]')
+        : null;
     if (!el) return;
     if (el.id === 'pc-cfg-export') {
       doExport().catch((err) => report('导出失败', 'settings export', err));
       return;
     }
-    const file = panel.querySelector('.pc-cfg-file');
-    if (!file) return;
-    file.value = ''; // 清掉上一次的选择：否则连选同一个文件不再触发 change
-    file.click();
+    if (el.id === 'pc-cfg-import') {
+      pickFile();
+      return;
+    }
+    const act = el.dataset && el.dataset.cfgAct;
+    if (act === 'cancel-import') {
+      if (!pendingImport) return;
+      hideConfirm();
+      setStatus('已取消，未改动任何设置');
+      return;
+    }
+    if (act === 'import-ok') {
+      if (!pendingImport || !pendingImport.parsed || applying) return;
+      const pending = pendingImport;
+      applying = true;
+      applyImport(pending)
+        .catch((err) => report('导入失败', 'settings import', err))
+        .finally(() => {
+          hideConfirm();
+          applying = false;
+        });
+    }
   });
 
   // 文件选择器的 change 会冒泡到面板根，与字段控件的委托互不干扰（本件无 data-id/data-fkey）
@@ -504,18 +783,11 @@ export function wireControls(root) {
 }
 
 /**
- * 容器型字段的面板级事件委托（ranges/multiopts/minerules/farmrules/huntlist/…）、登出与战斗模式总开关的绑定。
+ * 容器型字段的面板级事件委托（ranges/multiopts/minerules/farmrules/huntlist/…）与战斗模式总开关的绑定。
  * 这些挂在面板根上，卡体重建不影响委托生效，故无需随卡重新装配。
  * @param {Element} panel 面板根元素
  */
 function wireContainerFields(panel) {
-  panel.querySelector('#pc-logout').addEventListener('click', () => {
-    // 破坏性动作（退出账号、停全部自动化）先二次确认；Shadow DOM 内 showModal 不可用，用原生 confirm（键盘可达、阻断）
-    if (window.confirm('确认登出 / 换号？将退出当前账号返回登录界面，所有自动化随之停止。')) {
-      session.logout(); // 游戏登出（PlatformCore 符号收口于 core/game-api.js 防腐层）
-    }
-  });
-
   // 容器型字段的公共解析（boxTarget / idxOf）已随 T1~T3 迁移退役：各类型 module 自持 listOf / rowIdx / resolveRow
   // （镜像同一 data-id/data-fkey + data-idx schema），dispatcher 统一走 closest('[data-fkey]') 反查，不再需要旧解析器对。
 
@@ -602,10 +874,12 @@ function wireContainerFields(panel) {
 
   // 战斗模式总开关：翻态即广播 mode.change（reactor 重算门控、图标换态）。不持久化，默认日常。
   const combatCb = panel.querySelector('#pc-combat');
-  combatCb.checked = isCombat();
-  combatCb.addEventListener('change', () => {
-    setCombatMode(combatCb.checked);
-  });
+  if (combatCb) {
+    combatCb.checked = isCombat();
+    combatCb.addEventListener('change', () => {
+      setCombatMode(combatCb.checked);
+    });
+  }
 
   // 条件字段显隐（fd.showIf）：任何字段改动都可能翻动别的字段（如「目标模式」从随机切到指定要收起联盟/离线阈值）。
   // 挂面板级 change 委托兜住全部控件类型：change 会冒泡，且各控件自己的监听在 target 阶段已跑完

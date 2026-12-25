@@ -232,3 +232,54 @@ test('H5 重伤分档：ratio<0.9 优先 41003 急救箱（白名单两药皆有
     rig.eng.stop();
   }
 });
+
+test('H6 166 满血拒绝：不拉黑道具、作废快照、短窗跳过；窗后续用同一道具且同类只 info 一次', async (t) => {
+  const rig = await boot(t, {
+    armies: [{ armyPower: 800, maxArmyPower: 1000 }],
+    bag: { 41002: 3, 41003: 3 },
+  });
+  const orig = rig.env.secret.sendSecret;
+  rig.env.secret.sendSecret = (cmd, data) => {
+    if (cmd !== C.CMD_BAG_USE) return orig(cmd, data);
+    rig.sent.push({ cmd, data });
+    return Promise.resolve({ ok: false, code: 161, reason: C.REJ_HEAL_FULL });
+  };
+  try {
+    await rig.step(C.tuning.healGapMs);
+    assert.equal(uses(rig).length, 1, '首拍应发 1 件');
+    assert.equal(uses(rig)[0].data.info.itemId, C.ITEM_MEDKIT, 'ratio 0.8 首选急救箱');
+    assert.ok(
+      rig.logs.some(
+        (s) =>
+          s.includes('already full hp') &&
+          s.includes(C.REJ_HEAL_FULL) &&
+          s.includes('without blacklist'),
+      ),
+      '166 首次应 info 说明不拉黑',
+    );
+    assert.ok(!rig.logs.some((s) => s.includes('dropped this session')), '166 不得拉黑道具');
+    await rig.step(C.tuning.healGapMs);
+    assert.equal(uses(rig).length, 1, '跳过窗内不得重发 8534');
+    const infosBefore = rig.logs.filter((s) => s.includes('already full hp')).length;
+    for (let i = 0; i < 20 && uses(rig).length < 2; i++) {
+      await rig.step(C.tuning.healGapMs);
+    }
+    assert.ok(uses(rig).length >= 2, '短跳过窗过后应续发 8534');
+    assert.equal(
+      uses(rig)[1].data.info.itemId,
+      C.ITEM_MEDKIT,
+      '未被拉黑：仍用同一道具，不落回绷带',
+    );
+    assert.equal(
+      rig.logs.filter((s) => s.includes('already full hp')).length,
+      infosBefore,
+      '同道具再次 166 只降 debug，不重复 info',
+    );
+    assert.ok(
+      rig.logs.some((s) => s.includes('again, team full hp')),
+      '再次 166 应有 debug 留痕',
+    );
+  } finally {
+    rig.eng.stop();
+  }
+});

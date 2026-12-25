@@ -8,7 +8,11 @@ import { STORAGE_ROOT } from './constants.js';
 const UID_PREFIX = `${STORAGE_ROOT}.u`;
 
 /** @type {Set<string>} 允许 MAIN 直接读写的全局 UI 偏好键 */
-const RAW_UI_KEYS = new Set([`${STORAGE_ROOT}.ui.iconPos`, `${STORAGE_ROOT}.ui.welcomeHidden`]);
+const RAW_UI_KEYS = new Set([
+  `${STORAGE_ROOT}.ui.iconPos`,
+  `${STORAGE_ROOT}.ui.welcomeHidden`,
+  `${STORAGE_ROOT}.ui.theme`,
+]);
 
 /**
  * @type {Set<string>} 允许 MAIN 直接读写的全局配置键（旧版无前缀迁移与面板导出用）。

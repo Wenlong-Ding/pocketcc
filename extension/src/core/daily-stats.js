@@ -12,7 +12,7 @@
  *   - 邮件/到账去重：countOnce(id, key) 按 id 串去重，seen 随日账落盘（跨页重载不重计），
  *     key 可传数组（同一去重事件计多个计数器，如到账总+分类型），跳日连 seen 一并清
  *     （新的一天旧 id 不再参与去重，同 cs-hunt lastId 口径）。
- *   - 面板文案：有分母「已完成 x/y」（分子=已完成，不得用剩余量拼），无分母「今日 N 次」，
+ *   - 面板文案：有分母「已完成 x/y」（分子=已完成，不得用剩余量拼），无分母「N 次」，
  *     纯函数 dailyText 收口；未读回前展示 '—'（不谎报 0）。
  *
  * 实证来源：dashcam store 全量扫描（.reviewtmp/daily-mail-probe*.mjs）——
@@ -44,7 +44,7 @@ function dayKey() {
 }
 
 /**
- * 面板进度文案（纯函数）：有分母「已完成 x/y」，无分母「今日 N 次」。
+ * 面板进度文案（纯函数）：有分母「已完成 x/y」，无分母「N 次」。
  * 分子钳进 [0, limit]：既不为负、也不冒出「已完成 6/5」（权威值偶发超限时如实钳位）。
  * @param {number} done 已完成次数
  * @param {number} [limit] 上限；<=0/缺省 = 无分母
@@ -53,7 +53,7 @@ function dayKey() {
 export function dailyText(done, limit) {
   var n = Math.max(0, Number(done) || 0);
   var l = Number(limit) || 0;
-  if (l <= 0) return '今日 ' + n + ' 次';
+  if (l <= 0) return n + ' 次';
   return '已完成 ' + Math.min(l, n) + '/' + l;
 }
 

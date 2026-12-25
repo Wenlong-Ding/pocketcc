@@ -45,14 +45,16 @@
  * 所有 await 后校验本轮 signal，pause/resume 或跨活动结束后的旧回执不会继续发包。
  */
 import { createLog } from '../../../core/log.js';
-import { gameData } from '../../../core/game-api.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
+import { gameData, l10n } from '../../../core/game-api.js';
+import { item } from '../../../core/item.js';
 import { reactor } from '../../../core/reactor.js';
 import { createCycle } from '../../../core/cycle.js';
 import { activityHub } from '../../../core/activity-hub.js';
 import { createClaimRunner } from '../../../core/claim-runner.js';
 import { bus, EVT } from '../../../core/bus.js';
 import { storage } from '../../../core/storage.js';
-import { sleep } from '../../../core/util.js';
+import { sleep, parseData } from '../../../core/util.js';
 import {
   ALLIANCE_BP_TERMINAL_REASONS,
   CMD_DAY_TASK_DOUBLE_RECEIVE,
@@ -81,6 +83,148 @@ import {
 
 /** @type {ReturnType<createLog>} 模块日志器 */
 const log = createLog('SUPER-VALUE-GIFT');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('superValueGift');
+
+/**
+ * 活动展示名：快照 name 多为本地化键，经 l10n.text 翻译；已是中文直接用，取不到回落 活动<id>。
+ * @param {object} activity 活动快照
+ * @returns {string}
+ */
+function activityName(activity) {
+  var raw = activity && activity.name != null ? String(activity.name).trim() : '';
+  var banner =
+    activity && activity.bannerTittle != null ? String(activity.bannerTittle).trim() : '';
+  var cands = [raw, banner];
+  for (var i = 0; i < cands.length; i++) {
+    var k = cands[i];
+    if (!k) continue;
+    var t = '';
+    try {
+      t = String(l10n.text(k) || '');
+    } catch (e) {
+      /* 翻译失败保持空串 */
+    }
+    if (t && t !== k) return t;
+    if (/[\u3400-\u9fff]/.test(k)) return k;
+  }
+  return '活动' + (activity && activity.id != null ? String(activity.id) : '');
+}
+
+/**
+ * 道具 id → 中文名：先查 ITEM 表 name 翻译（item_name_<id> 兜底），再退 core/item 登记表 / 道具 <id>。
+ * @param {number|string} id 道具 id
+ * @returns {string}
+ */
+function itemNameOf(id) {
+  var k = id == null ? '' : String(id).trim();
+  if (!k) return '';
+  try {
+    var row = l10n.tableRow('item', k);
+    var key = row && (row.name || row.itemName);
+    if (key) {
+      var t = String(l10n.text(String(key)) || '');
+      if (t && t !== String(key)) return t;
+    }
+    var t2 = String(l10n.text('item_name_' + k) || '');
+    if (t2 && t2 !== 'item_name_' + k) return t2;
+  } catch (e) {
+    /* 字典不可用回落登记表 */
+  }
+  try {
+    return item.label(id);
+  } catch (e) {
+    return '道具 ' + k;
+  }
+}
+
+/**
+ * 从领取应答里抽道具奖励（各协议形态不同：直接 reward 对象 / .reward / .rewards / .rewardResult），
+ * 同道具 id 合并数量；畸形载荷一律忽略不抛。
+ * @param {*} data 应答 data（对象或 JSON 串）
+ * @returns {Array<{id:number, count:number}>}
+ */
+function claimedItemsOf(data) {
+  var d = parseData(data);
+  if (!d || typeof d !== 'object') return [];
+  var roots = [d, d.reward, d.rewards, d.rewardResult];
+  var merged = Object.create(null);
+  var order = [];
+  for (var i = 0; i < roots.length; i++) {
+    var r = roots[i];
+    if (!r || typeof r !== 'object') continue;
+    var arr = Array.isArray(r.items) ? r.items : [];
+    for (var j = 0; j < arr.length; j++) {
+      var it = arr[j];
+      if (!it || typeof it !== 'object') continue;
+      var id = Number(it.itemId != null ? it.itemId : it.id);
+      if (!(id > 0)) continue;
+      var cnt = Number(it.itemCount != null ? it.itemCount : it.count != null ? it.count : it.num);
+      if (!(cnt > 0)) cnt = 1;
+      if (merged[id] == null) {
+        merged[id] = 0;
+        order.push(id);
+      }
+      merged[id] += cnt;
+    }
+  }
+  return order.map(function (id) {
+    return { id: id, count: merged[id] };
+  });
+}
+
+/**
+ * 道具奖励短串：名称×数量、…（最多 6 项，其余以「等N种」收尾）。
+ * @param {Array<{id:number, count:number}>} items
+ * @returns {string}
+ */
+function rewardItemsText(items) {
+  if (!items || !items.length) return '';
+  var parts = [];
+  var max = 6;
+  for (var i = 0; i < items.length && i < max; i++) {
+    parts.push(itemNameOf(items[i].id) + '×' + items[i].count);
+  }
+  if (items.length > max) parts.push('等' + items.length + '种');
+  return parts.join('、');
+}
+
+/**
+ * 领取成功日志：带活动名与真实到账道具奖励（领取成功才列出来）。
+ * @param {object} activity 活动快照
+ * @param {{ret?:object|null}|null} claimRet runner.claim 返回值
+ */
+function logClaimOk(activity, claimRet) {
+  var aid = activity && activity.id != null ? activity.id : '-';
+  var name = activityName(activity);
+  var items = rewardItemsText(claimedItemsOf(claimRet && claimRet.ret && claimRet.ret.data));
+  if (items) {
+    log.info('super-value claim ok. activityId=%s;activity=%s;items=%s', aid, name, items);
+    behavior.ok('已领取「' + name + '」活动奖励：' + items);
+  } else {
+    log.info('super-value claim ok. activityId=%s;activity=%s', aid, name);
+    behavior.ok('已领取「' + name + '」活动奖励');
+  }
+}
+
+/**
+ * 领取失败日志：带活动名（不产生任何奖励明细）。
+ * @param {object} activity 活动快照
+ * @param {object|null} claimRet runner.claim 返回值
+ * @param {number} cmd 协议号
+ */
+function logClaimFailed(activity, claimRet, cmd) {
+  var aid = activity && activity.id != null ? activity.id : '-';
+  log.info(
+    'super-value claim failed. activityId=%s;activity=%s;cmd=%d;status=%s',
+    aid,
+    activityName(activity),
+    cmd,
+    (claimRet && claimRet.status) || 'rejected',
+  );
+  behavior.fail('「' + activityName(activity) + '」活动奖励领取失败');
+}
 /** @type {string} hub 订阅标识（attach/watch/tune 共用的引用标签） */
 const TAG = 'super-value-gift';
 /** @type {number} 活跃态的周期 841 档位与休息拍（毫秒） */
@@ -379,6 +523,7 @@ function markTerminal(activity, nowSec, reason) {
   terminalUntil.set(aid, until);
   persistTerminal();
   log.info('cmd 3140 terminal. activityId=%s;reason=%s;resumeAt=%d', aid, reason, until);
+  behavior.notice('「' + activityName(activity) + '」联盟活动已完成，本期不再领取');
 }
 
 /**
@@ -594,11 +739,13 @@ async function processDoubleClaims(current, signal, result) {
     if (ret.status === 'rejected') {
       result.retry = true;
       runner.suppress(item);
+      logClaimFailed(current, ret, CMD_DAY_TASK_DOUBLE_RECEIVE);
       continue;
     }
     if (ret.status !== 'ok') {
       result.retry = true;
       result.stop = true;
+      if (ret.status !== 'aborted') logClaimFailed(current, ret, CMD_DAY_TASK_DOUBLE_RECEIVE);
       return current;
     }
     const after = await refreshActivity(aid);
@@ -610,7 +757,7 @@ async function processDoubleClaims(current, signal, result) {
     if (after.ok && isDoubleTaskClaimed(current, tid)) {
       result.claimed++;
       runner.confirm(item);
-      log.info('cmd 3119 double receive confirmed. activityId=%s;targetId=%s', aid, tidKey);
+      logClaimOk(current, ret);
       continue;
     }
     const recheck = await recheckDoubleClaim(aid, tid, signal);
@@ -622,11 +769,7 @@ async function processDoubleClaims(current, signal, result) {
       current = recheck.activity;
       result.claimed++;
       runner.confirm(item);
-      log.info(
-        'cmd 3119 double receive confirmed on recheck. activityId=%s;targetId=%s',
-        aid,
-        tidKey,
-      );
+      logClaimOk(current, ret);
       continue;
     }
     runner.noProgress(item);
@@ -698,6 +841,7 @@ async function processActivity(activity, signal) {
       } else {
         result.stop = true;
       }
+      logClaimFailed(current, ret, CMD_GET_ALL_SCORE_REWARD);
       return result;
     } else {
       const after = await refreshActivity(aid);
@@ -724,7 +868,7 @@ async function processActivity(activity, signal) {
       if (remaining === 0 && boxRemaining === 0) {
         result.claimed++;
         runner.confirm(item);
-        log.info('cmd 1777 score rewards confirmed. activityId=%s', aid);
+        logClaimOk(current, ret);
       } else {
         runner.noProgress(item);
         log.debug(
@@ -793,6 +937,7 @@ async function processActivity(activity, signal) {
     if (ret.status === 'suppressed') {
       result.retry = true;
     } else if (ret.status === 'rejected') {
+      logClaimFailed(current, ret, CMD_GET_ALL_TASK_REWARD);
       const reason = ret.ret && ret.ret.reason ? String(ret.ret.reason) : '';
       if (ALLIANCE_BP_TERMINAL_REASONS.has(reason)) {
         markTerminal(current, gameData.serverTime() || actionNow, reason);
@@ -804,6 +949,7 @@ async function processActivity(activity, signal) {
     } else if (ret.status !== 'ok') {
       result.retry = true;
       result.stop = true;
+      logClaimFailed(current, ret, CMD_GET_ALL_TASK_REWARD);
       return result;
     } else {
       const after = await refreshActivity(aid);
@@ -829,11 +975,7 @@ async function processActivity(activity, signal) {
       if (remaining === 0) {
         result.claimed++;
         runner.confirm(item);
-        log.info(
-          'cmd 3140 alliance BP tasks confirmed. activityId=%s;tasks=%d',
-          aid,
-          taskTargets.length,
-        );
+        logClaimOk(current, ret);
       } else {
         runner.noProgress(item);
         log.debug(
@@ -921,11 +1063,13 @@ async function processActivity(activity, signal) {
       runner.suppress(item);
       skippedTaskKeys.add(tidKey);
       genericTaskTargets = genericTaskTargets.filter((id) => String(id) !== tidKey);
+      logClaimFailed(current, ret, CMD_GET_ACTIVITY_REWARD);
       continue;
     }
     if (ret.status !== 'ok') {
       result.retry = true;
       result.stop = true;
+      logClaimFailed(current, ret, CMD_GET_ACTIVITY_REWARD);
       return result;
     }
     // 842 回执自带 {aid,tid,state:2}：命中即单任务权威确认，省掉逐任务 3103。
@@ -936,6 +1080,7 @@ async function processActivity(activity, signal) {
       runner.confirm(item);
       skippedTaskKeys.add(tidKey);
       genericTaskTargets = genericTaskTargets.filter((id) => String(id) !== tidKey);
+      logClaimOk(current, ret);
       log.debug('cmd 842 task claim acked. activityId=%s;targetId=%s', aid, tid);
       continue;
     }
@@ -972,9 +1117,8 @@ async function processActivity(activity, signal) {
       genericTaskTargets = claimableGenericTaskTargets(current).filter(function (id) {
         return !skippedTaskKeys.has(String(id));
       });
-      if (!remainingTaskIds.length) {
-        log.info('cmd 842 activity tasks confirmed. activityId=%s;targetId=%s', aid, tid);
-      } else {
+      logClaimOk(current, ret);
+      if (remainingTaskIds.length) {
         log.debug(
           'cmd 842 task claim confirmed; remaining=%d. activityId=%s;targetId=%s',
           remainingTaskIds.length,
@@ -1039,6 +1183,7 @@ async function processActivity(activity, signal) {
       } else {
         result.stop = true;
       }
+      logClaimFailed(current, ret, plan.cmd);
       return result;
     }
     const afterSpecial = await refreshActivity(aid);
@@ -1073,7 +1218,7 @@ async function processActivity(activity, signal) {
     if (!remaining) {
       result.claimed++;
       runner.confirm(item);
-      log.info('cmd %d special rewards confirmed. activityId=%s', plan.cmd, aid);
+      logClaimOk(current, ret);
     } else {
       runner.noProgress(item);
       log.debug(

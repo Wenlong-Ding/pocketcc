@@ -43,22 +43,25 @@
   }
 
   // ── 1) 属性描述符取证（实例自身 vs 原型）────────────────────
-  ['gatherPresetOpenVipLv', 'gatherPresetMarchOpen', 'gatherPresetMarchBattleOpen', 'gahterSwtichOpen'].forEach(
-    function (k) {
-      var d = Object.getOwnPropertyDescriptor(pm, k);
-      var dp = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(pm), k);
-      var fmt = function (dd) {
-        if (!dd) return null;
-        return {
-          get: typeof dd.get === 'function',
-          set: typeof dd.set === 'function',
-          writable: dd.writable,
-          value: dd.value !== undefined ? dd.value : undefined,
-        };
+  [
+    'gatherPresetOpenVipLv',
+    'gatherPresetMarchOpen',
+    'gatherPresetMarchBattleOpen',
+    'gahterSwtichOpen',
+  ].forEach(function (k) {
+    var d = Object.getOwnPropertyDescriptor(pm, k);
+    var dp = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(pm), k);
+    var fmt = function (dd) {
+      if (!dd) return null;
+      return {
+        get: typeof dd.get === 'function',
+        set: typeof dd.set === 'function',
+        writable: dd.writable,
+        value: dd.value !== undefined ? dd.value : undefined,
       };
-      out.desc[k] = { own: fmt(d), proto: fmt(dp) };
-    },
-  );
+    };
+    out.desc[k] = { own: fmt(d), proto: fmt(dp) };
+  });
 
   // ── 2) 找场景里的 PresetMarchNode 组件（面板需已打开）────────
   var scene = cc && cc.director && cc.director.getScene && cc.director.getScene();
@@ -107,14 +110,19 @@
       ? NodeCls.prototype
       : null;
   if (proto) {
-    ['InitView', 'UpdateView', 'onClickTab', 'onClickGatherToggle', 'PresetMarchUpdate', 'onInfoClick'].forEach(
-      function (m) {
-        out.src[m] = safe('src.' + m, function () {
-          var f = proto[m];
-          return typeof f === 'function' ? String(f).slice(0, 3000) : { t: typeof f };
-        });
-      },
-    );
+    [
+      'InitView',
+      'UpdateView',
+      'onClickTab',
+      'onClickGatherToggle',
+      'PresetMarchUpdate',
+      'onInfoClick',
+    ].forEach(function (m) {
+      out.src[m] = safe('src.' + m, function () {
+        var f = proto[m];
+        return typeof f === 'function' ? String(f).slice(0, 3000) : { t: typeof f };
+      });
+    });
   } else {
     out.err.push('PresetMarchNode 类不可得（面板未打开且 getClassByName 失败）');
   }
@@ -214,7 +222,9 @@
   console.log(json);
   try {
     copy(json);
-    console.log('[probe3] 输出已复制到剪贴板。现在看游戏画面：采集页签出现了吗？请贴回 JSON 并描述画面变化。');
+    console.log(
+      '[probe3] 输出已复制到剪贴板。现在看游戏画面：采集页签出现了吗？请贴回 JSON 并描述画面变化。',
+    );
   } catch (e) {
     /* 手动复制 */
   }

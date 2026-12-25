@@ -814,7 +814,7 @@ reactor.register({
         var k = dailyLedger.get('skill');
         var s = dailyLedger.get('science');
         var r = dailyLedger.get('relic');
-        return '今日 ' + (k + s + r) + ' 次 · 技' + k + '/科' + s + '/遗' + r;
+        return k + s + r + ' 次 · 技' + k + '/科' + s + '/遗' + r;
       },
     },
   ],

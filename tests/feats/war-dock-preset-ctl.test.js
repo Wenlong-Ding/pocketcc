@@ -1,4 +1,4 @@
-// 预设队列控制器投影/元信息/候选纯投影（不触达游戏网络）：projectSlot 槽未配置回退与已配置投影。
+// 战斗预设控制器投影/元信息/候选纯投影（不触达游戏网络）：projectSlot 槽未配置回退与已配置投影。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -21,7 +21,7 @@ globalThis.chrome = globalThis.chrome || {
 
 const { createPreset } = await import('../../extension/src/feats/battle/war-dock/preset/index.js');
 
-test('projectSlot：未配置编队回退「编队N」名称与空投影', () => {
+test('projectSlot：未配置战斗预设回退「战斗N」名称与空投影', () => {
   const ctl = createPreset({
     refresh() {},
     marchList: () => [],
@@ -32,7 +32,7 @@ test('projectSlot：未配置编队回退「编队N」名称与空投影', () =>
   assert.equal(m.kind, 'presetQueue');
   assert.equal(m.key, 'q4');
   assert.equal(m.presetIndex, 4);
-  assert.equal(m.name, '编队4');
+  assert.equal(m.name, '战斗4');
   assert.equal(m.fallbackText, '战');
   assert.equal(m.target, 0);
   assert.equal(m.covered, 0);
@@ -46,7 +46,7 @@ test('projectSlot：未配置编队回退「编队N」名称与空投影', () =>
   assert.deepEqual(m.formation, { id: 0, name: '', iconPath: '' });
 });
 
-test('projectSlot：已配置编队匹配行军按战损口径投影并回加自身兵员', () => {
+test('projectSlot：已配置战斗预设匹配行军按战损口径投影并回加自身兵员', () => {
   const ctl = createPreset({
     refresh() {},
     marchList: () => [],
@@ -54,7 +54,7 @@ test('projectSlot：已配置编队匹配行军按战损口径投影并回加自
   });
   const raw = {
     index: 1,
-    name: '编队1',
+    name: '战斗1',
     armys: [{ armyId: 10, num: 100, isMecha: false, mechaId: 0, pos: 0 }],
     heroIds: [5],
     extraArmy: null,
@@ -83,7 +83,7 @@ test('projectSlot：已配置编队匹配行军按战损口径投影并回加自
     available: { 10: 0 },
   };
   const m = ctl.projectSlot({ id: 's1', kind: 'presetQueue', ref: 1 }, env, true);
-  assert.equal(m.name, '编队1');
+  assert.equal(m.name, '战斗1');
   assert.equal(m.fallbackText, '战');
   assert.equal(m.presetIndex, 1);
   assert.equal(m.target, 100);
@@ -119,7 +119,7 @@ test('projectSlot：行军战损（PowerLack 扣 1）直接进入环与文案', 
   });
   const raw = {
     index: 1,
-    name: '编队1',
+    name: '战斗1',
     armys: [{ armyId: 10, num: 100, pos: 1 }],
     heroIds: [5],
     extraArmy: null,
@@ -151,7 +151,7 @@ test('projectSlot：无英雄预设不匹配行军，缺口只按可派数统计
   });
   const raw = {
     index: 2,
-    name: '编队2',
+    name: '战斗2',
     armys: [{ armyId: 10, num: 100, isMecha: false, mechaId: 0, pos: 0 }],
     heroIds: [],
     extraArmy: null,

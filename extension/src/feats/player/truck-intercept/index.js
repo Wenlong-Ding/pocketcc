@@ -41,7 +41,7 @@
  *   服务器拒绝的当日拉黑 blocked 严格分离）。军种只能走 hero.army_type（units armyId 含机甲推不出）；999/927 走旧 net.send
  *   且 ret.data 需 parse；我方战力未探到则 fail-open 退回旧行为、对方军种未知则 fail-closed 不打。
  *
- * 合规：只读游戏数据（经 game-api ACL）+ 直发协议；编队走 core/battle.js 从预设队伍实时重算造数据（不碰游戏本地态、不 OpenUI）。
+ * 合规：只读游戏数据（经 game-api ACL）+ 直发协议；编队走 core/battle.js 从战斗预设实时重算造数据（不碰游戏本地态、不 OpenUI）。
  *   6476 派真实部队出征战斗、消耗兵力，属派行军类 → 受战斗模式门控 offInCombat:true（战斗态由 reactor 整体 pause，退出即 resume 补扫）。
  */
 import { CODE_NOT_SENT, sleep, todayStr, safeStringify, rejectText } from '../../../core/util.js';
@@ -54,6 +54,7 @@ import { Battle } from '../../../core/battle.js';
 import { bits, l10n, gameData } from '../../../core/game-api.js';
 import { item } from '../../../core/item.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import {
   CMD_OPEN,
@@ -193,7 +194,7 @@ var order = TRUCK_ITEM_POOL.slice();
 var disabled = new Set();
 /** @type {Map<number,number>} itemId → rank（order 下标），O(1) 匹配与排序 */
 var rankMap = new Map();
-/** @type {number} 出征预设队伍号（1 起） */
+/** @type {number} 出征战斗预设号（1 起） */
 var presetIdx = 1;
 
 /** @type {Set<number>} 勾选要拦截的品级集合（空=不限制） */
@@ -243,6 +244,10 @@ var blocked = { day: '', trucks: [] };
  * @type {{day:string, refreshUsed:number, tried:number, win:number, fail:number, rejected:number}}
  */
 var stats = { day: '', refreshUsed: 0, tried: 0, win: 0, fail: 0, rejected: 0 };
+/** 当日计数是否已从 storage 读回（未读回前面板显示 '—'，不谎报 0） */
+var statsLoaded = false;
+/** 当日计数回读是否在途（面板首次读取时懒加载防重入） */
+var statsLoading = false;
 
 /**
  * 功能是否仍在运行（定时器与在飞流程的存活判定）
@@ -393,6 +398,7 @@ async function loadStats() {
       rejected: Number(saved.rejected) || 0,
     };
   }
+  statsLoaded = true;
 }
 
 /**
@@ -520,7 +526,7 @@ function dailyLeft() {
 
 // ── 编队 ────────────────────────────────────────────────────────────────
 /**
- * 从预设队伍造 6476 troop（heroList:[{heroId}] / armyPosList:[{pos,armyId,armyNum}] / formationV2）。
+ * 从战斗预设造 6476 troop（heroList:[{heroId}] / armyPosList:[{pos,armyId,armyNum}] / formationV2）。
  * battle 产出的 heroList 是纯 id 数组、armyListNew 即 armyPosList 口径，这里做字段名/形态适配。
  * 出兵口径＝活动派兵（adjust({ignoreMarched:true})）：兵池变小（战损等）时按实时额度校准每格数量，
  *   不再直接复用满编 raw——raw 的 num 是预设保存时的快照上限，超发会被服务端拒绝导致出兵失败。
@@ -1487,23 +1493,46 @@ function scanRateText() {
 }
 
 /**
- * 今日计数（面板 text 字段）：`刷新次数 - 已拦截次数/每日上限`（一行紧凑）。
- *   X=今日已刷新列表次数（本端计数）；Y=今日已拦截成功次数（服务器配额记账 lootNum，与「今日拦截」同源）；
- *   Z=每日拦截上限（服务器配额，未同步给 —）。
+ * 今日拦截状态值：Y=今日已拦截成功次数（服务器配额记账 lootNum）/ Z=每日拦截上限（服务器配额）。
+ * 配额未同步（maxDaily<=0）显示 '—'，不谎报 0。
  * @returns {string}
  */
-function scanCountText() {
-  return stats.refreshUsed + ' - ' + daily.used + '/' + (daily.maxDaily > 0 ? daily.maxDaily : '—');
+function todayInterceptText() {
+  if (!(daily.maxDaily > 0)) return '—';
+  return '已拦截 ' + daily.used + '/' + daily.maxDaily;
+}
+
+/**
+ * 今日刷新列表次数状态值：本地日计数（跨日归零、storage.data 持久化）。
+ * 未从存档读回前显示 '—' 并懒触发一次回读，不谎报 0。
+ * @returns {string}
+ */
+function todayRefreshText() {
+  if (!statsLoaded) {
+    if (!statsLoading) {
+      statsLoading = true;
+      loadStats()
+        .then(function () {
+          statsLoading = false;
+          bus.emit(EVT.UI_REFRESH);
+        })
+        .catch(function () {
+          statsLoading = false;
+          statsLoaded = true;
+        });
+    }
+    return '—';
+  }
+  if (stats.day !== todayStr()) return '0 次';
+  return stats.refreshUsed + ' 次';
 }
 
 /**
  * 向 reactor 注册本功能说明书：场景 Home/NWorldMap；6476 派兵出征 → offInCombat:true。
- *   面板两字段——目标物品 sortlist（勾选=参与、拖拽=优先级，checkable）+ 攻击部队 select(1-8)；
+ *   面板两字段——目标物品 sortlist（勾选=参与、拖拽=优先级，checkable）+ 攻击战斗预设 select(1-8)；
  *   扫描节奏用复合字段 scansched（默认/全天固定/自定义时段），其余间隔/池为内置常量，funcType 恒 1 不进配置。
  */
-var presetOptions = [1, 2, 3, 4, 5, 6, 7, 8].map(function (i) {
-  return { value: i, label: '预设部队 ' + i };
-});
+var presetOptions = battlePresetOptions();
 
 reactor.register({
   id: 'truckIntercept',
@@ -1567,19 +1596,24 @@ reactor.register({
     },
     {
       key: 'preset',
-      label: '攻击部队',
-      section: '拦截编队',
+      label: '攻击战斗预设',
+      section: '拦截战斗预设',
       type: 'select',
       options: presetOptions,
     },
     {
-      key: 'dailyState',
+      key: '_todayIntercept',
       label: '今日拦截',
-      section: '拦截编队',
       type: 'text',
-      get: function () {
-        return daily.maxDaily > 0 ? daily.used + '/' + daily.maxDaily : '—';
-      },
+      status: true,
+      get: todayInterceptText,
+    },
+    {
+      key: '_todayRefresh',
+      label: '今日刷新列表',
+      type: 'text',
+      status: true,
+      get: todayRefreshText,
     },
     {
       key: 'scanMode',
@@ -1602,16 +1636,9 @@ reactor.register({
     {
       key: 'refreshRate',
       label: '当前刷新频率',
-      section: '扫描节奏',
       type: 'text',
+      status: true,
       get: scanRateText,
-    },
-    {
-      key: 'dailyCount',
-      label: '今日计数',
-      section: '扫描节奏',
-      type: 'text',
-      get: scanCountText,
     },
     {
       key: 'threat',
@@ -1657,14 +1684,14 @@ reactor.register({
     },
     {
       key: 'threatView',
-      label: '我方战力 / 可打上限（陆·海·空）',
-      section: '拦截判定',
+      label: '我方战力 / 可打上限',
       type: 'text',
+      status: true,
       multiline: true,
       get: function () {
         if (!my.ready)
           return my.tried
-            ? '未探到（该预设无兵 / 未解锁卡车功能）\n点上方「刷新我方战力」重试'
+            ? '未探到（该战斗预设无兵 / 未解锁卡车功能）\n点上方「刷新我方战力」重试'
             : '探测中…（也可点上方「刷新我方战力」）';
         var c = branchCeilings();
         var lines = [

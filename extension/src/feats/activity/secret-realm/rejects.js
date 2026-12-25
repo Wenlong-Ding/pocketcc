@@ -194,6 +194,7 @@ export const REJECT_RULES = {
     pilot: {
       black: 'day',
       onlyTag: 'boss-plane',
+      clearReturn: true, // 问题 7.3：从商店直打本体被 142 拒 → 清回攻待办，防 5s 重撞同点死循环（重新找平台/弱敌回落）
       clearTo: true,
       backoff: 'rejectBackoffMs',
       log: {

@@ -16,10 +16,16 @@ export function iconSize() {
   const short = Math.min(window.innerWidth, window.innerHeight);
   return Math.max(ICON_MIN, Math.min(ICON_SIZE, Math.round(short * 0.08)));
 }
-/** @type {number} 面板宽度（px，定位时用于算左右边界）；左 TAB 栏固定 96px，余量给右侧内容列。
- * 窄视口仍由 CSS max-width:calc(100vw-16px) 收窄到贴边（手机约 100vw-16）。 */
-export const PANEL_W = 520;
+/** @type {number} 面板设计宽度（px，三端共用自动高度面板；= 128 左 TAB + 12 间距 + 400 右侧 pane + 14 左/6 右内边距 + 8 滚动条槽 + 1×2 边框）。
+ * 右内边距 6 + 滚动条槽 8 与左内边距 14 对齐，lg 右栏 400px 容纳下田规则整行摘要（金-油-田-雷不省略）。
+ * 视口宽度不足时由 CSS max-width:calc(100vw-16px - safe-area) 收窄。 */
+export const PANEL_W = 570;
 /** @type {string} 图标位置存储键（属 UID 命名空间） */
 export const POS_KEY = 'pocketcc.ui.iconPos';
+/** @type {string} 面板主题存储键：走 raw 通道（不随 UID 隔离）——主题是设备偏好，换号不该跟着变。
+ * 取值 'auto'（跟随系统）| 'dark' | 'light'；缺省按 'auto'。 */
+export const THEME_KEY = `${STORAGE_ROOT}.ui.theme`;
 /** @type {string} 欢迎页「不再显示」标记键：走 raw 通道（不随 UID 隔离）——告知面向使用者本人，换号不该重弹 */
 export const WELCOME_KEY = `${STORAGE_ROOT}.ui.welcomeHidden`;
+/** @type {number} 行为日志浮窗最多保留的行数；超出时裁剪最早的行 */
+export const LOG_MAX_ROWS = 300;

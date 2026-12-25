@@ -19,25 +19,43 @@
  * @param {string} fid 功能 id
  * @returns {string}
  */
+function textOf(v) {
+  return v == null ? '' : String(v);
+}
+
 function renderText(val, fd, c, fid) {
   void val;
-  const v = fd.get ? String(fd.get(c)) : '';
+  const v = fd.get ? textOf(fd.get(c)) : '';
+  if (fd.status) {
+    // 展开面板状态区的独立状态行（不带 .pc-row，避开设置行限宽/控件样式；.pc-fval 供 refreshTexts 就地重算）
+    if (fd.multiline) {
+      return (
+        `<div class="pc-statusrow pc-statusblock"><span class="pc-slabel">${fd.label}</span>` +
+        `<span class="pc-sval pc-fval" data-fid="${fid}" data-fkey="${fd.key}">${v}</span></div>`
+      );
+    }
+    return (
+      `<div class="pc-statusrow"><span class="pc-slabel">${fd.label}</span>` +
+      `<span class="pc-sval pc-fval" data-fid="${fid}" data-fkey="${fd.key}">${v}</span></div>`
+    );
+  }
+  const rowCls = fd.label === '今日' ? ' pc-todayrow' : '';
   if (fd.multiline && fd.inline) {
     // 同行多行变体（如卡车「今日刷新 / 今日攻击」）：标签与值同一行、值靠右 pre-line 换行，顶对齐使首行与标签齐平
     return (
-      `<div class="pc-row pc-rowtop"><span>${fd.label}</span>` +
+      `<div class="pc-row pc-rowtop${rowCls}"><span>${fd.label}</span>` +
       `<span class="pc-fval pc-fvalhl" data-fid="${fid}" data-fkey="${fd.key}">${v}</span></div>`
     );
   }
   if (fd.multiline) {
     // 多行只读值（如「今日进度」一长串统计）：标签在上、值整行，pre-line 保留 \n 换行不截断
     return (
-      `<div class="pc-row pc-rowcol"><span>${fd.label}</span>` +
+      `<div class="pc-row pc-rowcol${rowCls}"><span>${fd.label}</span>` +
       `<span class="pc-fval pc-fvalml" data-fid="${fid}" data-fkey="${fd.key}">${v}</span></div>`
     );
   }
   return (
-    `<label class="pc-row"><span>${fd.label}</span>` +
+    `<label class="pc-row${rowCls}"><span>${fd.label}</span>` +
     `<span class="pc-fval" data-fid="${fid}" data-fkey="${fd.key}">${v}</span></label>`
   );
 }
@@ -55,7 +73,7 @@ export const textType = {
   refreshText(el, ctx) {
     const fd = ctx.fd;
     if (!fd.get) return;
-    const next = String(fd.get(ctx.c) || '');
+    const next = textOf(fd.get(ctx.c));
     if (el.textContent !== next) el.textContent = next;
   },
 };

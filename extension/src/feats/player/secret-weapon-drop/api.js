@@ -191,7 +191,9 @@ export const airDropDomain = {
       var PS = ns(game.get(SYM.modules.playerSkillCtrl));
       var ctrl = PS && typeof PS.getInstance === 'function' ? PS.getInstance() : null;
       if (!ctrl || typeof ctrl.requestSkillData !== 'function') {
-        log.warn('refreshSkillState: PlayerSkillController instance/requestSkillData missing → skip refresh.');
+        log.warn(
+          'refreshSkillState: PlayerSkillController instance/requestSkillData missing → skip refresh.',
+        );
         return false;
       }
       ctrl.requestSkillData(cb || null);

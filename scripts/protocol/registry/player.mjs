@@ -1413,6 +1413,20 @@ export default [
     ],
   },
   {
+    cmd: 19999,
+    dir: 'S2C',
+    note: 'push 红点变更（redPointList[{key,num}]；key=10 ENIGMA_BEAST_APPLY 别人对我家的待处理申请数，>0 仅作抢生唤醒）',
+    src: 'game-source PushResponse.RED_POINT_CHANGE → UserData.updateRedPointMap(redPointList)；PBMsgClient PBEnumRedPointKey_ENIGMA_BEAST_APPLY=10',
+    fields: 'data.redPointList:[{key:number,num:number}]；key=10 为待处理培育申请红点',
+    usages: [
+      {
+        name: 'PUSH_RED_POINT_CHANGE',
+        feat: 'beast-breed',
+        file: 'feats/player/beast-breed/constants.js',
+      },
+    ],
+  },
+  {
     cmd: 20011,
     dir: 'S2C',
     note: '军级/VIP 每日免费礼包状态更新推送；仅用于刷新面板',

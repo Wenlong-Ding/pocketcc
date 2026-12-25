@@ -15,11 +15,11 @@
 import { escAttr, PLACEHOLDER_UNLIMITED, findFieldDescriptor } from '../dom.js';
 
 /**
- * 联盟集结目标紧凑表内层 HTML：一行一目标的多行表 [目标名][编队下拉][延迟入队(秒)输入][每日上限输入][今日已打文本][启用checkbox]。
+ * 联盟集结目标紧凑表内层 HTML：一行一目标的多行表 [目标名][战斗预设下拉][延迟入队(秒)输入][每日上限输入][今日已打文本][启用checkbox]。
  * 行集不要求固定长度：fd.rows 可以是 getter（目标目录运行时反查 + 推送自学习，行随赛季增删），
  *   每格控件身份钉在自己的 key（delay.key / limit.key / preset.key / count.key / enableKey）上，不依赖行下标。
  * 列头与数据行共用同一 6 列 CSS Grid（.pc-rghead/.pc-rgrow 用 display:contents 让子格直挂父栅格），列宽严格对齐。
- * 编队下拉（r.preset）选项由行描述符给出：联盟集结为「单兵 + 编队1~8」，缺省单兵；
+ * 战斗预设下拉（r.preset）选项由行描述符给出：联盟集结为「单兵 + 战斗1~8」，缺省单兵；
  *   未提供 r.preset 的行渲染同列空占位，保持列宽稳定（不影响其它功能的数字列布局）。
  * 末列每行固定「checkbox + gap + 删除槽」结构：学习行槽里是×按钮，非学习行渲染同宽隐形占位 .pc-rgdelna——
  *   条件性内容（×）不得改变行内 flex 总宽，否则 checkbox 的 x 随×有无逐行偏移（同异能秘境角标占位教训）。
@@ -32,7 +32,7 @@ import { escAttr, PLACEHOLDER_UNLIMITED, findFieldDescriptor } from '../dom.js';
  */
 function rallyGridInnerHTML(val, fd, cfg, fid) {
   void val;
-  const cols = fd.cols || ['', '编队', '延迟', '上限', '今日', ''];
+  const cols = fd.cols || ['', '战斗预设', '延迟', '上限', '今日', ''];
   const header =
     `<div class="pc-rghead">` +
     cols
@@ -108,7 +108,7 @@ export const rallygridType = {
         ctx.commit();
       },
     },
-    // 行编队下拉：值写回扁平键（如 warHammerPreset），0=单兵 / 1~8=战斗编队
+    // 行战斗预设下拉：值写回扁平键（如 warHammerPreset），0=单兵 / 1~8=战斗预设
     {
       on: 'change',
       sel: '.pc-rgsel',

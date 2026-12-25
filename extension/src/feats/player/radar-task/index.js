@@ -96,6 +96,7 @@ import { l10n, gameData } from '../../../core/game-api.js';
 import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import {
   CMD_GET_INFO,
@@ -423,7 +424,7 @@ async function loadStats() {
   }
 }
 
-/** 推一次面板刷新（刷新「今日已领」只读格）。 */
+/** 推一次面板刷新（刷新「今日」只读行）。 */
 function pokePanel() {
   bus.emit(EVT.UI_REFRESH);
 }
@@ -1719,14 +1720,23 @@ function buildDefaults() {
 }
 
 /**
- * 生成 fields：体力下限 + 黑暗军团据点方式下拉 + 一行 ctrlrow（预设下拉 | 今日已领只读）。
+ * 生成 fields：今日只读 + 体力下限 + 黑暗军团据点方式下拉 + 出征队伍预设下拉。
  * 四类任务行为恒定开启，面板不再给开关（旧版四个 checkbox 已删，旧存档同名键由 normalize 忽略）。
  * @returns {object[]}
  */
 function buildFields() {
-  var presetOptions = [{ value: 0, label: '不派兵' }];
-  for (var i = 1; i <= 8; i++) presetOptions.push({ value: i, label: '预设 ' + i });
+  var presetOptions = battlePresetOptions('不派兵');
   return [
+    {
+      // 只报 claimed 单值：完成/已领计数器同分支同增恒相等，N/N 会被误读成每日配额；未读回前不谎报 0
+      key: 'radarToday',
+      label: '今日已打',
+      type: 'text',
+      status: true,
+      get: function () {
+        return day.loaded ? String(day.claimed) : '—';
+      },
+    },
     {
       // number 渲染器只渲染 label（title/hint/max 都不吐），故 label 只留字段名，闸门口径记在这里：
       // 体力低于此值只继续领奖（3508 不扣体力），不再认领（3505）与出兵（902/1201）；填 0 抬到 1，即耗尽必停
@@ -1739,7 +1749,7 @@ function buildFields() {
     {
       // 黑暗军团据点（type 202）攻打方式：集结=1201 mt8（联盟集结，需等集结成形）；攻击=902 mt66 单人攻打（即时出兵）
       key: 'darkAction',
-      label: '黑暗军团据点（集结/攻击）',
+      label: '黑暗军团据点',
       type: 'select',
       options: [
         { value: 'rally', label: '集结' },
@@ -1747,28 +1757,11 @@ function buildFields() {
       ],
     },
     {
-      key: 'radarRow',
-      label: '出兵与进度',
-      type: 'ctrlrow',
-      table: true,
-      cells: [
-        {
-          key: 'preset',
-          label: '战斗预设',
-          title: '带兵任务用该预设（1~8）出兵；0=不派兵',
-          options: presetOptions,
-        },
-        {
-          key: 'radarStats',
-          label: '今日已领',
-          type: 'text',
-          title: '今日雷达任务成功领奖次数（无每日上限，0 点归零）',
-          get: function () {
-            // 只报一个数：原先的「完成/已领」两个计数器同分支同增、恒相等，N/N 会被误读成每日配额
-            return day.loaded ? String(day.claimed) : '-';
-          },
-        },
-      ],
+      // 带兵任务用该战斗预设（1~8）出兵；0=不派兵。与黑暗军团据点同为顶层 select 行
+      key: 'preset',
+      label: '出征队伍',
+      type: 'select',
+      options: presetOptions,
     },
   ];
 }

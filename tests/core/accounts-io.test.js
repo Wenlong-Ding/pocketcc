@@ -16,6 +16,7 @@ import {
   parseToken,
   sanitizeName,
   serializeAccount,
+  sortAccountsForDisplay,
   updateTokenInDoc,
 } from '../../extension/src/core/accounts-io.js';
 
@@ -220,6 +221,32 @@ test('listAccounts：按上次登录时间倒序', () => {
   );
 });
 
+test('sortAccountsForDisplay：当前账号置顶，其余按最后登录时间倒序，不改入参', () => {
+  const accounts = [
+    { uid: '1', lastLoginTime: 100 },
+    { uid: '2', lastLoginTime: 300 },
+    { uid: '3', lastLoginTime: 200 },
+  ];
+  // 当前账号即便最旧也排第一，其余按登录时间从新到旧
+  assert.deepEqual(
+    sortAccountsForDisplay(accounts, '1').map((x) => x.uid),
+    ['1', '2', '3'],
+  );
+  assert.deepEqual(
+    sortAccountsForDisplay(accounts, '3').map((x) => x.uid),
+    ['3', '2', '1'],
+  );
+  // 未识别当前账号时纯按登录时间倒序
+  assert.deepEqual(
+    sortAccountsForDisplay(accounts, '').map((x) => x.uid),
+    ['2', '3', '1'],
+  );
+  assert.deepEqual(
+    accounts.map((x) => x.uid),
+    ['1', '2', '3'],
+  );
+});
+
 test('serializeAccount：旧脚本字段（Uid 数字、lastLoginTime 秒、不含冗余 token 别名）', () => {
   const rec = normalizeRecord({
     name: '主号',
@@ -265,7 +292,7 @@ function makeToken(o) {
   return Buffer.from(f.join(','), 'utf8').toString('base64');
 }
 
-test('updateTokenInDoc：登录回写只刷新已存在账号，名/登录时间/兄弟记录不动', () => {
+test('updateTokenInDoc：登录回写刷新已存在账号的 token 与登录时间，名/兄弟记录不动', () => {
   const fresh = makeToken({ serverId: 4402, uid: '14179309129759', issuedAt: 1797200000000 });
   const raw = {
     v: 2,
@@ -291,11 +318,24 @@ test('updateTokenInDoc：登录回写只刷新已存在账号，名/登录时间
   const rec = r.doc.entries['14179309129759'];
   assert.equal(rec.serverInfoToken, fresh);
   assert.equal(rec.name, '主号');
-  assert.equal(rec.lastLoginTime, 1796316000000);
+  assert.equal(rec.lastLoginTime, 1797200000000);
   assert.equal(rec.savedAt, 1797300000000);
   assert.equal(rec.custom, 7);
   assert.equal(r.doc.extra, 'keep-me');
   assert.equal(r.doc.entries['13886462332905'].serverInfoToken, TOKEN_B);
+});
+
+test('updateTokenInDoc：签发时刻早于库内登录时间时不回退', () => {
+  const fresh = makeToken({ serverId: 4402, uid: '14179309129759', issuedAt: 1797200000000 });
+  const raw = {
+    v: 2,
+    entries: {
+      14179309129759: { serverInfoToken: TOKEN_A, lastLoginTime: 1797300000000 },
+    },
+  };
+  const r = updateTokenInDoc(raw, fresh, 1797400000000);
+  assert.equal(r.changed, true);
+  assert.equal(r.doc.entries['14179309129759'].lastLoginTime, 1797300000000);
 });
 
 test('updateTokenInDoc：旧扁平映射同样就地更新；token 别名跟随刷新', () => {

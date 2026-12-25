@@ -65,7 +65,7 @@ import { PilotEngine } from './pilot.js';
 import { PLANS, planIds } from './plans.js';
 import { ScoutEngine } from './scout.js';
 import { TeamEngine, sanitizeTeamUids, sanitizeTeamPresets } from './team.js';
-import { sunLocked, sessionStatusText } from './session.js';
+import { sunLocked, sessionSignText, sessionDayText } from './session.js';
 import {
   CMD_MARCH_MOVE,
   TABLE_ITEM,
@@ -78,8 +78,8 @@ import {
   BUFF_SLOT_MAX,
   QUALITY_HIGH,
 } from './constants.js';
-import { configs, findFeature, saveFeature, applyFeature } from '../../../core/registry.js';
 import { bus, EVT } from '../../../core/bus.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 /** @type {ReturnType<createLog>} feat 日志器（tag=SECRETM，沿用 createLog 大写模块名规范） */
 const log = createLog('SECRETM');
@@ -546,25 +546,15 @@ function buildEnv() {
       }
       return false;
     },
-    // 手动接管＝自动取消自动驾驶勾选（二轮收口）：用户手发 8521 与扩展 intent 不匹配时 pilot 调本口，
-    //   把面板 driveEnabled 落盘置 false 并走 applyFeature 单一路径停摆（≡ 用户手取消勾选，重启不复活）；
-    //   再 emit UI_REFRESH{rebuild} 让面板 checkbox 同步成未勾（面板关着记 pendingRebuild、开面板补）。
-    //   再次勾选即恢复（无闩锁）。已 false 直接 return（幂等：接管期间逐笔手动行军不重复落盘）。
-    driveAutoOff: function () {
-      const c = configs['secretRealm'];
-      if (!c || c.driveEnabled === false) return;
-      c.driveEnabled = false;
-      const f = findFeature('secretRealm');
-      if (!f) return;
-      saveFeature(f);
-      applyFeature(f);
-      bus.emit(EVT.UI_REFRESH, { rebuild: 'secretRealm' });
-      log.info('drive auto-off: user manual march took over (driveEnabled persisted false).');
-    },
     // boss→pilot 的在途转向快照口（1115 问题4②让位闸）：惰性读 pilot steerState，无 TO/未起回 null。
     pilotSteer: function () {
       const e = engines.drive;
       return e && typeof e.steerState === 'function' ? e.steerState() : null;
+    },
+    // boss→pilot 的威胁避战快照口（问题 6.5）：惰性读 pilot avoidState，BOSS 域避战档受击且可挪时令攻打引擎停发 8521。
+    pilotAvoid: function () {
+      const e = engines.drive;
+      return e && typeof e.avoidState === 'function' ? e.avoidState() : null;
     },
   };
 }
@@ -943,12 +933,12 @@ function run(ctx) {
     modCfg.drive.petLevel,
   );
   // 跑前录制提醒（只读提醒，不改任何面板默认值与日志等级定义）：本 feat 的决策依据几乎全在 debug，
-  //   而日志上送/报文录制两个开关缺省都是关——忘开任一 = 这场试验没有离线证据。
+  //   而默认日志等级为 info 且实时上报缺省关闭——忘调任一 = 这场试验没有离线证据。
   //   中文面板名经 %s 代入，属数据不是模板（见 core/log.js 英文例外条款）。
   log.info(
-    'rec reminder: set panel「%s」minLvl=debug and enable「%s」before this match.',
-    '日志上送',
-    '报文录制',
+    'rec reminder: set「%s」=debug and enable「%s」before this match.',
+    '日志等级',
+    '实时上报',
   );
 }
 
@@ -1060,9 +1050,27 @@ reactor.register({
       key: '_teamSession',
       type: 'text',
       label: '本周期场次',
-      section: '自动组队',
+      status: true,
       get: function () {
-        return sessionStatusText(secretRealm.activitySnapshot(), Date.now());
+        return sessionSignText(secretRealm.activitySnapshot(), Date.now());
+      },
+    },
+    {
+      key: '_teamSat',
+      type: 'text',
+      label: '周六场次',
+      status: true,
+      get: function () {
+        return sessionDayText(secretRealm.activitySnapshot(), 'sat', Date.now());
+      },
+    },
+    {
+      key: '_teamSun',
+      type: 'text',
+      label: '周日场次',
+      status: true,
+      get: function () {
+        return sessionDayText(secretRealm.activitySnapshot(), 'sun', Date.now());
       },
     },
     {
@@ -1093,7 +1101,7 @@ reactor.register({
         { value: 'leader', label: '队长模式' },
         { value: 'member', label: '队员模式' },
       ],
-      hint: '队长模式=没队伍时自动建队，并只给清单中勾选的队员审批；队员模式=只申请清单中勾选队长创建的队伍。',
+      hint: '队长模式=没队伍时自动建队，并只给清单中勾选的队员审批；队员模式=只申请清单中勾选队长创建的队伍。清单为空时队长模式照样自己开车（不审批任何人），队员模式不发包。',
     },
     {
       key: 'teamUids',
@@ -1103,36 +1111,26 @@ reactor.register({
       itemCheck: true,
       itemLabel: '玩家',
       max: 10,
-      hint: '同一份清单随模式切换含义：队长模式只审批勾选队员；队员模式只申请勾选队长的队伍。未勾选不会审批或申请。',
+      hint: '同一份清单随模式切换含义：队长模式只审批勾选队员；队员模式只申请勾选队长的队伍。未勾选不会审批或申请。队长模式清单为空=自己开车，自动建队/派兵/出发但不审批任何人。',
     },
     {
       key: 'teamAutoMarch',
       type: 'checkbox',
       label: '自动派兵',
       section: '自动组队',
-      hint: '默认关。仅给本人尚未派兵的队伍派出下面三槽预设；不自动准备、不开始战斗、不退出队伍。三槽共享兵力/英雄/军阵额度。',
+      hint: '默认关。仅给本人尚未派兵的队伍派出下面三槽战斗预设；不自动准备、不开始战斗、不退出队伍。三槽共享兵力/英雄/军阵额度。',
     },
     ...[1, 2, 3].map(function (slot) {
       return {
         key: 'teamMarchPreset' + slot,
         type: 'select',
-        label: '派兵队列 ' + slot,
+        label: '派兵战斗预设 ' + slot,
         section: '自动组队',
-        options: [
-          { value: 0, label: '空槽' },
-          { value: 1, label: '战斗预设 1' },
-          { value: 2, label: '战斗预设 2' },
-          { value: 3, label: '战斗预设 3' },
-          { value: 4, label: '战斗预设 4' },
-          { value: 5, label: '战斗预设 5' },
-          { value: 6, label: '战斗预设 6' },
-          { value: 7, label: '战斗预设 7' },
-          { value: 8, label: '战斗预设 8' },
-        ],
+        options: [{ value: 0, label: '空槽' }].concat(battlePresetOptions()),
         showIf: function (cfg) {
           return !!(cfg && cfg.teamAutoMarch);
         },
-        hint: '三槽按顺序派出，可选同一预设；0=空槽。派兵前一次性重算三槽共享额度。',
+        hint: '三槽按顺序派出，可选同一战斗预设；0=空槽。派兵前一次性重算三槽共享额度。',
       };
     }),
     {
@@ -1158,7 +1156,7 @@ reactor.register({
       key: '_teamGo',
       type: 'text',
       label: '出发状态',
-      section: '自动组队',
+      status: true,
       showIf: function (cfg) {
         return !!(cfg && cfg.teamAutoGo);
       },
@@ -1174,6 +1172,7 @@ reactor.register({
       section: '物品持有',
       sortable: true,
       orderKey: 'pickOrder',
+      nameGrow: true,
       // 两渠道共用一个目标持有量 T（行内数字）：拾取勾 on、商店补货勾 shop（channel2）——
       //   物品只有持有上限、没有渠道上限，所以两渠道共用同一份清单（补货渠道由 channel2 表达）。
       channel2: {
@@ -1213,7 +1212,7 @@ reactor.register({
       key: '_shopPlan',
       type: 'text',
       label: '商店计划',
-      section: '自动驾驶',
+      status: true,
       showIf: driveLeaderOn,
       get: function () {
         try {

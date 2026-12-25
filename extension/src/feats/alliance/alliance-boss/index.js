@@ -7,7 +7,7 @@
  *      `[from, to) → N 枚` 的规则（to=0 表示不封顶，N=0 表示该段不捐）。型号不同，所需碎片差得很远，
  *      固定枚数要么白捐要么不够，所以配的是区间规则而不是一个数；
  *      首日第一枚走「免费捐」（count:0），其余从背包扣；碎片不够就本轮放弃，不做部分捐赠；
- *   2) 能打就派预设部队（1-8）：战斗期（1）与损毁期（4）都可出手，节奏完全由 1163 的攻击冷却
+ *   2) 能打就派战斗预设（1-8）：战斗期（1）与损毁期（4）都可出手，节奏完全由 1163 的攻击冷却
  *      （回包 time = 下一刀允许时刻）决定——冷却到点就打，玩家侧没有次数上限；
  *   3) 脚本加载时多半已错过状态推送，故 run 点火先主动查一次（本地未被填充时用 1160 取全量）。
  *
@@ -69,6 +69,7 @@ import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { item } from '../../../core/item.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 
 import {
   CMD_PUSH_ALLIANCE_BOSS,
@@ -139,7 +140,7 @@ const DAILY_STATE_NAME = 'allianceBoss.daily';
 /**
  * 面板配置：
  *   donateRules=按「召唤所需碎片数」分段的代捐规则数组 [{from,to,count}]（to=0 不封顶，count=0 该段不捐），
- *   preset=攻击预设部队号（0=不攻打）
+ *   preset=攻击战斗预设号（0=不攻打）
  * @type {{donateRules:Array<{from:number,to:number,count:number}>, preset:number}}
  */
 var cfg = { donateRules: [{ from: 0, to: 0, count: 3 }], preset: 0 };
@@ -168,6 +169,8 @@ var coldMisses = 0;
 var dailyState = { date: '', donated: {}, attack: null };
 /** @type {boolean} 持久态是否已读回 */
 var dailyStateLoaded = false;
+/** @type {boolean} 日账读盘在途守卫（面板打开时懒触发读盘） */
+var dailyLoading = false;
 
 /** @type {boolean} install 幂等守卫 */
 var installed = false;
@@ -209,9 +212,21 @@ async function loadDaily() {
       // 旧 attacked（按 bossId 的一次性标记）不再使用：同一 bossId 现在允许连打，无需迁移
       dailyState.attack = saved.attack && typeof saved.attack === 'object' ? saved.attack : null;
     }
+    bus.emit(EVT.UI_REFRESH);
   } catch (err) {
     log.warn('daily state load failed, retry next run. %s', err && err.message);
   }
+}
+
+/**
+ * 面板打开兜底读盘：未启用/未跑过 run 时也能看到持久化的当日代捐/攻打；读成功会推 UI_REFRESH。
+ */
+function ensureDailyLoaded() {
+  if (dailyStateLoaded || dailyLoading) return;
+  dailyLoading = true;
+  loadDaily().finally(function () {
+    dailyLoading = false;
+  });
 }
 
 /**
@@ -288,19 +303,32 @@ function bumpDonated(bossId, n) {
 }
 
 /**
- * 面板展示的「今日已代捐」：已捐 / 命中档位的目标枚数，尾部带上匹配键「需N」
- * （没有单独的「当前型号」行了，用户靠这个尾数校对区间填得对不对；值列窄，不留冗余词）
+ * 状态区「今日代捐」：已代捐 / 命中档位的目标枚数（档位步数另见「代捐所需」行）。
  * @returns {string}
  */
 function formatTodayDonate() {
-  if (!dailyStateLoaded) return '-';
+  ensureDailyLoaded();
+  if (!dailyStateLoaded) return '—';
   var snap = gameData.allianceBoss();
-  if (!snap || !snap.bossId) return '-';
+  if (!snap || !snap.bossId) return '—';
   var want = donateTarget(snap.bossId);
   if (!want.known) return '需数未取到';
-  var need = ' · 需' + want.need; // known 已保证 need>0
-  if (want.count <= 0) return (want.idx < 0 ? '未命中' : '该段不捐') + need;
-  return donatedOf(snap.bossId) + ' / ' + want.count + need;
+  if (want.count <= 0) return want.idx < 0 ? '未命中' : '该段不捐';
+  return '已代捐 ' + donatedOf(snap.bossId) + '/' + want.count;
+}
+
+/**
+ * 状态区「代捐所需」：当前型号命中档位的召唤所需碎片数（区间匹配键，供校对规则填得对不对）。
+ * @returns {string}
+ */
+function formatDonateNeed() {
+  ensureDailyLoaded();
+  if (!dailyStateLoaded) return '—';
+  var snap = gameData.allianceBoss();
+  if (!snap || !snap.bossId) return '—';
+  var want = donateTarget(snap.bossId);
+  if (!want.known) return '需数未取到';
+  return want.need + ' 个';
 }
 
 /**
@@ -316,19 +344,33 @@ function mmss(sec) {
 }
 
 /**
- * 面板展示的「本轮攻打」：本轮刀数 + 冷却倒计时（冷却以 1163 的 time 为准）
- * （值列只有一百多 px，不带「型号」二字，否则会被省略号截断）
+ * 状态区「本轮攻打」：本轮已打刀数。
  * @returns {string}
  */
-function formatAttack() {
-  if (!dailyStateLoaded) return '-';
+function formatAttackHits() {
+  ensureDailyLoaded();
+  if (!dailyStateLoaded) return '—';
   var snap = gameData.allianceBoss();
   if (!snap || !snap.bossId) return '未攻打';
   var rec = attackRecOf(snap);
   if (!rec.hits) return '未攻打';
-  if (!isAttackable(snap.state)) return '本轮 ' + rec.hits + ' 刀';
+  return rec.hits + ' 刀';
+}
+
+/**
+ * 状态区「攻打冷却」：冷却倒计时（以 1163 的 time 为准）或可打；非可攻阶段/未攻打不显示倒计时。
+ * @returns {string}
+ */
+function formatAttackCooldown() {
+  ensureDailyLoaded();
+  if (!dailyStateLoaded) return '—';
+  var snap = gameData.allianceBoss();
+  if (!snap || !snap.bossId) return '—';
+  var rec = attackRecOf(snap);
+  if (!rec.hits) return '—';
+  if (!isAttackable(snap.state)) return '—';
   var left = rec.lockUntil - nowSec();
-  return '本轮 ' + rec.hits + ' 刀 · ' + (left > 0 ? '冷却 ' + mmss(left) : '可打');
+  return left > 0 ? mmss(left) : '可打';
 }
 
 // ── 本地数据与闸门 ────────────────────────────────────────────────────
@@ -728,7 +770,7 @@ async function donateFlow(boss, preloaded) {
 }
 
 /**
- * 该型号今日剩余应捐枚数（本地规则口径，非服务器口径）；面板已改用「已捐 / 目标」直读，现只给日志用
+ * 该型号今日剩余应捐枚数（本地规则口径，非服务器口径）；面板「今日」行已改用「已代捐 x/y · 需N」直读，现只给日志用
  * @param {number} bossId 机甲型号 id
  * @returns {number}
  */
@@ -819,7 +861,7 @@ async function attackFlow(boss) {
     return;
   }
 
-  // 预设部队 → armyListNew/heroList/trapList/formationV2/extraArmy（已按可派额度与军阵状态过滤）
+  // 战斗预设 → armyListNew/heroList/trapList/formationV2/extraArmy（已按可派额度与军阵状态过滤）
   var plan = new Battle().plan().preset(cfg.preset).adjust().build();
   if (!plan.armyListNew.length) {
     log.debug('preset %d has no dispatchable army, skip. bossId=%d', cfg.preset, boss.bossId);
@@ -864,7 +906,7 @@ async function attackFlow(boss) {
 }
 
 /**
- * 注入模块配置：面板区间规则数组 + 预设部队下拉（非法项丢弃，改值下一轮检查即生效）
+ * 注入模块配置：面板区间规则数组 + 战斗预设下拉（非法项丢弃，改值下一轮检查即生效）
  * @param {object} partial { donateRules:Array, preset:number }（toModuleCfg 产出）
  * @returns {object} 当前 cfg
  */
@@ -954,11 +996,10 @@ reactor.register({
     enabled: false,
     // 默认一条兵底规则（[0, 不封顶) → 3 枚，含每日免费那枚），不捐就改成 0 枚或删行
     donateRules: [{ from: 0, to: 0, count: 3 }],
-    preset: 0, // 攻打预设队号 0-8，0=不攻打
+    preset: 0, // 攻打战斗预设号 0-8，0=不攻打
   },
   fields: (function () {
-    var options = [{ value: 0, label: '不攻打' }];
-    for (var i = 1; i <= 8; i++) options.push({ value: i, label: '预设部队 ' + i });
+    var options = battlePresetOptions('不攻打');
     return [
       {
         key: 'donateRules',
@@ -970,33 +1011,51 @@ reactor.register({
         hint: '按召唤所需碎片数分档', // 10 个全角字≈110px，单行；「0 = 不封顶」已放进各格 title
       },
       {
-        key: 'todayDonate',
-        label: '今日已代捐',
-        section: '捐献碎片',
+        key: '_todayDonate',
+        label: '今日代捐',
         type: 'text',
+        status: true,
         get: function () {
           return formatTodayDonate();
         },
       },
       {
-        key: 'shardOwned',
-        label: '碎片持有',
-        section: '捐献碎片',
+        key: '_donateNeed',
+        label: '代捐所需',
         type: 'text',
+        status: true,
+        get: function () {
+          return formatDonateNeed();
+        },
+      },
+      {
+        key: '_shardOwned',
+        label: '碎片持有',
+        type: 'text',
+        status: true,
         get: function () {
           return String(item.amount(ITEM_SHARD));
         },
       },
-      { key: 'preset', label: '攻击部队', section: '攻打', type: 'select', options: options },
       {
-        key: 'attackState',
+        key: '_attackHits',
         label: '本轮攻打',
-        section: '攻打',
         type: 'text',
+        status: true,
         get: function () {
-          return formatAttack();
+          return formatAttackHits();
         },
       },
+      {
+        key: '_attackCooldown',
+        label: '攻打冷却',
+        type: 'text',
+        status: true,
+        get: function () {
+          return formatAttackCooldown();
+        },
+      },
+      { key: 'preset', label: '攻击战斗预设', section: '攻打', type: 'select', options: options },
     ];
   })(),
   toModuleCfg: function (c) {

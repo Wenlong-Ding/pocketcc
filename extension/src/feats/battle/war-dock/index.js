@@ -129,7 +129,7 @@ var autoOff = Object.create(null);
 var covered = false;
 /** @type {string} 兵种计数签名（1s 比对；合兵/训练落地后环与缺口角标要即时收口，不能等 30s 兜底） */
 var troopSig = '';
-/** @type {string} 预设队列签名（可派数/编队/行军队列变化；仅配置预设槽时也能 1s 内收口缺口） */
+/** @type {string} 战斗预设签名（可派数/编队/行军队列变化；仅配置预设槽时也能 1s 内收口缺口） */
 var presetSig = '';
 
 /**
@@ -149,7 +149,7 @@ function troopSigOf() {
 }
 
 /**
- * 预设队列计数签名（编队配置/目标兵种可派数/行军队列数/英雄闸）。每拍读标量，变化即重投影。
+ * 战斗预设计数签名（预设配置/目标兵种可派数/行军队列数/英雄闸）。每拍读标量，变化即重投影。
  * @returns {string}
  */
 function presetSigOf() {
@@ -477,7 +477,7 @@ function itemKeyOf(slot) {
 var SLOT_KIND_LABEL = {
   mecha: '机甲',
   troop: '兵种',
-  presetQueue: '预设队列',
+  presetQueue: '战斗预设',
   citySkill: '城皮技能',
   potion: '阿米的药剂',
   shield: '护盾',
@@ -622,7 +622,7 @@ function run(ctx) {
     },
     onPresetClick: function (t) {
       if (!t.ready) {
-        if (view) view.toast('预设编队数据同步中，稍后再试');
+        if (view) view.toast('战斗预设数据同步中，稍后再试');
         return;
       }
       presetCtl.openPlan(t, slots);
@@ -776,13 +776,13 @@ function dockTroopItems() {
   return out;
 }
 
-/** 配置页添加器分组（按两列磁贴阅读序：机甲/预设队列、部队/阿米药剂、护盾/城皮技能） */
+/** 配置页添加器分组（按两列磁贴阅读序：机甲/战斗预设、部队/阿米药剂、护盾/城皮技能） */
 function dockGroups() {
   var troops = dockTroopItems();
   // 三军合并为一个「部队」类别，进类别后再按军种二次筛选（选择器支持 subs 二级磁贴）
   return [
     { key: 'mecha', label: '机甲', items: dockMechaItems() },
-    { key: 'presetQueue', label: '预设队列', items: presetCtl.candidates() },
+    { key: 'presetQueue', label: '战斗预设', items: presetCtl.candidates() },
     {
       key: 'troop',
       label: '部队',
@@ -845,7 +845,7 @@ reactor.register({
       key: 'slots',
       type: 'dockslots',
       label: '坞槽',
-      hint: '分组即坞内一行：一组一行，组内超宽自动折行；拖动图标可在组内排序或拖到其他分组；同一机甲/兵种/预设编队/技能/药剂/护盾只能占一个槽。',
+      hint: '分组即坞内一行：一组一行，组内超宽自动折行；拖动图标可在组内排序或拖到其他分组；同一机甲/兵种/战斗预设/技能/药剂/护盾只能占一个槽。',
       groupsKey: 'slotGroups',
       groupList: function (c) {
         return normSlotGroups(c && c.slotGroups);

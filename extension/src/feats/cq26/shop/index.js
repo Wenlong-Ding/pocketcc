@@ -193,8 +193,6 @@ var rowsWarned = false;
 /** @type {boolean} 首次 2444/2441 应答的全量 dump 是否已打过（一次性固化推断形态） */
 var dumpedBuy = false;
 var dumpedRedPack = false;
-/** @type {{text:string,atSec:number}|null} 面板展示用的最近一次成交 */
-var lastDeal = null;
 
 // ── 生命周期 ──────────────────────────────────────────────────────────
 /**
@@ -988,19 +986,6 @@ function settleBuy(c, ret, costMs) {
   rejectCount[c.key] = 0;
   delete coolUntil[c.key];
   var cost = Number(c.row.gold) || 0;
-  lastDeal = {
-    text:
-      'cs' +
-      (sh ? sh.cityShowNum : '?') +
-      '·cfg' +
-      c.cfgId +
-      ' ' +
-      goodsLabel(c.row) +
-      ' -' +
-      cost +
-      '钻',
-    atSec: gameData.serverTime() | 0,
-  };
   log.info(
     'bought S%d shop=%s cfg=%d %s gold=%d left=%d/%d cost=%dms',
     sh ? sh.sid : 0,
@@ -1458,30 +1443,23 @@ function shopRows() {
 export function quotaText(used, quota) {
   var q = Number(quota) || 0;
   if (q <= 0) return '额度配置不可得';
-  if (used == null) return '本轮已抢 —/' + q; // 没快照就不报进度（下一行已写明「尚无快照」）
+  if (used == null) return '本轮已抢 —/' + q; // 没快照就不报进度（状态区密所表已标「尚无快照」）
   var u = Math.min(Math.max(0, Number(used) || 0), q); // 夹进 [0, 总次数]：不冒出「已抢 6/5」
   return '本轮已抢 ' + u + '/' + q;
 }
 
 /**
- * 面板概览摘要（type:'text' 的 get）：只留跨所聚合量（本轮进度/最近成交/拉黑）；
- *   逐所的状态已移到 infogrid（shopRows），那里才能做到一行一密所且列对齐。
+ * 状态区「本轮已抢」行的值（标签已写明口径，值只出 `已用/总次数`；无快照/无配置不谎报 0）。
+ * @param {number|null} used 本期已用次数（canBuyCnt）
+ * @param {number} quota 本期总次数
  * @returns {string}
  */
-function shopInfoText() {
-  if (!gameData.cq26IsOpen()) return 'CQ26 未开启';
-  var lines = [];
-  lines.push(quotaText(mirror ? Number(mirror.canBuyCnt) || 0 : null, resolveQuota()));
-  if (!mirror) lines.push('尚无快照（开启后自动取得）');
-  if (lastDeal) {
-    var d = new Date(lastDeal.atSec * 1000);
-    lines.push(d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + lastDeal.text);
-  }
-  var blacked = Object.keys(rejectCount).filter(function (k) {
-    return rejectCount[k] >= MAX_REJECT;
-  }).length;
-  if (blacked) lines.push('当日拉黑 (所,件) ' + blacked + ' 组');
-  return lines.join('\n');
+function quotaValue(used, quota) {
+  var q = Number(quota) || 0;
+  if (q <= 0) return '额度配置不可得';
+  if (used == null) return '—';
+  var u = Math.min(Math.max(0, Number(used) || 0), q);
+  return u + '/' + q;
 }
 
 /**
@@ -1510,6 +1488,8 @@ function buildFields() {
       key: '_shopGrid',
       type: 'infogrid',
       label: '密所状态',
+      status: true,
+      emptyText: '尚无快照（开启后自动取得）',
       columns: [
         { label: '归属区', title: '密所所在区；★=本服' },
         { label: '等级', title: '秘所等级' },
@@ -1524,12 +1504,14 @@ function buildFields() {
       hint: '倒计时为展示截止，不是开市时刻；开市由城主手动触发，插件实时感知自动抢。',
     },
     {
-      key: '_shopInfo',
+      key: '_shopQuota',
       type: 'text',
-      label: '本轮概览',
-      multiline: true,
-      inline: true,
-      get: shopInfoText,
+      label: '本轮已抢',
+      status: true,
+      get: function () {
+        if (!gameData.cq26IsOpen()) return '—';
+        return quotaValue(mirror ? Number(mirror.canBuyCnt) || 0 : null, resolveQuota());
+      },
     },
     {
       key: 'goods',

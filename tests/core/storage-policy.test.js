@@ -10,7 +10,13 @@ test('storage-policy：UID 命名空间与已登记的全局键放行', () => {
   assert.equal(P.isAllowedStorageKey('pocketcc.u123.some.slot'), true);
   assert.equal(P.isAllowedStorageKey('pocketcc.ui.iconPos'), true);
   assert.equal(P.isAllowedStorageKey('pocketcc.ui.welcomeHidden'), true);
+  assert.equal(P.isAllowedStorageKey('pocketcc.ui.theme'), true);
   assert.equal(P.isAllowedStorageKey('pocketcc.netRecord.config'), true);
+  assert.equal(
+    P.isAllowedStorageKey('pocketcc.logRecord.config'),
+    true,
+    'dashcam 复用原日志上送键',
+  );
   assert.equal(P.isAllowedStorageKey('pocketcc.feat.allianceRally'), true);
 });
 
@@ -19,6 +25,8 @@ test('storage-policy：凭证库、自启账号表、升级缓存与未知全局
   assert.equal(P.isAllowedStorageKey('pocketcc.startup'), false);
   assert.equal(P.isAllowedStorageKey('pccupd:bundle'), false);
   assert.equal(P.isAllowedStorageKey('pccupd.dev:bundle'), false);
+  assert.equal(P.isAllowedStorageKey('pocketcc.ui.logAutoExport'), false, '自动导出已移除');
+  assert.equal(P.isAllowedStorageKey('pocketcc.ui.logExportDir'), false, '导出目录已移除');
   assert.equal(P.isAllowedStorageKey('pocketcc.unknown'), false);
   assert.equal(P.isAllowedStorageKey('pocketcc.u123.'), false);
   assert.equal(P.isAllowedStorageKey(''), false);

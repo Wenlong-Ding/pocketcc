@@ -812,6 +812,12 @@ export const REJ_NOT_ARRIVED = 'enigma_realm158';
 export const REJ_TAKEN_BY_OTHER = 'enigma_realm161';
 /** @type {string} 异常操作，请再次尝试（服务器抖动的形态；8546 被拒 13 次、重试即过 → **不拉黑**） */
 export const REJ_RETRY = 'enigma_realm162';
+/**
+ * 当前队伍满血，无需治疗（8534 在队伍实际已满血时被拒）。
+ * 良性业务拒绝：**不拉黑道具**（下次掉血还要用），只把陈旧快照作废并短窗跳过重发。
+ * @type {string}
+ */
+export const REJ_HEAL_FULL = 'enigma_realm166';
 /** @type {string} 当前已在该位置，无需行军（正常语义 → 静默处理，**不拉黑**） */
 export const REJ_ALREADY_THERE = 'enigma_realm157';
 /** @type {string} 目标点不能行军 → 该点当日拉黑 */
@@ -1008,8 +1014,19 @@ export const tuning = {
    *   拿陈旧快照决定给哪支军队用道具属于「拿旧数据发写请求」（与拾取的 staleMaxMs 同理）。
    */
   healStaleMs: 6000,
+  /**
+   * 治疗：8534 撞 `enigma_realm166`（队伍满血）后的**短跳过窗**（毫秒）。
+   *   良性拒绝不拉黑道具；窗内不再发 8534（防陈旧快照在 healGapMs 节拍上反复重发被拒道具），
+   *   窗过自然恢复，期间靠 8584 / 21521 新料源刷新伤情。
+   */
+  healFullSkipMs: 5000,
   /** BOSS：状态机重扫间隔（毫秒）。21535/21521 都是 kick 唤醒源，本值只作推送漏拍的兜底 */
   bossScanMs: 2000,
+  /**
+   * BOSS：候选全被区域闸拦下（无本平台可打目标）时的退避拍（毫秒）。
+   *   防 2s 兜底拍在错区态上空转；21535/21521/21529 推送都会 kick，状态一变即醒。
+   */
+  bossAreaBlockedScanMs: 10000,
   /** BOSS：一次 8521 发出后等待 21521 刷新的**确认超时**（毫秒）；小BOSS 一轮 4.3s、大BOSS 一轮 8s */
   marchConfirmMs: 8000,
   /**
@@ -1558,6 +1575,40 @@ export const tuning = {
    * @type {number}
    */
   drivePvpFleeLossStreak: 2,
+  /**
+   * pilot：**被打飞回商店后的弱敌回落战力比**（问题 7.1）。
+   *   无空闲 BOSS 平台时，回落点须满足「驻军战力 < 我方战力 × 本比例」（8522 点信息查得的驻军战力；未知不派）。
+   * @type {number}
+   */
+  driveWeakFallbackPowerRatio: 0.8,
+  /**
+   * pilot：**手动接管暂停窗**（毫秒，问题 7.2）。检测到用户手发 8521（非本端意图）→ 暂停自动驾驶至
+   *   「抵达手动目标」或本窗超时；不再自动取消 drive 勾选。
+   * @type {number}
+   */
+  driveManualPauseMs: 120000,
+  /**
+   * pilot：**威胁态/8521 在飞时的短重试间隔**（毫秒，问题 6.1）。威胁在身且本拍未派成 evade（或 8521 仍
+   *   在飞）时不再睡满 driveScanMs，按本间隔快速重拍，抢占 5s 睡眠窗。
+   * @type {number}
+   */
+  driveThreatRetryMs: 300,
+  /**
+   * pilot：**强制位移到店后回攻的短重试间隔**（毫秒，问题 7.3）。BOSS 窗仍开但回落点战力待查询/暂无候选时
+   *   按本间隔重拍，不睡满 driveScanMs。
+   * @type {number}
+   */
+  driveForcedShopRetryMs: 3000,
+  /**
+   * pilot：**点驻军战力缓存 TTL**（毫秒，问题 7.1）。8522 点信息查得的驻军战力在此 TTL 内复用，过期后复核。
+   * @type {number}
+   */
+  drivePointPowerTtlMs: 30000,
+  /**
+   * pilot：**同一点驻军战力查询限速**（毫秒，问题 7.1）。防止对同一候选点反复发 8522。
+   * @type {number}
+   */
+  drivePointPowerQueryGapMs: 30000,
   /**
    * pilot：本场已到场打过的 BOSS 是否计入跳过账（与 `guard_policy==2` 联动）。
    *   true=跳过重复目标；false=只按石头奖励记录判（更激进，会重打同一个）。

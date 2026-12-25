@@ -41,8 +41,8 @@ var curRid = 0;
 var curRound = 0;
 /** @type {object|null} reactor ctx（取 net 底座） */
 var ctxRef = null;
-/** @type {object} 当前配置（start 注入，interval 热读 dwell/jitter） */
-var cfg = { dwellMs: 2200, jitterMs: 500, viewLevel: VIEW_LEVEL };
+/** @type {object} 当前配置（start 注入，interval 热读 dwell） */
+var cfg = { dwellMs: 2200, viewLevel: VIEW_LEVEL };
 /** @type {object} 生命周期钩子（onBlock/onProgress/onDone） */
 var hooks = {};
 /** @type {boolean} 当前块是否仍在处理（含 901 应答归并、块内清扫与进度钩子） */
@@ -258,13 +258,13 @@ const drain = createDrain({
   queue: { get: () => queue },
   alive: () => running,
   process: processBlock,
-  interval: () => cfg.dwellMs + Math.floor(Math.random() * Math.max(0, cfg.jitterMs | 0)),
+  interval: () => cfg.dwellMs,
 });
 
 /**
  * 启动一轮扫描（幂等：已在跑则忽略）。重建队列、定服号、置 running、kick drain。
  * @param {object} ctx reactor 上下文（取 net）
- * @param {object} conf {dwellMs, jitterMs, k, rid, startBlock}
+ * @param {object} conf {dwellMs, k, rid, startBlock}
  * @param {object} [hk] {onBlock, onProgress, onDone}
  * @returns {boolean} 是否真正启动
  */
@@ -328,6 +328,15 @@ export function whenIdle() {
 /** @returns {{done:number, total:number, running:boolean}} 进度快照（overlay 轮询/事件用） */
 export function progress() {
   return { done: doneCount, total: totalCount, running };
+}
+
+/** 清空进度快照（清空本区点位后调用；运行中不生效，需先 stop + whenIdle） @returns {boolean} */
+export function resetProgress() {
+  if (running) return false;
+  queue = [];
+  doneCount = 0;
+  totalCount = 0;
+  return true;
 }
 
 /** @returns {number} 本轮生效的服务器号 k（跳转时复用，0=未定） */

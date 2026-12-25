@@ -1,2 +1,5 @@
 store/
 node_modules/
+target/
+out/
+app/src-tauri/gen/

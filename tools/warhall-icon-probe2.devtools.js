@@ -67,7 +67,8 @@
   var proto = tagCmp
     ? Object.getPrototypeOf(tagCmp)
     : safe('getClassByName', function () {
-        var C = cc.js && cc.js.getClassByName ? cc.js.getClassByName('PresetMarchItemTagSelNode') : null;
+        var C =
+          cc.js && cc.js.getClassByName ? cc.js.getClassByName('PresetMarchItemTagSelNode') : null;
         return C && C.prototype;
       });
   if (proto) {

@@ -4,10 +4,15 @@ node_modules/
 extension/dist/
 extension/out/
 dashcam/store/
+dashcam/target/
+dashcam/out/
+dashcam/app/src-tauri/gen/
 warroom/
 mobile/android/
 references/
 .tools/
+artifacts/
+tools/.tmp-*
 report_sample.json
 package-lock.json
 *.log

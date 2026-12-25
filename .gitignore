@@ -28,9 +28,13 @@ nul
 .update-sign-key.pem
 # 旧壳兼容用的 HMAC 密钥（只为 1.0.0 壳生成清单 hmac 字段，长期固定）
 .update-hmac-key
+# OSS AK 凭据（publish:* 上传用；与签名密钥同放仓库根本地文件，已 gitignore，绝不入库）
+.oss-credentials.json
 
 # 逆向素材（游戏包再生品、竞对快照、分析台账）：只作本地分析用，整体不入库
-references/
+/references/
 .tools/
 # 编辑器本地配置（个人偏好，不外推给克隆者）
 .vscode/
+# macOS Finder 元数据文件
+.DS_Store

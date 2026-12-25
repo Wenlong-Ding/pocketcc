@@ -53,6 +53,7 @@
  *   core/daily-stats 日账跨页持久；面板只读行「到账 N · 加速 普x/高y」，未读回前显示 '—'。
  */
 import { createLog } from '../../../core/log.js';
+import { createBehaviorLog } from '../../../core/behavior-log.js';
 import { sleep, serverTimeSec as utilServerTimeSec, todayStr } from '../../../core/util.js';
 import { createDrain } from '../../../core/drain.js';
 import { reactor } from '../../../core/reactor.js';
@@ -70,6 +71,9 @@ import { CMD_PUSH_REWARD_GET, CMD_PUSH_GIFT_CLEAR, CMD_HERO_EQUIP_WISH_FIND_BOX 
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=TITAN_BLESSING） */
 const log = createLog('TITAN_BLESSING');
+
+/** @type {ReturnType<createBehaviorLog>} 行为日志器 */
+const behavior = createBehaviorLog('titanBlessing');
 
 /** @type {number} 泰坦祝福活动 type；同一 push 载荷 showUiType="ActivityTitanBlessing"，无独立枚举，值已真机验证 */
 const ACTIVITY_TYPE_TITAN_BLESSING = 271;
@@ -169,6 +173,13 @@ var claimLimitReached = false;
  * @type {number|null}
  */
 var periodLeft = null;
+
+/**
+ * 本期已领箱数（extra.totalNum，与 extra.left 同源互补）：null=还没读到。
+ * 供运行日志「已领 X，未领 Y」的进度展示；每次轮次 / 活动推送随 extra 锁存。
+ * @type {number|null}
+ */
+var periodTotalNum = null;
 
 /**
  * 服务器权威本人领取台账（面板「今日」到账的聚合源）：{uuid:领取ms}，含手动领取，
@@ -336,6 +347,8 @@ function onActivityChange(activity, reason) {
   var leftChanged =
     typeof extra.left === 'number' && isFinite(extra.left) && extra.left !== periodLeft;
   if (leftChanged) periodLeft = extra.left;
+  if (typeof extra.totalNum === 'number' && isFinite(extra.totalNum))
+    periodTotalNum = extra.totalNum;
   // 领取台账与 left 同源同批锁存、原子刷面板：杜绝「left 已减、到账未计」的瞬态口径差
   var recChanged = latchRec(extra);
   if (leftChanged || recChanged) bus.emit(EVT.UI_REFRESH);
@@ -352,10 +365,28 @@ function onActivityChange(activity, reason) {
         extra.left,
         extra.totalNum,
       );
+      behavior.notice(
+        '泰坦祝福本期领取已达上限（已领 ' +
+          (periodTotalNum == null ? '-' : periodTotalNum) +
+          '，剩余 ' +
+          (periodLeft == null ? '-' : periodLeft) +
+          '）',
+      );
       queue.length = 0;
       fallbackPending = false;
     } else {
-      log.info('claim quota refreshed, resume picking. left=%s', extra.left);
+      log.info(
+        'claim quota refreshed, resume picking. claimed=%s;left=%s',
+        periodTotalNum == null ? '-' : periodTotalNum,
+        periodLeft == null ? '-' : periodLeft,
+      );
+      behavior.notice(
+        '泰坦祝福本期领取额度恢复（已领 ' +
+          (periodTotalNum == null ? '-' : periodTotalNum) +
+          '，剩余 ' +
+          (periodLeft == null ? '-' : periodLeft) +
+          '）',
+      );
     }
   }
   if (reached) return;
@@ -435,8 +466,33 @@ function onRewardPush(ev) {
   if (!d || !d.uuid) return;
   var items = (d.reward && d.reward.items) || [];
   if (dailyLedger.countOnce(String(d.uuid), 'arrive')) {
-    log.info('reward received. uuid=%s;items=%d', d.uuid, items.length);
+    var cp = claimProgress();
+    log.info(
+      'reward received. uuid=%s;items=%d;claimed=%s;left=%s',
+      d.uuid,
+      items.length,
+      cp.claimed,
+      cp.left,
+    );
+    behavior.ok(
+      '泰坦祝福空投到账' +
+        (items.length ? '（' + items.length + ' 项奖励）' : '') +
+        '，本期已领 ' +
+        cp.claimed +
+        '、剩余 ' +
+        cp.left,
+    );
   }
+}
+
+/**
+ * 本期领取进度（日志用）：claimed=本期已领（extra.totalNum，缺失回落 rec_other_record 条数），left=本期未领（extra.left）。
+ * @returns {{claimed:number|string, left:number|string}}
+ */
+function claimProgress() {
+  var claimed = periodTotalNum;
+  if (claimed == null && periodRec) claimed = Object.keys(periodRec).length;
+  return { claimed: claimed == null ? '-' : claimed, left: periodLeft == null ? '-' : periodLeft };
 }
 
 /**
@@ -558,17 +614,27 @@ async function pickUpFlow(ev) {
     // 902 走旧 JSON 链路（net.send），受理时应答是整包 JSON 文本；payloadOf 归一化后再取 marchInfo（marchId + 到达时刻）
     var raw = payloadOf(ret);
     var mi = (raw && (raw.marchInfo || (raw.data && raw.data.marchInfo) || raw)) || {};
+    var cpOk = claimProgress();
     if (mi.marchId == null) {
-      log.info('pick up march started. key=%s;src=%s;code=%d;marchId64=-', key, ev.src, ret.code);
+      log.info(
+        'pick up march started. key=%s;src=%s;code=%d;marchId64=-;claimed=%s;left=%s',
+        key,
+        ev.src,
+        ret.code,
+        cpOk.claimed,
+        cpOk.left,
+      );
       return;
     }
     log.info(
-      'pick up march started. key=%s;src=%s;code=%d;marchId64=%s;marchArrive=%s',
+      'pick up march started. key=%s;src=%s;code=%d;marchId64=%s;marchArrive=%s;claimed=%s;left=%s',
       key,
       ev.src,
       ret.code,
       String(mi.marchId),
       mi.marchArrive != null ? mi.marchArrive : '-',
+      cpOk.claimed,
+      cpOk.left,
     );
     // 行军加速（勾选「启用行军加速」且配了目标剩余秒数才做）：对刚受理的拾取行军循环加速，fire-and-forget 不阻领取主流程
     if (accelEnabled && accelTargetSec > 0) {
@@ -581,12 +647,15 @@ async function pickUpFlow(ev) {
     }
     return;
   }
+  var cpRej = claimProgress();
   log.info(
-    'pick up march rejected. key=%s;src=%s;reason=code-%d;streak=%d',
+    'pick up march rejected. key=%s;src=%s;reason=code-%d;streak=%d;claimed=%s;left=%s',
     key,
     ev.src,
     ret.code,
     bumpReject(key),
+    cpRej.claimed,
+    cpRej.left,
   );
 }
 
@@ -845,6 +914,7 @@ function run(ctx) {
   fallbackSeedDone = false;
   claimLimitReached = false;
   periodLeft = null;
+  periodTotalNum = null;
   periodRec = null;
 
   if (unwatchHub) unwatchHub();
@@ -902,24 +972,42 @@ reactor.register({
       key: '_periodLeft',
       type: 'text',
       label: '本期剩余',
+      status: true,
       get: function () {
         return periodLeft == null ? '—' : String(periodLeft);
       },
     },
     {
-      key: '_dailyInfo',
+      key: '_todayArrive',
       type: 'text',
-      label: '今日',
+      label: '今日宝藏图',
+      status: true,
       get: function () {
+        dailyLedger.ensureLoaded();
         if (!dailyLedger.loaded()) return '—';
-        return (
-          '到账 ' +
-          todayArrive() +
-          ' · 加速 普' +
-          dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL) +
-          '/高' +
-          dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED)
-        );
+        return String(todayArrive());
+      },
+    },
+    {
+      key: '_todayAccelAdv',
+      type: 'text',
+      label: '今日高级加速',
+      status: true,
+      get: function () {
+        dailyLedger.ensureLoaded();
+        if (!dailyLedger.loaded()) return '—';
+        return String(dailyLedger.get('accel' + march.ITEM_SPEED_UP_ADVANCED));
+      },
+    },
+    {
+      key: '_todayAccelNormal',
+      type: 'text',
+      label: '今日普通加速',
+      status: true,
+      get: function () {
+        dailyLedger.ensureLoaded();
+        if (!dailyLedger.loaded()) return '—';
+        return String(dailyLedger.get('accel' + march.ITEM_SPEED_UP_NORMAL));
       },
     },
     {

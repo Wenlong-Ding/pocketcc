@@ -1309,8 +1309,8 @@ function buildFields() {
     {
       key: '_gatherQuota',
       type: 'text',
-      label: '采集额度',
-      section: '今日进度',
+      label: '今日采集额度',
+      status: true,
       get: function () {
         var info = snapshotForPanel();
         if (!info) return '—';
@@ -1320,8 +1320,8 @@ function buildFields() {
     {
       key: '_stealQuota',
       type: 'text',
-      label: '盗采额度',
-      section: '今日进度',
+      label: '今日盗采额度',
+      status: true,
       get: function () {
         var info = snapshotForPanel();
         if (!info) return '—';
@@ -1331,8 +1331,8 @@ function buildFields() {
     {
       key: '_helpQuota',
       type: 'text',
-      label: '协助额度',
-      section: '今日进度',
+      label: '今日协助额度',
+      status: true,
       get: function () {
         var info = snapshotForPanel();
         if (!info) return '—';
@@ -1343,7 +1343,7 @@ function buildFields() {
       key: '_marchPhase',
       type: 'text',
       label: '本轮行军',
-      section: '今日进度',
+      status: true,
       get: function () {
         var s = marchSnapshot();
         if (s.phase === 'IDLE') return '空闲';

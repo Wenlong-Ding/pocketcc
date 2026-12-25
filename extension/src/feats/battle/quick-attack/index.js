@@ -3,8 +3,8 @@
  *
  * 世界地图打开目标面板时，用键盘快捷键对面板目标发起行军（默认 902 MARCH_WORLD_POINT；
  * 同盟增援类分支走 1205 ALLIANCE_Defend，见下）：
- *   [1]-[8]      以对应预设编队单次攻击；
- *   Shift+[1]-[8] 三连：第 1 发该预设，随后 2 发最小出征（Battle.plan().minimal()），次间固定间隔 TRIPLE_INTERVAL_MS。
+ *   [1]-[8]      以对应战斗预设单次攻击；
+ *   Shift+[1]-[8] 三连：第 1 发该战斗预设，随后 2 发最小出征（Battle.plan().minimal()），次间固定间隔 TRIPLE_INTERVAL_MS。
  *
  * 归属分流与「出征上限」（增援类目标都有容量，发多了服务器拒/截断）：
  *   - 玩家城（NWorldCityPopup）：面板自己算好的 `_btnType`（0 ENEMY / 1 SELF / 2 FRIEND，源码实证
@@ -1791,7 +1791,7 @@ function dispatchFire(digit, triple) {
       heroChk.expected,
       heroChk.ready,
     );
-    ui.toast('预设英雄未全部归队，未发兵');
+    ui.toast('战斗预设英雄未全部归队，未发兵');
     return;
   }
 
@@ -2052,7 +2052,7 @@ async function attackFlow(spec, target, planList, branch, comp) {
         heroChk.ready,
       );
       await revertSkinOnAbort(full, swap);
-      ui.toast('预设英雄未全部归队，未发兵');
+      ui.toast('战斗预设英雄未全部归队，未发兵');
       return;
     }
 
@@ -2422,7 +2422,7 @@ const TOUCH_BAR_FIELDS = [
 
 /**
  * 面板字段：开关 + 两张皮 + 待机档 + 两行说明。
- * 说明文字用 type:'note'（renderCheckbox 不消费 hint，挂在开关上会静默不渲染）。
+ * 说明文字用 type:'note'（纯静态整行说明，不挂配置键）。
  * 三张皮的选择**不做 showIf 收起**：玩家要在翻开关之前就能先把皮挑好（选项表同步读本地数据，不发包）。
  * @type {Array<object>}
  */
@@ -2433,9 +2433,8 @@ const SKIN_SWAP_FIELDS = [
     type: 'note',
     section: '城皮切换',
     text:
-      '每次出征前自动换上「出征皮肤」多带兵，部队一出发就马上换回「主战皮肤」，加成按主战皮肤算。' +
-      '两张都挑好才会换：任一张留「未选择」、或两张挑成同一个，就一张也不换。' +
-      '当前穿的是默认城皮（1 格小城）时也不换：保留藏城用的小城，不会自动换成大城皮。',
+      '出征前换「出征皮肤」多带兵，出发后立即换回「主战皮肤」（加成按主战算）。' +
+      '两皮都选且不同、当前非默认城皮（1 格小城）时才切换。',
   },
   {
     key: 'swapSkinMarch',
@@ -2463,14 +2462,14 @@ const SKIN_SWAP_FIELDS = [
     type: 'note',
     section: '城皮切换',
     text:
-      '部队开始返程时把城换回「待机皮肤」：选「主战皮肤」防御最强，但下次出征要多等约 2 秒；' +
-      '选「出征皮肤」点了就走，防御弱一档。皮肤过期后自动不再换。',
+      '返程时换回「待机皮肤」：主战皮肤防御强，下次出征约多等 2 秒；' +
+      '出征皮肤可立即出发，防御弱一档。皮肤过期后自动停用。',
   },
 ];
 
 /**
  * 面板字段：「缺格补兵」区段（补兵随功能常开，范围由预设推导，仅留一行说明）。
- * 说明文字用 type:'note'（renderCheckbox 不消费 hint，挂在开关上会静默不渲染）。
+ * 说明文字用 type:'note'（纯静态整行说明，不挂配置键）。
  * @type {Array<object>}
  */
 const REFILL_FIELDS = [
@@ -2479,8 +2478,8 @@ const REFILL_FIELDS = [
     type: 'note',
     section: '缺格补兵',
     text:
-      '队伍有空位时自动补兵：以预设中本队军种（按出征英雄军种）最高等级兵种为上限，从该等级向下找闲置部队补满；' +
-      '该最高级是雷神时才会用雷神。预设没配英雄时按全部预设兵种的最高级补。',
+      '有空位时自动补满闲置兵，上限取预设本队军种的最高兵种等级（未配英雄看全部兵种）；' +
+      '仅最高级为雷神才补雷神。',
   },
 ];
 

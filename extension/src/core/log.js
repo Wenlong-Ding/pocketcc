@@ -49,6 +49,8 @@
  */
 
 // ── 外运 sink（dashcam 日志上送的唯一 tee 点）───────────────────────
+// 系统日志只有两个出口：浏览器 Console + 本 sink（core/log-collect.js → dashcam）。
+// 面板/浮窗不再提供系统日志诊断视图；面向玩家核对的行为日志是独立子系统（core/behavior-log.js）。
 // 约定见 setSink：同步、极薄（push 即返）、失败静默；关开关 = setSink(null) 摘钩，
 // hot path 回落到一次判空。未占位消费的尾参（rest）原样引用交出，
 // 由消费侧（log-collect）**当帧串化并截断**——rest 可能是本拍共享的池化对象，延迟序列化会采到改写后的脏数据。

@@ -62,6 +62,7 @@ import { gameData, bits } from '../../../core/game-api.js';
 import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 import { CODE_NOT_SENT, parseData, rejectText } from '../../../core/util.js';
 
 import { CMD_INFO, CMD_CLAIM, PUSH_DB_INFO } from './constants.js';
@@ -689,12 +690,10 @@ function buildDefaults() {
 }
 
 /** @type {object[]} 战斗预设下拉项（1~8；与 cq26/train.js、alliance-boss.js 同口径，select 回写保留原类型） */
-var presetOptions = [1, 2, 3, 4, 5, 6, 7, 8].map(function (i) {
-  return { value: i, label: '预设部队 ' + i };
-});
+var presetOptions = battlePresetOptions();
 
 /**
- * 面板 fields：2 行只读状态置顶（纯读 2171 快照，零额外请求）+ 4 个可调项。
+ * 面板 fields：3 行只读状态置顶（纯读 2171 快照，零额外请求）+ 4 个可调项。
  *   状态置顶是 CQ26 家族统一口径（当前状态放卡片最前边）。
  * 刻意**不列 `enabled` 字段**：功能卡片标题行已有一个直驱 `enabled` 的开关（core/ui/panel.js 的
  *   renderFeatureCard），再出一行同义 checkbox 属重复控件，两个入口易被读成两个独立闸门。
@@ -706,7 +705,7 @@ function buildFields() {
       key: '_turn',
       type: 'text',
       label: '本场',
-      section: '今日进度',
+      status: true,
       get: function () {
         var s = SNAP;
         if (!s) return '—';
@@ -724,12 +723,23 @@ function buildFields() {
     {
       key: '_join',
       type: 'text',
-      label: '参与 / 波数',
-      section: '今日进度',
+      label: '今日参与',
+      status: true,
       get: function () {
         var s = SNAP;
         if (!s) return '—';
-        return (s.join > 0 ? '已参与' : '未参与') + ' · 守住 ' + s.wave + ' 波';
+        return s.join > 0 ? '已参与' : '未参与';
+      },
+    },
+    {
+      key: '_wave',
+      type: 'text',
+      label: '今日守住波数',
+      status: true,
+      get: function () {
+        var s = SNAP;
+        if (!s) return '—';
+        return s.wave + ' 波';
       },
     },
     {
@@ -752,10 +762,10 @@ function buildFields() {
     {
       key: 'preset',
       type: 'select',
-      label: '驻防预设队伍',
+      label: '驻防战斗预设',
       section: '驻防（占 1 条行军队列）',
       options: presetOptions,
-      hint: '部队会在逐波防守中被消耗，选一支「愿意交出去」的队伍',
+      hint: '部队会在逐波防守中被消耗，选一支「愿意交出去」的战斗预设',
     },
     {
       key: 'claim',

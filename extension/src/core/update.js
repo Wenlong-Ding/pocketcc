@@ -404,7 +404,7 @@ export function makeLatest({
 
 /**
  * 生成 shell.json：parseShell 的生产侧对偶，两者同住本模块以守住「清单字段名单一真相」。
- * 消费方是 scripts/publish-oss.mjs（构建期，带 --shell 时）；客户端不引用它，打包时被 tree-shake 掉。
+ * 消费方是 scripts/publish-oss.mjs（构建期，npm run pack:extension:shell 时）；客户端不引用它，打包时被 tree-shake 掉。
  * @param {{latest?:string, id?:string, file?:string, sha256?:string, size?:number, notes?:string, publishedAt?:string}} [p] 本次壳发布的产物信息
  * @returns {object} 可直接 JSON.stringify 上 OSS 的清单
  */

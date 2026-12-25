@@ -44,7 +44,7 @@
  * 当日次数口径（定稿）：行军类计**奖励到账**（非派遣受理）——使徒奖励邮件经 push 10264 PUSH_SINGLE_MAIL
  *   实时下发（报文实证 dashcam store 全量扫描 .reviewtmp/daily-mail-probe.mjs），标题字面匹配
  *   mail_title_3289「【重装母舰宝藏】攻击重装母舰使徒奖励」，按邮件 id 去重 countOnce（跨页重推不重计），
- *   core/daily-stats 日账跨页持久；无分母文案「今日 N 次」，未读回前显示 '—'。
+ *   core/daily-stats 日账跨页持久；无分母文案「N 次」，未读回前显示 '—'。
  */
 import { CODE_NOT_SENT, sleep, parseData } from '../../../core/util.js';
 import { createLog } from '../../../core/log.js';

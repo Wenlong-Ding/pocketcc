@@ -68,3 +68,22 @@ test('难民营配额只拦开信、不拦消费；扫描失败不推断无营�
     '开信冷却缺失：落点丢失/扫描失败时会盲开连发',
   );
 });
+
+test('成功集结后清零开信冷却（回城唤醒可直接开下一封，不白等 60s）', () => {
+  const src = readFileSync(srcPath, 'utf8');
+  const step = src.match(/async function refugeeCampStep\([\s\S]*?\n\}/);
+  assert.ok(step, 'refugeeCampStep 实现缺失');
+  const body = step[0];
+  const consumeOk = body.match(/if \(ret\.ok\) \{[\s\S]*?\n {4}\}/);
+  assert.ok(consumeOk, '消费集结成功分支缺失');
+  assert.ok(
+    /lastLetterAt\s*=\s*0;/.test(consumeOk[0]),
+    '消费集结成功后必须清零 lastLetterAt：否则回城唤醒会撞开信冷却被静默跳过，每轮白等 60s 兜底拍',
+  );
+  const openRallyOk = body.match(/if \(ret2\.ok\) \{[\s\S]*?\n {2}\}/);
+  assert.ok(openRallyOk, '开信+集结成功分支缺失');
+  assert.ok(
+    /lastLetterAt\s*=\s*0;/.test(openRallyOk[0]),
+    '开信+集结成功后必须清零 lastLetterAt：否则回城唤醒会撞开信冷却被静默跳过，每轮白等 60s 兜底拍',
+  );
+});

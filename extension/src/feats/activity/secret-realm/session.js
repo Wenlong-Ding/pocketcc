@@ -131,15 +131,14 @@ function clockText(ms, nowMs) {
 }
 
 /**
- * 面板只读状态行：本人报名场次 + 本周期两场时刻。
- *   报名状态放最前：窄面板截断时先保住「本号打哪场」这个关键信息（两场时刻在后被截掉也不影响判断）。
+ * 面板「本周期场次」状态行：本人报名状态（不含两场时刻）。
  *   报名场次按 fightMs 精确匹配两场（与 sessionGate 同口径），匹配不上只报时刻，不猜。
  *   未报名且周六已过、周日未开打时补一句自动登记/截止提示（战备开始 = sunMs-prepareSec）。
  * @param {object|null} snap activitySnapshot
  * @param {number} nowMs 当前毫秒
  * @returns {string} 无快照回 '—'
  */
-export function sessionStatusText(snap, nowMs) {
+export function sessionSignText(snap, nowMs) {
   if (!snap) return '—';
   const satMs = daySessionMs(snap, 'sat');
   const sunMs = daySessionMs(snap, 'sun');
@@ -156,5 +155,34 @@ export function sessionStatusText(snap, nowMs) {
         ? '未报名（' + clockText(cutMs, nowMs) + ' 自动登记周日）'
         : '未报名（报名已截止）';
   }
-  return sign + ' · 周六 ' + clockText(satMs, nowMs) + ' · 周日 ' + clockText(sunMs, nowMs);
+  return sign;
+}
+
+/**
+ * 面板「周六场次 / 周日场次」状态行：该场开战时刻（MM-DD HH:mm，已过补「(已过)」）。
+ * @param {object|null} snap activitySnapshot
+ * @param {string} day 'sat'|'sun'
+ * @param {number} nowMs 当前毫秒
+ * @returns {string} 无快照/无该场回 '—'
+ */
+export function sessionDayText(snap, day, nowMs) {
+  if (!snap) return '—';
+  return clockText(daySessionMs(snap, day), nowMs);
+}
+
+/**
+ * 兼容聚合文案：报名状态 + 两场时刻（保留给旧调用/测试；展开面板已拆成三行状态字段）。
+ * @param {object|null} snap activitySnapshot
+ * @param {number} nowMs 当前毫秒
+ * @returns {string} 无快照回 '—'
+ */
+export function sessionStatusText(snap, nowMs) {
+  if (!snap) return '—';
+  return (
+    sessionSignText(snap, nowMs) +
+    ' · 周六 ' +
+    clockText(daySessionMs(snap, 'sat'), nowMs) +
+    ' · 周日 ' +
+    clockText(daySessionMs(snap, 'sun'), nowMs)
+  );
 }

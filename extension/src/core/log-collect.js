@@ -2,8 +2,8 @@
  * pocketcc.logCollect — 日志上送器（可挂载，默认关）
  *
  * 职责：把 log.js 的 tee（setSink）转成「流式缓冲 + 定时批量 POST 到本地 dashcam /log」。
- * 与报文录制（net-collect）是**两个独立开关、两个接收端点**：
- *   - 报文：会话制（面板开→关一段），带业务标签 note，dashcam 定稿命名；
+ * 与报文录制（net-collect）由同一开关（运行日志卡头「实时上报」）驱动，落两个不同接收端点：
+ *   - 报文：会话制（开→关一段），带业务标签 note，dashcam 定稿命名；
  *   - 日志：长期常开、无业务语义，接收端按小时轮转直写，本侧无 done 概念。
  *
  * 异步纪律（镜像 net-collect，六条逐条对齐）：
@@ -18,7 +18,7 @@
  *   6. 失败纪律：无接收器/异常一律 try/catch 吞掉 + 限频告警，绝不阻断游戏与 console 输出。
  * 自录回声：本模块与 REC 的日志器均 quiet（只进 console），flush 路径不会喂自己。
  *
- * 挂载性：面板「日志上送」勾选 → registry apply 调 start(cfg)；取消 → stop()。
+ * 挂载性：运行日志卡头「实时上报」开关（configs.dashcam.enabled）→ registry apply 调 start(cfg)；关闭 → stop()。
  * 不自启：与 net-collect 同，由 registry internal 功能经面板开关驱动。
  */
 import { createLog, setSink } from './log.js';
@@ -26,6 +26,7 @@ import { NS } from './constants.js';
 import { getUid } from './player.js';
 import { loopbackUrl, portFromConfig } from './dashcam-endpoint.js';
 import { redactJsonText } from './redact.js';
+import { logLevelAllows, normalizeLogLevel } from './log-level.js';
 
 /**
  * 上送器接口具名导出（供 registry 走 ESM import，口径同 netCollectApi）。
@@ -68,23 +69,19 @@ export let logCollectApi = null;
   var MAX_LINES = 5000;
   /** @type {number} 因溢出丢弃的条数（flush 成功交接后复位；失败则并入待重发行数） */
   var dropped = 0;
-  /** @type {number} 单行 msg 硬上限：防「网络日志+日志上送」时全量 PB 载荷把缓冲撑爆/折叠比对退化成巨串比较 */
+  /** @type {number} 单行 msg 硬上限：防系统日志全量 PB 载荷把缓冲撑爆/折叠比对退化成巨串比较 */
   var MAX_MSG = 2048;
   /** @type {boolean} flush 失败是否已告警（防刷屏，落一次盘后复位） */
   var flushWarned = false;
 
   /**
-   * 级别过滤器（只升不降档）：
+   * 级别过滤器（只升不降档），与日志浮窗共用 core/log-level.js 的档位序：
    * minLvl=debug 全收；info 收 info+warn+error；warn 收 warn+error；error 只收 error。
-   * error 必须显式列档：否则新增等级会靠「缺省 info 档」的兼容分支被收，改语义时静默漏。
    * @param {string} lvl
    * @returns {boolean}
    */
   function lvlOk(lvl) {
-    if (cfg.minLvl === 'debug') return true;
-    if (lvl === 'error') return true; // error 高于任何档位，恒收
-    if (cfg.minLvl === 'warn') return lvl === 'warn';
-    return lvl !== 'debug'; // 缺省 info 档
+    return logLevelAllows(lvl, cfg.minLvl);
   }
 
   /**
@@ -225,10 +222,7 @@ export let logCollectApi = null;
       port: portFromConfig(config, 'logUrl'),
       flushSec:
         config && typeof config.flushSec === 'number' && config.flushSec > 0 ? config.flushSec : 5,
-      minLvl:
-        config && /^(debug|info|warn|error)$/.test(String(config.minLvl || ''))
-          ? config.minLvl
-          : 'info',
+      minLvl: normalizeLogLevel(config && config.minLvl),
     };
     if (running) syncUid();
     restartTimer();

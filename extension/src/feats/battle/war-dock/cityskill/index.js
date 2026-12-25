@@ -251,8 +251,9 @@ export function createCitySkill(options) {
     var dailyLock = per > 0 && st.dailyCnt >= per;
     var nextZero = dailyLock ? gameData.nextDailyResetTs(now) : 0;
     var cdEnd = dailyLock ? Math.max(st.endTime, nextZero) : st.endTime;
-    // 每日锁的冷却可能被游戏从 CDTime 抬到次日 0 点：总长优先用本端施放时刻，缺失再按「CDTime-cd_time」反推（须落在过去），
-    // 都取不到则留 0（满圈 + 副标题倒计时，不伪造比例）
+    // 每日锁的恢复点是次日 0 点：环总长按「今日 0 点 → 恢复点」整段算——刷新后施放时刻丢失时，
+    // 仍能表达当天剩余时长（否则总长为 0，环永远满格、看不出 CD 流逝）。
+    // 恢复点被自身 CD 顶到 0 点之后时按同一锚点顺延；仅时钟缺失（nextZero=0）才退回施放时刻，都取不到留 0（满圈 + 副标题倒计时）。
     var cdSec = Math.max(0, Number(cfg && cfg.cd_time) || 0);
     var cdStart = castAt[skinId] > 0 ? castAt[skinId] : 0;
     if (!cdStart && cdSec > 0 && st.endTime > now) {
@@ -260,8 +261,14 @@ export function createCitySkill(options) {
       if (guess <= now) cdStart = guess;
     }
     var total = cdSec;
-    if (dailyLock) total = cdStart > 0 && cdStart < cdEnd ? cdEnd - cdStart : 0;
-    else if (!(total > 0) && cdStart > 0 && cdStart < cdEnd) total = cdEnd - cdStart;
+    if (dailyLock) {
+      total =
+        nextZero > 0
+          ? cdEnd - (nextZero - 86400)
+          : cdStart > 0 && cdStart < cdEnd
+            ? cdEnd - cdStart
+            : 0;
+    } else if (!(total > 0) && cdStart > 0 && cdStart < cdEnd) total = cdEnd - cdStart;
 
     var buff = owned ? gameData.citySkillBuff(skinId) : null;
     var effectEnd = buff ? Number(buff.endTime) || 0 : 0;

@@ -1,7 +1,7 @@
 // 特征存储 + 运行时编排。功能 descriptor 的单一真相在各功能模块的 reactor.register（经 reactor.list() 收集）；
 // internal 特例（不经 reactor）descriptor 留在下方 INTERNAL_FEATURES：reconnect 由 session hook 直读 configs.reconnect；
 // keepAlive 由 apply 回调驱动 window.pocketccAntiThrottle（后台保活档位）；
-// netLog / eventLog 分别由 apply 回调驱动 net.setLog / event.setLog（两个互不相干的独立开关，各自存储）。
+// dashcam 由 apply 回调驱动 net-collect/log-collect 双采集器（系统设置内「运行日志」功能卡的实时上报开关）。
 // 面板层级（类别→组→子项）由 core/menu.js 声明，descriptor 只管字段/存储/默认值；
 // 启用勾选即 configs[id].enabled（组闸门级联出的 enabled 变化也走同一真相字段，reactor 无感知）。
 // configs 是 id→合并后配置对象（identity 稳定，session hook / 面板实时读它），在 loadAllConfigs() 里填充——
@@ -21,9 +21,16 @@ import { eventApi } from './event.js';
 import { netCollectApi } from './net-collect.js';
 import { logCollectApi } from './log-collect.js';
 import { portFromUrl } from './dashcam-endpoint.js';
+import { dashcamAvailable } from './host.js';
 
 /** @type {ReturnType<createLog>} 模块日志器（tag=REGISTRY） */
 const log = createLog('REGISTRY');
+/** @type {ReturnType<createLog>} 运行日志生命周期日志器（tag=DASHCAM，与采集器 quiet 日志分离） */
+const logDashcam = createLog('DASHCAM');
+/** @type {boolean} 实时上报当前开启态：仅状态翻转时播报生命周期，重复 apply 不刷屏 */
+let dashcamRunning = false;
+/** @type {string} 上次启动端口：运行中切换端口时补报重启 */
+let dashcamPort = '';
 
 /**
  * 不经 reactor 的 internal 功能：无独立模块，descriptor 在此声明。reconnect 排面板最前。
@@ -60,124 +67,68 @@ const INTERNAL_FEATURES = [
     },
   },
   {
-    // 网络日志：internal 功能，enabled 即 net 模块的 log 开关。无独立模块/无可调参数，
-    // 翻动启用勾选 → applyFeature 调 apply → net.setLog。net 句柄走 net.js 具名导出 netApi（与总线同源）。
-    id: 'netLog',
-    label: '网络日志',
-    storageKey: 'pocketcc.netLog.config',
-    internal: true,
-    defaults: { enabled: false },
-    fields: [],
-    apply: (cfg) => {
-      const net = netApi;
-      if (net && net.setLog) net.setLog(!!(cfg && cfg.enabled));
-    },
-  },
-  {
-    // 事件日志：与网络日志平行的独立开关（不同存储键、不同模块），开一个不影响另一个。
-    // enabled → event.setLog：开启期间包 EVENT.emit 打印全量游戏事件，关闭即摘。
-    // 句柄走 event.js 具名导出 eventApi（与总线同源）。
-    id: 'eventLog',
-    label: '事件日志',
-    storageKey: 'pocketcc.eventLog.config',
-    internal: true,
-    defaults: { enabled: false },
-    fields: [],
-    apply: (cfg) => {
-      const event = eventApi;
-      if (event && event.setLog) event.setLog(!!(cfg && cfg.enabled));
-    },
-  },
-  {
-    // 报文录制（黑匣子）：internal 功能，enabled 即 net-collect 录制器的开关。开启→start(cfg) 注册
-    // net.stream 全量录制并按 flushSec 落盘；关闭→stop() 解除采集（hot path 回到零开销）。
-    // 转发地址/落盘间隔随 UID 持久化；句柄走 net-collect.js 具名导出 netCollectApi（与总线同源）。
-    id: 'netRecord',
-    label: '报文录制',
-    storageKey: 'pocketcc.netRecord.config',
-    internal: true,
-    version: 2,
-    // v1 存的是完整 ingestUrl；v2 只存端口（主机固定 127.0.0.1）。旧自定义 loopback 端口搬过来，外部 URL 丢弃。
-    migrate: (cfg, from) => {
-      if (from < 2 && typeof cfg.ingestUrl === 'string') {
-        const p = portFromUrl(cfg.ingestUrl);
-        if (p != null) cfg.port = p;
-      }
-      return cfg;
-    },
-    defaults: { enabled: false, port: 7391, flushSec: 2, note: '' },
-    fields: [
-      {
-        key: 'port',
-        type: 'number',
-        label: '本机端口',
-        placeholder: '7391（仅 127.0.0.1）',
-        min: 1,
-        max: 65535,
-        step: 1,
-      },
-      { key: 'flushSec', type: 'number', label: '落盘间隔(秒)', min: 1, step: 1 },
-      { key: 'note', type: 'string', label: '本次标签', placeholder: '如：芯片祝福STEP2（可空）' },
-    ],
-    apply: (cfg) => {
-      const rc = netCollectApi;
-      if (!rc) return;
-      if (cfg && cfg.enabled) rc.start(cfg);
-      else rc.stop();
-    },
-  },
-  {
-    // 日志上送（dashcam 双记录之二）：与报文录制平行的**独立开关**——生命周期不同：
-    // 报文是会话制（带业务标签 note、定稿命名），日志长期常开（无业务语义，接收端按天归段直写、超保险丝滚 -NN 序号段）。
-    // 开启→log-collect start(cfg) 挂 log.js sink；关闭→stop() 摘钩（hot path 回落一次判空）。
-    // 句柄走 log-collect.js 具名导出 logCollectApi（与总线同源）。
-    id: 'logRecord',
-    label: '日志上送',
+    // 运行日志卡（系统设置内功能卡，独立行为日志浮窗 + Ctrl+L）：系统日志设置（等级/实时上报/端口）与行为日志清空由面板卡片管理；
+    // 浮窗只展示独立的行为日志（core/behavior-log.js），不受本开关与 minLvl 影响，三端恒可用；
+    // enabled 即本机 dashcam 采集总开关（实时上报）：开启时同时启动报文录制（固定 2s 落盘、无业务标签）与日志上送；
+    // 关闭时停止两个采集器；无本机 dashcam 宿主不启动采集器，并禁用实时上报/端口设置。
+    // 复用原日志上送存储键；version 4 将旧默认等级 info 迁移为用户可选的默认 debug。
+    id: 'dashcam',
+    label: '运行日志',
+    panelHotkey: 'Ctrl+L',
     storageKey: 'pocketcc.logRecord.config',
     internal: true,
-    version: 2,
+    version: 4,
     migrate: (cfg, from) => {
       if (from < 2 && typeof cfg.logUrl === 'string') {
         const p = portFromUrl(cfg.logUrl);
         if (p != null) cfg.port = p;
       }
+      // 旧面板从未暴露 minLvl，存量 info 都是旧默认值；升级后默认 debug。
+      if (from < 4 && cfg.minLvl === 'info') cfg.minLvl = 'debug';
       return cfg;
     },
-    defaults: { enabled: false, port: 7391, flushSec: 5, minLvl: 'info' },
+    defaults: { enabled: false, port: 7391, flushSec: 5, minLvl: 'debug' },
     fields: [
       {
         key: 'port',
         type: 'number',
         label: '本机端口',
-        placeholder: '7391（仅 127.0.0.1）',
+        placeholder: '7391',
         min: 1,
         max: 65535,
         step: 1,
       },
-      { key: 'flushSec', type: 'number', label: '上送间隔(秒)', min: 1, step: 1 },
-      {
-        key: 'minLvl',
-        type: 'select',
-        label: '最低级别',
-        options: [
-          { value: 'debug', label: 'debug' },
-          { value: 'info', label: 'info' },
-          { value: 'warn', label: 'warn' },
-          { value: 'error', label: 'error' },
-        ],
-      },
     ],
     apply: (cfg) => {
+      const nc = netCollectApi;
       const lc = logCollectApi;
-      if (!lc) return;
-      if (cfg && cfg.enabled) lc.start(cfg);
-      else lc.stop();
+      if (!dashcamAvailable() || !(cfg && cfg.enabled)) {
+        if (nc) nc.stop();
+        if (lc) lc.stop();
+        if (dashcamRunning) {
+          dashcamRunning = false;
+          dashcamPort = '';
+          logDashcam.info('real-time capture stopped.');
+        }
+        return;
+      }
+      if (nc) nc.start(Object.assign({}, cfg, { flushSec: 2, note: '' }));
+      if (lc) lc.start(cfg);
+      const port = cfg.port != null && cfg.port !== '' ? String(cfg.port) : '';
+      if (!dashcamRunning) {
+        dashcamRunning = true;
+        dashcamPort = port;
+        logDashcam.info('real-time capture started. port=%s', port || '-');
+      } else if (dashcamPort !== port) {
+        dashcamPort = port;
+        logDashcam.info('real-time capture restarted. port=%s', port || '-');
+      }
     },
   },
 ];
 
 /**
- * 全部面板条目：internal 特例在前，其余按 reactor 注册顺序（= content.entry 的 feat import 顺序）。
+ * 全部面板条目：internal 特例在前，其余按 reactor 注册顺序（= remote.entry.js 的 feat import 顺序）。
  * @returns {object[]} descriptor 数组
  */
 export function features() {
@@ -514,7 +465,7 @@ function moduleCfg(f, cfg) {
 
 /**
  * 按当前配置驱动一个功能的运行时（唯一 dispatch 路径：启动/降级补载/面板热更都经它，不再各自分叉）。
- *   internal：有 apply 回调的（keepAlive/netLog/eventLog/netRecord/logRecord）调之驱动对应 core 模块；
+ *   internal：有 apply 回调的（keepAlive/dashcam）调之驱动对应 core 模块；
  *   无 apply 的（自动重连）内联 no-op，由 session hook 直读 configs.reconnect。
  *   其余功能：无条件把 {enabled, ...toModuleCfg(秒→毫秒)} 推给 reactor.setConfig，由门控决定起停
  *   （enabled:false 也推——面板关开关靠它 pause；启动期“只推启用”的策略在 startFeatures 过滤）。

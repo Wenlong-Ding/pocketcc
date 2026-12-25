@@ -11,6 +11,8 @@ export default [
       // extension 的分发出口（minified 壳 + 待上传件，非源码；dev 不出包）
       'extension/out/**',
       'dashcam/store/**',
+      'dashcam/target/**',
+      'dashcam/out/**',
       'references/**',
       '.qoder/**',
       // 非交付物、独立工程边界，从产品门禁中显式排除（降噪，与 .prettierignore 对齐）：
@@ -89,20 +91,32 @@ export default [
     },
   },
 
-  // ---- Node 侧：dashcam 服务（ESM）与构建脚本 ----
+  // ---- Node 侧：dashcam 离线分析/维护脚本（ESM）与构建脚本 ----
   {
     files: [
-      'dashcam/**/*.js',
+      'dashcam/*.js',
+      'dashcam/lib/**/*.js',
       'extension/mail-gateway/{server,register-native-host}.mjs',
       'esbuild.config.mjs',
       'scripts/**/*.mjs',
       'mobile/scripts/**/*.mjs',
       'tools/**/*.mjs',
+      'skills/**/*.mjs',
     ],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
       globals: { ...globals.node },
+    },
+  },
+
+  // ---- dashcam Tauri 面板前端（浏览器环境，window.__TAURI__ 运行时注入）----
+  {
+    files: ['dashcam/app/ui/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2024,
+      sourceType: 'script',
+      globals: { ...globals.browser },
     },
   },
 

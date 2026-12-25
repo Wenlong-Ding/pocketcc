@@ -55,6 +55,7 @@ import { storage } from '../../../core/storage.js';
 import { Battle } from '../../../core/battle.js';
 import { march } from '../../../core/march.js';
 import { createCycle } from '../../../core/cycle.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 import { fmtLargeNum } from '../../../core/map.js';
 import { CODE_NOT_SENT, parseData, rejectText, todayStr } from '../../../core/util.js';
 
@@ -627,9 +628,7 @@ function readInfo(idx) {
 
 // ── descriptor ────────────────────────────────────────────────────────
 /** @type {object[]} 战斗预设下拉项（1~8；与 cq26/mammoth.js、train.js 同口径，select 回写保留原类型） */
-var presetOptions = [1, 2, 3, 4, 5, 6, 7, 8].map(function (i) {
-  return { value: i, label: '预设部队 ' + i };
-});
+var presetOptions = battlePresetOptions();
 
 /**
  * 面板 defaults。
@@ -651,39 +650,40 @@ function buildFields() {
     {
       key: '_today',
       type: 'text',
-      label: '今日攻打',
-      section: '进度',
+      label: '今日巨熊',
+      status: true,
       get: function () {
         // 每只当日只打一次 ⇒ 只数即次数；取持久化的 doneSet（跨页面重载不丢），不再用会归零的内存计数
-        return gameData.cq26IsOpen() ? doneSet.size + ' 只' : '—';
+        return gameData.cq26IsOpen() ? '已打 ' + doneSet.size + ' 只' : '—';
       },
     },
     {
       key: '_damage',
       type: 'text',
       label: '各熊个人伤害',
-      section: '进度',
+      status: true,
+      multiline: true,
       get: function () {
         var keys = Object.keys(infoByIndex);
         if (!keys.length) return '—（攻打后刷新）';
         keys.sort(function (a, b) {
           return Number(a) - Number(b);
         });
-        // 逐只列出（wastelandIndex : 个人累计伤害），大数走与游戏一字不差的 fmtLargeNum
+        // 逐只独立一行（wastelandIndex : 个人累计伤害），大数走与游戏一字不差的 fmtLargeNum
         return keys
           .map(function (k) {
             return k + ':' + fmtLargeNum(infoByIndex[k].selfFightValue);
           })
-          .join(' ｜ ');
+          .join('\n');
       },
     },
     {
       key: 'preset',
       type: 'select',
-      label: '攻打预设队伍',
+      label: '攻打战斗预设',
       section: '攻打（占行军队列·用空闲部队·一只打完再下一只）',
       options: presetOptions,
-      hint: '出征前按可派容量实时校准，且排除已外派的兵（普通派兵口径）；队列满或该预设兵力都在途则等待',
+      hint: '出征前按可派容量实时校准，且排除已外派的兵（普通派兵口径）；队列满或该战斗预设兵力都在途则等待',
     },
   ];
 }

@@ -99,6 +99,8 @@ lo = R(61) ≤ r = R(50) ≤ hi = R(38)
 21380 push ───────────────────────┤   recordShipEntry()   // ev.ts = 接收时刻
    (sid)                          │        ↓
                                   │   shipEntryLedger: Map<sid, ts[]>  (TTL 10min)
+                                  │        ↓ 去抖落盘 / pause 立即 flush
+                                  │   storage.slot('map.world.shipLedger')  ← activate 首次回灌
                                   ↓
                           applyShipEntry(row)             // 每次列表发布前重绑
                                   ↓
@@ -114,7 +116,8 @@ lo = R(61) ≤ r = R(50) ≤ hi = R(38)
 - `ingestMarchList` 挂在 `ctx.on.resp(901)` **`isScanResponse` 早退之前**——扫描块应答也要收 139，否则扫描期间断供。扫描小块 marchList 可能为空，故账本只增不清、按 `seenMs` 老化 15 分钟。
 - `applyShipEntry` 在 `shipRow` 建行时与 `publishList` 每行都调用：推送可能晚于建行，绑定必须可重算。
 - 21380 订阅收到新 sid 时：入账 → 重绑已存在的行 → `refreshListThrottled()` 刷新面板。
-- `pause()` 时清空两个账本（活动结束/关闭功能即失效数据）。
+- **`pause()` 不清空两个账本**：切区/回城会重建 `NWorldMap` 触发 `pause→activate`，清掉会让切回后的船失去 arrive/entry 锚点、轮次退化为 `≈` 雪花粗估。过期只由 TTL 老化负责；暂停时把未落盘变更立即 `flushShipLedger()`，`run()` 首次 activate 经 `loadShipLedger()` 从 `storage.slot('map.world.shipLedger')` 回灌 TTL 内条目（页面刷新/扩展重载同样恢复）。账本纯逻辑（TTL 裁剪、快照、回灌合并）在 `ship-ledger.js`。
+- 落盘去抖 1s（扫描期间 901 marchList 高频入账合并写）；139 条目 `seenMs` 续写至少间隔 30s 才记脏，避免同一批行军反复刷写同一份快照。
 
 ## 5. 显示口径（map-overlay）
 
@@ -135,7 +138,8 @@ lo = R(61) ≤ r = R(50) ≤ hi = R(38)
 
 | 场景                                | 后果                                    | 处理                                                                         |
 | ----------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
-| 扩展重载 / 功能 pause 后重启        | 两个账本清空，已进区船失去 arrive/entry | 自动降级为 `≈` 雪花估；下次停靠后再进区可重新捕获 21380                      |
+| 切区 / 回城（NWorldMap 场景重建）   | 触发 `pause→activate`，账本不清空       | 内存账本保留 + 暂停时 flush 落盘；仅 `intel.reset()`；切回后锚点/轮次不丢     |
+| 页面刷新 / 扩展重载                 | 内存账本随页面清空                      | 首次 activate 从 `storage.slot` 回灌 TTL 内条目；超出 TTL 的才降级为 `≈` 雪花估 |
 | 外来船 139 条目字段裁剪（8/12）     | `marchArrive=0`                         | 零值不入账，回退 21380                                                       |
 | 同 sid 15 分钟内出现第二艘（可能）  | 该船候选 ≥2 条，进入时刻不唯一          | 并列展示多个预估轮次，hover 逐条列出各候选推送时刻；不取最近去掩盖歧义       |
 | 本机时钟与服务器偏差                | R1/R(t) 整体平移                        | 21380 用接收时刻、139 用服务器下发秒值，两者互相校验；偏差大时以 arrive 为准 |
@@ -156,3 +160,4 @@ lo = R(61) ≤ r = R(50) ≤ hi = R(38)
 - 2026-11-30：初版。实现三级锚点（139 arrive / 21380 entry / 雪花 t0）、区间显示与每秒重算；修正 139 覆盖率口径（外来船有效 arrive 4/35，非 54/78）。
 - 2026-11-30（2）：21380 绑定从「取最近一条」改为「全部候选并列展示」——同 sid 多船歧义必须入界面（`pickShipEntry` → `pickShipEntries`、`estimateShipRound` → `estimateShipRounds` 返回数组）。
 - 2026-11-30（3）：删除飞船列表「出发时长」列——轮次已覆盖出发进度的语义，两者信息重叠；默认排序随列改为按轮次降序。数据层 `departAt`（雪花 t0）保留，仍用于候选过滤与轮次推算。
+- 2026-12-19：两个账本跨场景 `pause` 保留（切区重建 NWorldMap 不再丢轮次锚点）并去抖落盘 `storage.slot('map.world.shipLedger')`、首次 activate 按 TTL 回灌；纯逻辑下沉 `ship-ledger.js`。面板「清空全部区数据」按钮加二次确认（`confirmLabel`/`confirmMs`，见 `core/ui/field-types/button.js`）。

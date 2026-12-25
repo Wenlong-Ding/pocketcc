@@ -4,7 +4,7 @@
 
 ## 1. 职责与边界
 
-**管什么**：只造数据——从游戏运行时（PresetMarchController / UserData / HeroController / MechaController / FightFormationAdvController）读取预设部队、英雄、军阵信息，构造出发起行军（`MARCH_WORLD_POINT` 902 等）所需的请求字段。
+**管什么**：只造数据——从游戏运行时（PresetMarchController / UserData / HeroController / MechaController / FightFormationAdvController）读取战斗预设、英雄、军阵信息，构造出发起行军（`MARCH_WORLD_POINT` 902 等）所需的请求字段。
 
 **不管什么**：不发起行军、不发送请求、不关心目标点/坐标/行军指令——那些是 feat 层与 `net.js` 的事。
 
@@ -89,7 +89,7 @@
 
 ```js
 class MarchPlan {
-  preset(index = 1, type?)   // 选预设队伍。index 外部 1 起（内部减 1）；
+  preset(index = 1, type?)   // 选战斗预设。index 外部 1 起（内部减 1）；
                              // type: 0 战斗（默认）/ 1 采集 / true 等价 1
   minimal()                  // 选最低级可派遣部队为源（0 英雄/0 军阵/0 陷阱，1 支放 pos1）
   adjust(opts?)              // 显式开启校准。opts = { ignoreMarched?: boolean }

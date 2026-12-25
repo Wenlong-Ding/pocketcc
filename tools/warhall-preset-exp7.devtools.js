@@ -178,7 +178,9 @@
         return c.BgOpen ? !!c.BgOpen.active : null;
       }),
       tips: safe('LabTips', function () {
-        return c.LabTips && c.LabTips.node && c.LabTips.node.active ? String(c.LabTips.string || '') : '';
+        return c.LabTips && c.LabTips.node && c.LabTips.node.active
+          ? String(c.LabTips.string || '')
+          : '';
       }),
     });
   });

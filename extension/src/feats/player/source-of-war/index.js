@@ -21,6 +21,7 @@
 import { createLog } from '../../../core/log.js';
 import { game } from '../../../core/game.js';
 import { reactor } from '../../../core/reactor.js';
+import { battlePresetOptions } from '../../../core/preset-label.js';
 import { AttackFlow } from './attack.js';
 import { RewardFlow } from './reward.js';
 import { sowReward } from './api.js';
@@ -32,7 +33,7 @@ const log = createLog('SOURCE-OF-WAR');
 const FORM_COUNT = 3;
 
 /**
- * 三形态各选的预设部队号：index = BOSS.type（0陆/1海/2空），value = 预设队号 1-8，0=不攻打该形态
+ * 三形态各选的战斗预设号：index = BOSS.type（0陆/1海/2空），value = 战斗预设号 1-8，0=不攻打该形态
  * @type {number[]}
  */
 var presets = [0, 0, 0];
@@ -113,7 +114,7 @@ function install(ctx) {
 }
 
 /**
- * 注入模块配置：三形态预设队号（面板选择器产出的 0-8）。非法值忽略，运行中改选下一轮扫描即生效。
+ * 注入模块配置：三形态战斗预设号（面板选择器产出的 0-8）。非法值忽略，运行中改选下一轮扫描即生效。
  * @param {object} partial { presets: number[] }（toModuleCfg 产出）
  * @returns {number[]} 当前 presets
  */
@@ -143,7 +144,7 @@ async function run(ctx) {
 /**
  * 向 reactor 注册本功能说明书：地图限定 base/world（Home/NWorldMap）；不设 offInCombat（那会连领奖一起暂停），
  * 攻打改由 attackOnce 内部判战斗态、领奖链全天独立。
- * 面板带三形态预设选择器（各 0-8，0=不攻打该形态）+ 今日已攻打计数（攻打链）+ 次数奖励（领奖链）；
+ * 面板带三形态预设选择器（各 0-8，0=不攻打该形态）+ 今日只读行（攻打链已打 + 领奖链奖励）；
  * 窗口/定额/间隔为各引擎内置常量（attack.js DAILY_LIMIT/WARMUP_DELAY/TICK_INTERVAL、reward.js CLAIM_POLL_INTERVAL）。
  */
 reactor.register({
@@ -155,14 +156,13 @@ reactor.register({
   kinds: ['homeland'],
   defaults: {
     enabled: false,
-    armyPreset: 0, // 陆军形态（BOSS.type=0）预设队号 0-8
-    oceanPreset: 0, // 海军形态（BOSS.type=1）预设队号 0-8
-    airPreset: 0, // 空军形态（BOSS.type=2）预设队号 0-8
+    armyPreset: 0, // 陆军形态（BOSS.type=0）战斗预设号 0-8
+    oceanPreset: 0, // 海军形态（BOSS.type=1）战斗预设号 0-8
+    airPreset: 0, // 空军形态（BOSS.type=2）战斗预设号 0-8
   },
   fields: (function () {
-    // 0-8 下拉选项：0=不攻打该形态，1-8=预设部队 N。形态名直接做行标签、不分组（pc-row 就是标签靠左+控件靠右的一行）。
-    var options = [{ value: 0, label: '不攻打' }];
-    for (var i = 1; i <= 8; i++) options.push({ value: i, label: '预设部队 ' + i });
+    // 0-8 下拉选项：0=不攻打该形态，1-8=战斗预设 N。形态名直接做行标签、不分组（pc-row 就是标签靠左+控件靠右的一行）。
+    var options = battlePresetOptions('不攻打');
     var mk = function (key, label) {
       return { key: key, label: label, type: 'select', options: options };
     };
@@ -171,17 +171,19 @@ reactor.register({
       mk('oceanPreset', '海军形态'),
       mk('airPreset', '空军形态'),
       {
-        key: 'todayCount',
-        label: '今日已打',
+        key: '_todayAttack',
+        label: '今日攻打',
         type: 'text',
+        status: true,
         get: function () {
           return attack.formatToday();
         },
       },
       {
-        key: 'todayReward',
-        label: '次数奖励',
+        key: '_todayReward',
+        label: '今日奖励',
         type: 'text',
+        status: true,
         get: function () {
           return reward.formatRewardToday();
         },

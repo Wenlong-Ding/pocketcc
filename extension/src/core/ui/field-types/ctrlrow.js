@@ -1,5 +1,5 @@
 /**
- * 一行多控件字段类型 module（type:'ctrlrow'，如惧星集结「等级▾ | 方式▾ | 预设队伍▾ | 今日已打」）。
+ * 一行多控件字段类型 module（type:'ctrlrow'，如惧星集结「等级▾ | 方式▾ | 战斗预设▾ | 今日」）。
  *
  * T5（架构审查候选 1 · Option A 全量收编）：render 迁自 fields.js renderCtrlRow，
  * 子下拉 change 迁自 wire.js wireControls 的 select.pc-fsel 委托（该通用 handler T5 整段退役）。
@@ -24,6 +24,7 @@ import { escAttr, findFieldDescriptor } from '../dom.js';
  * cell.type 只区分 'text'（只读值 .pc-fval，随 refreshTexts 重算）与否（下拉 .pc-fsel）；
  *   下拉选项支持数组与函数（同 select 口径），只读值取 cell.get(cfg)。
  * 表格变体控件类改用 .pc-hlmode/.pc-hlstat 与怪物清单对齐，但 data-key/data-fkey 不变 → wire/refreshTexts 同一条 cells 通路。
+ * 表格变体列轨道按 cell 类型生成：只读状态列（type:'text'）用 minmax(64px,1.2fr) 留足宽度，其余等分。
  * 签名照 module render (val, fd, c, fid)，本类型直接读 c[p.key]（val 仅占位对齐）。
  * @param {*} val 配置里的字段值（占位，不读）
  * @param {object} fd 字段描述符（label / table / head?:string[] / cells:[{key,type?,options,get?,title?,label?}]）
@@ -57,13 +58,12 @@ function renderCtrlRow(val, fd, c, fid) {
     })
     .join('');
   if (table) {
-    const n = (fd.cells || []).length;
-    const cols = `style="grid-template-columns:repeat(${n},minmax(0,1fr))"`;
+    const list = fd.cells || [];
+    const tracks = list.map((p) => (p.type === 'text' ? 'minmax(64px,1.2fr)' : 'minmax(0,1fr)'));
+    const cols = `style="grid-template-columns:${tracks.join(' ')}"`;
     const head =
       `<div class="pc-hlrow pc-hlhead" ${cols}>` +
-      (fd.cells || [])
-        .map((p) => `<span class="pc-cthd">${escAttr(String(p.label || ''))}</span>`)
-        .join('') +
+      list.map((p) => `<span class="pc-cthd">${escAttr(String(p.label || ''))}</span>`).join('') +
       `</div>`;
     return (
       `<div class="pc-hl pc-ct" data-id="${fid}" data-fkey="${escAttr(fd.key)}">` +

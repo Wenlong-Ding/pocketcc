@@ -133,7 +133,7 @@ function toExtraArmy(extra) {
   return { armyId: list[0].ArmyId, armyNum: armyNum };
 }
 
-// ── 预设部队读取 ────────────────────────────────────────────────────────
+// ── 战斗预设读取 ────────────────────────────────────────────────────────
 /**
  * PresetMarchController 单例（缺失时记日志并返回 null）
  * @returns {object|null}
@@ -700,7 +700,7 @@ function readPreset(index, type) {
 
 // ── 装载：来源 → raw 完备集（存 grid pos，不编码、不重算、不过滤）───────
 /**
- * 装载某个预设队伍为 raw 完备集（覆盖式来源选择）。
+ * 装载某个战斗预设为 raw 完备集（覆盖式来源选择）。
  * @param {number} index 预设索引（0 起）
  * @param {number} type  预设类型：0 战斗 / 1 采集
  * @returns {object|null} {source,armyInfo,heroIds,formationV2,extraRaw}；读取失败返回 null
@@ -858,8 +858,8 @@ class MarchPlan {
   #many = null;
 
   /**
-   * 覆盖式装载预设队伍为完备集（来源选择，与 minimal 互斥）。
-   * @param {number} [index=1] 预设队伍号（1 起，内部减 1）
+   * 覆盖式装载战斗预设为完备集（来源选择，与 minimal 互斥）。
+   * @param {number} [index=1] 战斗预设号（1 起，内部减 1）
    * @param {number|boolean} [type] 预设类型：0 战斗（默认）/ 1 采集；传 true 等价采集
    * @returns {MarchPlan} this
    */
@@ -873,7 +873,7 @@ class MarchPlan {
 
   /**
    * 批量装载多个预设槽（秘境三槽）。保留顺序与重复项，不与 presetpool 一样跨行去重。
-   * @param {number[]} indexes 预设队伍号数组（1 起；0/非法项由调用方先剔除）
+   * @param {number[]} indexes 战斗预设号数组（1 起；0/非法项由调用方先剔除）
    * @returns {MarchPlan} this
    */
   presets(indexes) {

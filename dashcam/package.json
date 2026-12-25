@@ -1,12 +1,14 @@
 {
   "name": "dashcam",
   "version": "0.1.0",
-  "description": "pocketcc 行车记录仪：接收扩展 background 代发的 NDJSON，报文按会话定稿落盘、日志按天直写滚段，供离线分析",
+  "description": "pocketcc 行车记录仪：Rust/Tauri 绿色托盘应用 + 无界面 CLI，接收扩展 background 代发的 NDJSON，报文按会话定稿落盘、日志按天直写滚段，供离线分析",
   "type": "module",
   "private": true,
   "license": "GPL-3.0-only",
   "scripts": {
-    "start": "node server.js",
+    "start": "cargo run -p dashcam-cli -- serve",
+    "start:gui": "cargo run -p dashcam",
+    "build": "cargo build --release -p dashcam -p dashcam-cli",
     "rec": "node cli.js",
     "scrub": "node scrub-secrets.mjs"
   },

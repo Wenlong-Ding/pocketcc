@@ -40,7 +40,7 @@
  * 合规：全程只读游戏数据（经 game-api ACL）+ 直发 102，不调用任何游戏 Update/Delete 改写本地态、不 OpenUI、
  *   不花钻石。日常任务形态：面板出启用开关 + 一行只读当日进度（inlineStatus）。
  *   当日次数口径（定稿）：动作类计脚本——102 受理成功逐次 +1（core/daily-stats 日账跨页持久），
- *   无分母文案「今日 N 次」；手动收取不计（无权威当日次数字段可读）。
+ *   无分母文案「N 次」；手动收取不计（无权威当日次数字段可读）。
  *   不行军不参战，offInCombat:false。生命周期由 reactor 托管，pause 后 alive()=false 自然停。
  */
 import { CODE_NOT_SENT } from '../../../core/util.js';

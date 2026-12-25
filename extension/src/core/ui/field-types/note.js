@@ -16,7 +16,8 @@ import { escAttr } from '../dom.js';
  */
 function renderNote(val, fd) {
   void val;
-  return `<div class="pc-fnote">${fd.text ? escAttr(fd.text) : ''}</div>`;
+  const cls = fd.cls ? `pc-fnote ${fd.cls}` : 'pc-fnote';
+  return `<div class="${cls}">${fd.text ? escAttr(fd.text) : ''}</div>`;
 }
 
 /** 纯说明横幅类型（inline，纯静态无 events；interface 形状见 index.js 头注释） */

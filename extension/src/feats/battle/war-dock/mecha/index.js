@@ -103,7 +103,7 @@ export function createMecha(host) {
   var grailBase = -1;
   var marchFull = Object.create(null);
   var marchHp = Object.create(null);
-  /** 全量行军账本（含无机甲队列），供预设队列匹配/定位：id → 标量记录 */
+  /** 全量行军账本（含无机甲队列），供战斗预设匹配/定位：id → 标量记录 */
   var marchLedger = Object.create(null);
   var autoOrder = AUTO_KIND_DEFAULT_ORDER.slice();
   var autoOff = Object.create(null);

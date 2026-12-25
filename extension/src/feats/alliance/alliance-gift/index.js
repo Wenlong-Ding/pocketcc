@@ -430,7 +430,7 @@ reactor.register({
       get: function () {
         if (!dailyLedger.loaded()) return '—';
         var n = dailyLedger.get('normal') + dailyLedger.get('rare') + dailyLedger.get(GIFT_KEY_BIG);
-        return '今日 ' + n + ' 个';
+        return n + ' 个';
       },
     },
   ],

@@ -147,6 +147,20 @@ export function listAccounts(doc) {
 }
 
 /**
+ * 展示排序：当前登录账号置顶，其余按上次登录时间倒序（最新登录在前）。
+ * 返回新数组，不改动入参与库文档。
+ * @param {object[]} accounts 账号列表（listAccounts 的结果）
+ * @param {string} currentUid 当前登录账号 uid（空串表示未识别当前账号）
+ * @returns {object[]}
+ */
+export function sortAccountsForDisplay(accounts, currentUid) {
+  return accounts.slice().sort((a, b) => {
+    const cur = Number(a.uid !== currentUid) - Number(b.uid !== currentUid);
+    return cur || Number(b.lastLoginTime || 0) - Number(a.lastLoginTime || 0);
+  });
+}
+
+/**
  * 从一组原始记录构造导入结果；uid 与 token 不一致时以 token 为准并记入 corrected。
  * @param {object[]} rows 原始记录（可带 __key 表示 v2 的 entries 键）
  * @param {'v2'|'records'} kind 来源类型
@@ -260,8 +274,8 @@ export function mergeRecords(doc, records, now) {
 /**
  * 登录成功回写：把最新角色级 token 并入库文档。
  * 只更新库中已存在的记录（扫码新账号由 popup 捕获入库，这里不自动新增）；
- * 备注名与 lastLoginTime 保持原值（后者是列表排序口径，不因每次登录抖动），
- * 仅刷新 token / platform / serverId / savedAt，记录上的未知字段原样保留。
+ * 备注名保持原值；lastLoginTime 随新 token 的签发时刻前移（登录即刷新排序依据，只前进不回退），
+ * 刷新 token / platform / serverId / savedAt，记录上的未知字段原样保留。
  * @param {unknown} raw chrome.storage 里的库值（v2 文档或旧扁平映射）
  * @param {string} token 登录链路刚签发并镜像的 token
  * @param {number} [now] 覆盖 savedAt 的时刻
@@ -280,7 +294,13 @@ export function updateTokenInDoc(raw, token, now) {
   if (prev === token) {
     return { doc: null, changed: false, uid: p.uid, serverId: p.serverId || 0 };
   }
-  const next = { ...rec, serverInfoToken: token, savedAt: now || Date.now() };
+  const at = now || Date.now();
+  const next = {
+    ...rec,
+    serverInfoToken: token,
+    savedAt: at,
+    lastLoginTime: Math.max(Number(rec.lastLoginTime) || 0, p.issuedAt || at),
+  };
   if (p.platform) next.platform = p.platform;
   if (p.serverId != null) next.serverId = p.serverId;
   if (Object.prototype.hasOwnProperty.call(rec, 'token')) next.token = token;

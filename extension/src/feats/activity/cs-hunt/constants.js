@@ -314,6 +314,13 @@ export const SKILL_PROTECT_REWARD = 17;
  */
 export const SKILL_TYPE_LIMIT = { 1: 9, 2: 9, 5: 10, 6: 9, 7: 9, 10: 9, 15: 9, 16: 9 };
 /**
+ * @type {number[]} 允许同回合重复使用的科技白名单（其余科技同回合成功用过一次后由 FlowEngine #usable 拦截）：
+ *   毫发难伤(26·次数盾)「每道预警一张」——同回合可两次成功且 pending 计数 2 实证；
+ *   动态隐形(10) 连续威胁可连发——r10 status1/status2 两次成功、pending 不含 10 实证。
+ *   注意：10 仍需受 type6 族限窗 9 约束（r≤9 每回合一次，r10 放开），26 在掠袭路只看持有。
+ */
+export const SKILL_SAME_ROUND_REPEATABLE = [SKILL_STEALTH, SKILL_SHIELD_BATTLE];
+/**
  * @type {number} 火线急救（type=4=RISE_PLAYER，group 1 队伍技=队长专属；治成员伤兵）。
  *   **战损判定口径更新（借鉴竞对，实录报文实证）**：7578 type1（我方行军）的 `armyPower/maxArmyPower` 齐备，
  *   可择「armyPower<maxArmyPower 且缺口最大」者按 uid 定向施治（`#mostDamagedUid`）；旧结论「逐员战损不可得」只对 `team.member[].power`/fightInfo/敌方 type2 成立。

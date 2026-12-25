@@ -342,7 +342,7 @@
         <li><b>去空进度槽</b>：计划未执行时不再预留空进度条，仅执行中/报告显示。</li>
         <li><b>主视觉带（真实游戏素材）</b>：兵种/药剂/护盾卡片正文顶部约 92px 主视觉带；<b>城皮技能卡为 168px 加高窗</b>，皮肤整身完整显示（<code>object-fit:contain</code>、不裁切放大），底衬同图虚化填充；冷却/未拥有态压暗。预览图已套用游戏当前线上包 <code>resources</code> 真实素材（截图见 <code>docs/mockups/war-dock/assets/</code>）：兵种 <code>newArmy/air/feiji_home_lv23</code>、城皮 <code>castle_face_1809000 / 1778000</code>、药剂 <code>item_5101101</code>、护盾 <code>secret_skill_baohuzhao</code> / <code>protective_cover_icon</code>+<code>world_unit/protect</code>、机甲 <code>mecha_1002_icon_big</code>+机库 <code>mechaBg_1</code>、芯片 <code>mecha_chip_poshi/chuanjia/bishou/qiankun/shield/zhandao/modaoshi</code>、英雄 <code>hero_icon338/001/002</code>、单位 <code>KongJun_005</code> / <code>army_tanke_lv14</code>。生产按对应资源路径加载，缺图时回落占位/首字。</li>
         <li><b>机甲 TAB</b>：状态卡顶部 <code>[1] 机甲</code> / <code>[2] 芯片组</code> TAB，媒体区两个 TAB <b>严格同高 176px</b>（切页不跳高）；机甲大图走现有 <code>image/mecha/&lt;model&gt;_icon_big</code>。芯片组页改为干净的 <b>九宫格</b>（媒体区同为 176px）：左列 1/2/3、中央乾坤核心、右列 4/5/6，上下中格留空，7 枚真实芯片图标与 <code>Lv</code> 角标；片上不放属性文字，名称/属性 hover 或点击查看，不再保留下方属性表格。关闭按钮始终贴底。维修确认卡（4 种维修手段）保持紧凑，不放大图 TAB。</li>
-        <li><b>预设编队卡</b>：英雄头像行（缺失标感叹号）+ 军阵出征单位九宫格（格内只放单位图标与 <code>Lv.· ×数量</code>，不显示兵种名，空位虚线弱化）替换原文字构成列表；补员计划卡保留缺口/渠道焦点，英雄不齐横幅前加迷你头像示意。</li>
+        <li><b>战斗预设卡</b>：英雄头像行（缺失标感叹号）+ 军阵出征单位九宫格（格内只放单位图标与 <code>Lv.· ×数量</code>，不显示兵种名，空位虚线弱化）替换原文字构成列表；补员计划卡保留缺口/渠道焦点，英雄不齐横幅前加迷你头像示意。</li>
         <li><b>行军状态（统一行）</b>：所有预设卡在统计块下方统一带一行「行军状态」——空闲显示「基地」，行军中显示目的地坐标（前往/驻留/返回），保证行军中卡与空闲卡视觉高度不跳变；多队列选择气泡在当前匹配规则下不可达（同一编队英雄不可能同时在两支行军中，预设与行军一对一归属），已从预览移除。</li>
         <li><b>城皮技能统一</b>：效果优先 <code>city_skill_desc</code>；无该字段时按游戏 <code>SkinSkillDetailNode</code> 口径回落 <code>STATUS→EFFECTBUFF</code>「增益名 + 数值」（集结战吼显示「出征士兵上限增加 500」，数值为示例）；统一下方参数胶囊（持续时间/每日次数/冷却时间），卡片内不再放说明折叠。</li>
         <li><b>描述限高</b>：技能/道具/护盾效果正文默认最多 2 行，超出显示「…展开」；点击后卡片向上长高显示全文（「收起」回到固定 430），未超出不显示按钮。</li>
@@ -966,7 +966,7 @@
       tip: '预设·补员计划：缺口统计块 + 带小头像的英雄不齐横幅 + 缺口兵种 + 跨兵种去重渠道。',
       render: function () {
         return (
-          '<div class="hd"><span class="tt">补员计划 · 编队3</span></div>' +
+          '<div class="hd"><span class="tt">补员计划 · 战斗3</span></div>' +
           '<div class="sub">按渠道顺序逐个执行 · 执行时自动接力</div>' +
           stats(stat('可派', '150', 'warn') + stat('目标', '190') + stat('缺口', '40', 'bad')) +
           '<div class="rows">' + row('行军状态', '基地') + '</div>' +
@@ -996,7 +996,7 @@
       tip: '预设·兵员已齐（反馈问题 3）：点击弹编队信息卡——英雄头像行 + 军阵九宫格（仅图标与等级/数量）+ 统一「行军状态」行（空闲=基地）。',
       render: function () {
         return (
-          '<div class="hd"><span class="tt">预设队列 · 编队3</span><span class="pill ok">可派</span></div>' +
+          '<div class="hd"><span class="tt">战斗预设 · 战斗3</span><span class="pill ok">可派</span></div>' +
           '<div class="sub">兵员已齐 · 英雄齐全，可随时出征</div>' +
           stats(stat('可派', '100', 'ok') + stat('目标', '100') + stat('缺口', '0', 'ok')) +
           '<div class="rows">' + row('行军状态', '基地') + '</div>' +
@@ -1022,7 +1022,7 @@
       tip: '预设·行军中：统计块 + 行军状态（目的地坐标）+ 军阵九宫格（标题行带英雄小头像，格内为战损口径有效数）；主按钮「定位队列」。',
       render: function () {
         return (
-          '<div class="hd"><span class="tt">预设队列 · 编队3</span><span class="pill info">行军中</span></div>' +
+          '<div class="hd"><span class="tt">战斗预设 · 战斗3</span><span class="pill info">行军中</span></div>' +
           '<div class="sub">行军 92 / 出征 100 · 战损缺 8</div>' +
           stats(stat('行军', '92', 'info') + stat('出征', '100') + stat('缺口', '8', 'warn')) +
           '<div class="rows">' + row('行军状态', '前往 (512, 388)', 'info') + '</div>' +
@@ -1240,7 +1240,7 @@
     },
     {
       type: 'preset',
-      label: '预设队列',
+      label: '战斗预设',
       ch: '预',
       ring: { c: '#8fd14f', p: 100 },
       badge: { text: '3', cls: 'ok' },

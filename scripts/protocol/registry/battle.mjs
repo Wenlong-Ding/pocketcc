@@ -177,20 +177,6 @@ export default [
     ],
   },
   {
-    cmd: 916,
-    dir: null,
-    note: '',
-    src: '',
-    fields: '',
-    usages: [
-      {
-        name: 'CMD_GET_MYWORLDCITY_SHIELD',
-        feat: 'war-dock',
-        file: 'feats/battle/war-dock/constants.js',
-      },
-    ],
-  },
-  {
     cmd: 1156,
     dir: null,
     note: '',

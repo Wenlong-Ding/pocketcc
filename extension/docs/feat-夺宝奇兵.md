@@ -145,7 +145,7 @@ targetMemberNum : 5                 // 凑够此人数且全员派兵队长才�
 rolePool        : [ {uid, name, prefer:'leader'|'member'|'both'} ]   // 队员池
 needRewardAsMember : false          // 队员默认是否要奖励（false=陪跑，省次数；true 仅在 huntCount>0 生效）
 useBeaconWhenShort : false           // 勾选：次数不足(huntCount<=0)时自动消耗定位信标(itemId 47001001)补次数；适用两处：队长建队前、队员切「要奖励」前。未勾选则照旧跳过并 info 一次
-presetPool : [1]                     // 派兵来源：从游戏预设队伍选取（战斗预设段 1-8，7519 满编出征用）；按序遍历取第一个能出兵者（对齐 auto-hunt/惧星 buildPlanFromPool 语义），面板勾选取自当前预设列表
+presetPool : [1]                     // 派兵来源：从游戏战斗预设选取（战斗预设段 1-8，7519 满编出征用）；按序遍历取第一个能出兵者（对齐 auto-hunt/惧星 buildPlanFromPool 语义），面板勾选取自当前预设列表
 skillPriority   : [skillSpecId...]  // 技能获取/使用优先级（pickSkill 选位 + 主动使用顺序）
 scenePrefer : ['rollDice','pickSkill']  // 队长 DECIDE 策略（用户口述 2026-10-16）：先知探到 rollDice（这把我最大）首选，次选 pickSkill（科技）；都没出 → 选未探测到的候选赌一把
 luckyRewards        : {pickReward:[itemId…], rollDice:[…], codeBox:[…], defPVE:[…]}  // 按场景分组的幸运勾选：某场景可见奖励命中「该场景勾选项」时开「幸运降临」（下一次奖励翻倍，神器除外）；该场景一勾全无=不参与判定
@@ -231,6 +231,8 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 ### 4.1 密码大爆炸（code-box.js，频道 17 汇总 + 穷举兜底）
 
 本端直读 `eventCodeBoxInfo.codeNum[5]`，每位 `0..9` 明文或 `-1` 掩码。满编 5 人队时每位只见到 1 位（余 4 掩码），须频道 17 汇总；小队（2 人）时本端见 4 位、缺 1 位。
+
+**频道 17 队友输入兼容**（`parseCodeSegments`）：除 5 位完整视图（`?3???`）与局部数字串外，支持「位值对」简写——`1-3`、`1*3`、`1=3`、`1x3`（`位 + 任意非数字字符 + 值`，整段锚定）及紧凑 `13`，均表示「第 1 位是 3」；位号 1..5（1 起始），值 0..9，全角/中文数字同归一；多组用空格/逗号/顿号分隔。完整 5 位视图优先（`1-3-5` 仍按视图解析）；位号非法（`0-3`/`63`）回退旧局部数字串逻辑；**仅 5 人队（本端 1 位明文 + 4 掩码）在合并时生效**，小队（本端明文 >1 位）回落旧局部数字串逻辑（`[位号, 值]` 顺序对位）；合并仍遵循本端已知位恒优先、同位置后说覆盖先说。
 
 **流程**：
 
@@ -721,7 +723,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 ### 21.1 完美镜像(22)：探索回合先知溢出则转复制幸运降临(18)
 
-旧逻辑「严格只复制先知，先知溢出即 `target=0` 停手」——用户新口径：探索回合（WAIT）复制时，若**先知已溢出**（`backpackCount(先知) + round > ROUND_MAX`，剩余回合消化不完、再复制先知无用），则**改复制幸运降临**（背包持有 18 时，翻倍奖励更值），仍无幸运可复制才本轮不复制。实现于 `#explorationSkills`：`chooseCopyTarget` 仍先择先知，命中溢出分支后 `target = copyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0`，日志按目标区分「复制先知/复制幸运降临」。溢出阈值维持 `> ROUND_MAX`（比 pick-skill 的 `>=` 宽一格，因复制在 WAIT(R)、先知消费在 DECIDE(R) 属同一回合），未动。
+旧逻辑「严格只复制先知，先知溢出即 `target=0` 停手」——用户新口径：探索回合（WAIT）复制时，若**先知已溢出**（`backpackCount(先知) + round > ROUND_MAX`，剩余回合消化不完、再复制先知无用），则**改复制幸运降临**（背包持有 18 时，翻倍奖励更值），仍无幸运可复制才本轮不复制。实现于 `#explorationSkills`：`chooseCopyTarget` 仍先择先知，命中溢出分支后 `target = copyable.indexOf(SKILL_LUCKY) >= 0 ? SKILL_LUCKY : 0`，日志按目标区分「复制先知/复制幸运降临」。溢出阈值维持 `> ROUND_MAX`（`pick-skill` ③ 选技剪枝因候选本次入包另按 `held + 1 + round > ROUND_MAX` 计，见 §23），未动。
 
 ### 21.2 末回合清空：铜墙铁壁(2) 不再排除
 
@@ -784,7 +786,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **改法**：`DIGEST_OVERFLOW_SKILLS` 加入 `SKILL_LUCKY`（原闪现 11/百战 1、25/铁壁 2 本就以「族限窗 9 → 每回合至多消化 1 张」为判据，幸运同属该族语义，不必另开一条支路）。FIGHT 是每回合必经结算相位，故烧技与场景无关。判据与闸门全沿用既有那套，不新造：
 
-- `held + round > ROUND_MAX`（与 `#tryLuckyOverflow`、`pick-skill` ③剪枝、镜像复制四处统一的 `>` 口径，见 §21.1 与差一教训）；
+- `held + round > ROUND_MAX`（与 `#tryLuckyOverflow`、镜像复制同为持有态判据；`pick-skill` ③ 选技剪枝另计本次入包 +1：`held + 1 + round > ROUND_MAX`，见 §21.1 与差一教训）；
 - `#canSpend`（= `#usable` 持有且非生效中 + 同族本回合去重）——所以 r9 已在 rollDice 由白名单或 `#tryLuckyOverflow` 烧过一张，FIGHT 就不会再叠烧；
 - `${round}:digest:${specId}` 尝试键（每回合每 specId 至多一次，被拒不回退）；
 - 陪跑 `mode==='helper'` 跳过（翻倍的是「下一次奖励」，陪跑全程无奖励可翻，与 `#tryLuckyOverflow` 同闸）。
@@ -793,7 +795,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **效果语义**：翻倍挂在「下一次您所获得的奖励」上，r9 FIGHT 烧的这张顺延到 r10 的奖励。若 r10 是 rollDice 且命中已勾池，`#tryLucky` 会因 `#pending` 记 `inEffect=Y` 跳过——由 r9 那张生效中的效果完成翻倍，不亏。
 
-**已知无解边界**：中途入局直接落在第 10 回合且持 2 张（或第 9 回合持 3 张）——服务器每回合限一张，多出的那张本就无法消化；`pick-skill` ③剪枝已保证正常节奏不会攒到这个量。
+**已知无解边界**：中途入局直接落在第 10 回合且持 2 张（或第 9 回合持 3 张）——服务器每回合限一张，多出的那张本就无法消化；`pick-skill` ③剪枝现已计入本次入包 +1（`held + 1 + round > ROUND_MAX`），r9 已持 1 张时不再选第二张幸运（2026-12-20 实录 r9 持 1 再选 18，致终局滞留 1 张带出）。
 
 **日志**：`overflow-burn: burned 幸运降临(18). round=9 held 2 + 9 > 10 (family window cannot digest the rest in remaining rounds)`，sendPB 标签 `overflow-burn`；真机按 `overflow-burn` 关键字即可核对是否补烧成功。
 
@@ -941,7 +943,7 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 
 **实现**（`index.js` 装配 + `ship.js` 流程 + `ship-model.js` 纯函数）：
 
-- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。「玩法状态」区只读展示夺宝次数与飞船材料；飞船材料显示**今日已送材料个数**（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
+- 面板「活动设置」区一个总开关（默认关）：`shipAuto` 同时控制自动建造（运材料）与个人奖励自动领取；旧存档的 `shipBuild`/`shipReward` 经配置 v2 迁移合并（任一开即视为开）。顶部状态区只读两行：`夺宝次数` 与 `今日飞船材料`（值 `已送 N 个`）；飞船材料按**今日已送材料个数**记账（core/daily-stats 日账 `pocketcc.daily.csHuntShip`：902 受理成功按 `treasureShipNum` 累加，跨页持久化、按服务器日界清零；只计本模块发出的运输，游戏内手动运输不计）。
 - 调和拍（独立 createCycle）：每 5min 一拍；21454 红点推送、配置/页面恢复可提前唤醒。每拍 7989 拉态（支持吸收游戏 UI 自己的 7989 回包）→ 建造 → 领奖。
 - 建造闸（2026-12-15 用户口径：有材料就发，检测降到 5min）：`canMarch`（客户端仅周一至周四开放运输）&& 背包材料 > 0 && 本服图（`ServerId === OriginServerId`，任一侧未知降级放行）&& 在途船运（856 marchType=160 且 isOccupying）< `material_march_num`，然后 `march.pickUp` 发 902 全量运输。成功发车后 5min 内不再发（防红点/领奖唤醒时提前补发）；刷新页面会重置该内存冷却，但在途 856 闸仍防重复。
 - 领取闸：`myScore >= 档位分` 且 id 不在 `receiveList` ∪ 本地已发账 → 7991{specId:id}；`myScore > 最大档位分` 时按 `min(o, floor((myScore-maxScore)/t)) - overReceive` 领 7991{specId:-1}。单拍至多 6 条、逐条间隔 500ms。
@@ -950,3 +952,33 @@ net.send(RequestId.CROSS_TREASURE_TEAM_MARCH=7519, {
 **与现有功能边界**：活动 BP 的「积分奖励一键领取」（1777）与任务 842 已由「超值活动一键领取」全局处理（录制里可见其自动链路），本功能只负责飞船面板的「个人奖励」（7991 档位 + 无限宝箱）。
 
 **验证**：`tests/feats/cs-hunt-ship.test.js` 覆盖档位解析/宝箱配置/可领计划/畸形 fail-closed，`node --test` 全过；`eslint`/`prettier`/`arch`/`build` 通过。
+
+## 33. 终局竞态致陪跑找队卡死：7522 被拒后 `#appliedTeamId` 未回收 + `#waitHome` 置闸晚于 `#wake`（真机事故修复，2026-12-19 19 点场）
+
+**事故**（玩家 `14179309129759` 19 点场，录制 `store/rec/14179309129759/dashcam-rec-20261219T123459-…part.ndjson` + 当日日志对拍）：
+
+- 19:00:18 陪跑按 `rolePool` 游标搜中 Ricc 的队 → 7522 ok → 入队开跑，19:11:52 状态机 push `status=4(END)` 终局；
+- **END 同毫秒（19:11:52.129）引擎仍发出 7530 搜「書院✨如果✨」并 7522 申请**，19:11:52.193 被拒 `ava_team_tips_011`（旧队飞船返程未散队，服务器判已加入其他队伍）；
+- 19:12:58 飞船到家散队后，`#appliedTeamId` 仍留着被拒申请的 teamId `4980362561169024002`，之后 19:12:58–19:18:38 六次搜到「如果」的 4/5 未满队（`applied=false`）全部被 `#joinTeam` 的 `teamId === this.#appliedTeamId` 当「已申请」跳过（日志均 `no under-full team hit`），直到 19:18:55 手动 pause/activate 清态，19:19:11 才入队；
+- 19:22:46 该轮 END 再次出现「END 后同拍发出 7530」日志，验证竞态每轮必现（该次池成员无队，未触发 7522 拒因）。
+
+**根因（两处叠加）**：
+
+1. **置闸晚于唤醒**：`#finishHunt` 先 `#clearTeam()`（末尾 `#wake()` 在 `createCycle` 空闲时同步起一轮 tick），后置 `#waitHome`；该拍 tick 在 `#homeWait()` 读到 `null` 放行，穿过回城散队闸进入 `#joinTeam` 搜队并 7522。
+2. **记账不回收**：`#joinTeam` 在发出 7522 **前**就写 `#appliedTeamId`且丢弃 `#sendPB` 返回值；`#sendPB` 对 7522 的 `code≠0`（含 `ava_team_tips_011` / `CODE_NOT_SENT`）只打日志不清账，后续同队命中被永久跳过（清账点仅 `stop()` / 换入新队 / `#clearTeam()`，到家散队推 `homeUnsub` 不清）。
+
+**修法**（`engine-team.js`）：
+
+- `#finishHunt` 调整顺序：先置 `#waitHome` 并留痕，再 `#clearTeam()`（其 `#wake` 同步重入 tick 时闸门已落地，落回 `HOME_POLL_MS` 等待）；
+- `#joinTeam` 检查 7522 返回值：`code !== 0`（服务器拒因或 `CODE_NOT_SENT`）即回收 `#appliedTeamId` 并 info 留痕，等游标轮转到该队再申请（`ACTIVE_TICK_MS=15s` 拍间隔，非紧循环）；成功受理才保锁防快照滞后重复申请；
+- 新增 `#joinGateClosed(stage)`：`#joinTeam` 入口、630 取名后、7530 应答后各复验 `#team || #waitHome`，等待期间入队/终局置闸即放弃本拍后续写包（debug 留痕）。
+
+**验证**：`tests/feats/cs-hunt-join-race.test.js` 两例（7522 被拒→回收重发→受理后保锁；END 同步 tick 落 `HOME_POLL_MS` 零请求、10019 到家解锁后 7522 成功）；`node --test` / `eslint` / `prettier` / `arch` / `build` 全过。
+
+## 34. 主跑技能审计修复：缓存失效、选技溢出剪枝、清空归因与写额门控（2026-12-20 晚场后，玩家 14179309129759）
+
+- **背包缓存失效（Q1）**：新增 `FlowEngine.onSkillTakeEffect`（`TeamEngine` 订阅 21378 转发）收到科技生效/解除推送即作废缓存；`onHuntInfo` 检测到 `round` 变化或 `status` 相位切换（如 EVENT↔FIGHT）时作废一次（同 round/status 重复推送不重复失效）。统一走 `#invalidateBackpack()` 同时清 `#backpackLoaded` / `#bpFreshFromUse` / `#bpEmptyStreak`，`ctx.invalidateBackpack` 与 `#resetFor` 复用，防陈旧 pending 拦掉溢出提前烧；21378 旧跑/别的跑 `treasureId` 不污染本跑。
+- **pick-skill ③ 剪枝（Q2）**：先知(9)/幸运(18) 溢出剪枝改为计本次入包 `held + 1 + round > ROUND_MAX`（r9 已持 1 张幸运不再选第二张，r8 边界 `=10` 不剪）；剪枝留痕只对阈值剪枝者输出（区分陪跑 exclude）。
+- **末回合清空归因（Q4）**：完美镜像无复制目标记 `no-copy-target`，不再误标 `same-round-once`。
+- **战中策略写额（Q5）**：`#fightStrategies` 返回本拍是否发起 7551 写（急救/增益/垫盾成功或被拒均占写额），`tick` 传给 `#autoStrategies`；非末回合 FIGHT 的族级溢出提前烧在本拍已有战时策略写时略过、下一拍补烧，保命与末回合串行清空不受此闸。
+- **验证**：`tests/feats/cs-hunt-flow-strategies.test.js` 新增 21378 失效、相位/回合失效一次、战中急救让位溢出三例；全量 `node --test` 2208 通过，`eslint` / `prettier` / `arch` / `build` 通过；Replay-Kit `--manifest cs-hunt` 对最近两场主跑录制（`dashcam-rec-20261220T011507-…`、`dashcam-rec-20261220T175047-…`）全部关键不变量 PASS。

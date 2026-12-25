@@ -58,6 +58,7 @@ import { chatApi } from '../../../core/chat.js';
 import { storage } from '../../../core/storage.js';
 import { activityHub } from '../../../core/activity-hub.js';
 import { createCycle } from '../../../core/cycle.js';
+import { createDailyLedger } from '../../../core/daily-stats.js';
 
 import { bargain } from './api.js';
 import {
@@ -129,8 +130,8 @@ var queue = [];
 /** @type {Map<string,number>} 已见分享卡去重表（key=uid|aid|itemId；跨 pause 保留） */
 var seen = new Map();
 
-/** @type {number} 本次运行成功砍价次数（面板只读展示） */
-var cutCount = 0;
+/** @type {import('../../../core/daily-stats.js').DailyLedger} 今日砍价日账（跨页持久化、服务器日界清零） */
+const cutLedger = createDailyLedger('pocketcc.daily.bargainShop');
 
 /** @type {boolean} 券读数是否可信（页面加载初期游戏背包模型可能未就绪，读 0 不可当真 0） */
 var couponKnown = false;
@@ -181,6 +182,27 @@ function couponsLeft() {
 function couponText() {
   var left = couponsLeft(); // 读数本身置 couponKnown（正数才可信）
   return couponKnown ? String(Math.max(0, left)) : '—';
+}
+
+/**
+ * 状态区「今日砍价」：活动未开或日账未读回显 '—'（不谎报 0）。
+ * @returns {string}
+ */
+function todayCutText() {
+  if (gameData.activityIsOpen('showUiType', SHOW_UI_TYPE_DISCOUNT_SHOP) === false) return '—';
+  cutLedger.ensureLoaded();
+  if (!cutLedger.loaded()) return '—';
+  return '已砍 ' + cutLedger.get('cut') + ' 次';
+}
+
+/**
+ * 状态区「打折券剩余」：读数不可信时不谎报 0；不可得显 '—'。
+ * @returns {string}
+ */
+function couponStatusText() {
+  if (gameData.activityIsOpen('showUiType', SHOW_UI_TYPE_DISCOUNT_SHOP) === false) return '—';
+  var t = couponText();
+  return t === '—' ? '—' : t + ' 张';
 }
 
 // ── 自动分享（砍价分享：按所选频道逐个发商品卡） ──────────────────────
@@ -903,7 +925,7 @@ async function processItem(item, seq) {
     return;
   }
 
-  cutCount++;
+  var cutToday = cutLedger.bump('cut');
   var d = payloadOf(r) || {};
   var reward = d && typeof d === 'object' ? d.reward : null;
   var items = reward && Array.isArray(reward.items) ? reward.items : [];
@@ -919,7 +941,7 @@ async function processItem(item, seq) {
     d && typeof d === 'object' ? Number(d.reducePrice) || 0 : 0,
     d && typeof d === 'object' ? Number(d.isCritical) || 0 : 0,
     itemText || '-',
-    cutCount,
+    cutToday,
   );
 }
 
@@ -989,6 +1011,7 @@ function run(ctx) {
   ctxRef = ctx;
   runSeq++;
   busy = false;
+  cutLedger.ensureLoaded();
   ctx.on.push(CMD_PUSH_TOOL, function (ev) {
     var d = ev && ev.data;
     if (!d || Number(d.itemId) !== COUPON_ITEM_ID) return;
@@ -1064,7 +1087,7 @@ function shareChannelOptions() {
 }
 
 /**
- * 向 reactor 注册本功能说明书：面板出启用开关 + 一行本次已砍次数。
+ * 向 reactor 注册本功能说明书：面板出启用开关 + 状态区（今日砍价 / 打折券剩余）。
  * 限定本服（kinds:['homeland']）+ base/world：砍价/分享/兑换都依赖本服活动快照与联盟聊天，
  *   跳到盟决/跨服/无双等敌对地图时由 reactor 门控自动 pause（秘境原本就由 pab 隔离拦住）。
  * 战斗门控不适用（不行军不参战），offInCombat:false。
@@ -1106,15 +1129,18 @@ reactor.register({
       hint: '仅惊喜折扣商城开启时生效；每日到「常规活动 → 限时兑换」把打折券兑满上限，兑满后次日 0 点 30 秒自动再来，货币不足每 15 分钟重查',
     },
     {
-      key: '_bargainInfo',
+      key: '_todayCut',
       type: 'text',
-      label: '惊喜折扣砍价',
-      hint: '活动期内自动砍聊天里（全频道）的惊喜折扣分享卡，只砍别人的；背包无打折券时不砍（先到限时兑换获取）',
-      get: function () {
-        // 活动未开：与置灰同口径显示「—」，不展示误导性的本次运行计数
-        if (gameData.activityIsOpen('showUiType', SHOW_UI_TYPE_DISCOUNT_SHOP) === false) return '—';
-        return '已砍' + cutCount + '次·打折券剩' + couponText();
-      },
+      label: '今日砍价',
+      status: true,
+      get: todayCutText,
+    },
+    {
+      key: '_couponLeft',
+      type: 'text',
+      label: '打折券剩余',
+      status: true,
+      get: couponStatusText,
     },
   ],
   toModuleCfg: function (c) {

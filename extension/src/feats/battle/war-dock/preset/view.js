@@ -1,5 +1,5 @@
 /**
- * 预设队列槽的环/行军队列角标/队列选择/补员计划/编队信息卡渲染（dock/view 只做 DOM 与事件装配）。
+ * 战斗预设槽的环/行军队列角标/队列选择/补员计划/战斗预设信息卡渲染（dock/view 只做 DOM 与事件装配）。
  */
 import { esc } from '../dock/format.js';
 import { fmtLargeNum } from '../../../../core/map.js';
@@ -129,7 +129,7 @@ function fgridHtml(cells) {
 }
 
 /**
- * 单预设队列槽的环与缺口角标：环 = 可派/目标，缺口用文本胶囊角标。
+ * 单战斗预设槽的环与缺口角标：环 = 可派/目标，缺口用文本胶囊角标。
  * 英雄不齐（heroMissing>0 且未行军）不占角标位：头像置灰、环改中性灰（与「可派」绿环区分禁用态），
  * 原因只并入标题/aria，点击时弹补员计划。
  * @param {object} m 投影
@@ -144,7 +144,7 @@ export function ringView(m) {
       badgeClass: 'badge',
       badgeHtml: '',
       badgeText: '',
-      title: '预设编队数据同步中',
+      title: '战斗预设数据同步中',
     };
   }
   var heroN = Math.max(0, Number(m.heroMissing) || 0);
@@ -161,7 +161,7 @@ export function ringView(m) {
       badgeHtml: '',
       badgeText: '',
       title:
-        (m.meta || '空编队' + (marchN > 0 ? ' · 行军中 ' + marchN + ' 支' : '')) +
+        (m.meta || '空预设' + (marchN > 0 ? ' · 行军中 ' + marchN + ' 支' : '')) +
         (heroNote ? ' · ' + heroNote : ''),
     };
   }
@@ -191,12 +191,12 @@ export function ringView(m) {
 }
 
 export function itemAria(m) {
-  if (!m.ready) return m.name + '（预设编队数据同步中）';
+  if (!m.ready) return m.name + '（战斗预设数据同步中）';
   var heroSuffix =
     Math.max(0, Number(m.heroMissing) || 0) > 0
       ? '，英雄不齐 ' + Math.max(0, Number(m.heroMissing) || 0) + ' 名'
       : '';
-  if (!(m.target > 0)) return m.name + '（空编队' + heroSuffix + '）';
+  if (!(m.target > 0)) return m.name + '（空预设' + heroSuffix + '）';
   return (
     m.name +
     '（' +
@@ -329,7 +329,7 @@ function unitHtml(it) {
 }
 
 /**
- * 预设队列补员计划气泡 HTML（事件绑定留在 dock/view）。
+ * 战斗预设补员计划气泡 HTML（事件绑定留在 dock/view）。
  * 头部统计块 + 统一「行军状态」行 + 英雄不齐横幅（迷你头像）+ 缺口兵种与跨兵种去重渠道；
  * 执行中正文换成进度与逐渠道状态；不预留空进度槽。
  * @param {object} planPop {plan, exec}
@@ -350,7 +350,7 @@ export function renderPlanHtml(planPop) {
   else if (exec.canExec && gap > 0) subText = '按渠道顺序逐个执行 · 执行时自动接力';
   else if (gap > 0) subText = '当前无可启用补员渠道';
   else if (heroN > 0) subText = '兵员已齐 · 待英雄归队';
-  else subText = '已满足编队需求';
+  else subText = '已满足战斗预设需求';
   var execBtn = exec.pending
     ? '<button type="button" class="stop" data-stop="1">中断</button>'
     : exec.canExec && gap > 0
@@ -404,7 +404,7 @@ export function renderPlanHtml(planPop) {
   } else if (heroN > 0) {
     body = stateBox('warn', '!', '兵员已齐，等待英雄归队', '英雄全部归队后才能出征；无需补兵。');
   } else {
-    body = stateBox('ok', '✓', '已满足编队需求', '兵员与英雄均齐全，可随时出征。');
+    body = stateBox('ok', '✓', '已满足战斗预设需求', '兵员与英雄均齐全，可随时出征。');
   }
   return (
     '<div class="hd"><span class="tt">补员计划 · ' +
@@ -429,7 +429,7 @@ export function renderPlanHtml(planPop) {
 }
 
 /**
- * 预设队列信息卡（兵员已齐 / 行军中）：统计块 + 统一「行军状态」行 +
+ * 战斗预设信息卡（兵员已齐 / 行军中）：统计块 + 统一「行军状态」行 +
  * 编队英雄头像 + 军阵出征单位九宫格；行军中主按钮「定位队列」。
  * @param {object} m 槽投影
  * @returns {string}
@@ -492,7 +492,7 @@ export function renderInfoHtml(m) {
     ? '<button type="button" class="ok" data-preset-locate="1">定位队列</button>'
     : '';
   return (
-    '<div class="hd"><span class="tt">预设队列 · ' +
+    '<div class="hd"><span class="tt">战斗预设 · ' +
     esc(p.name || '') +
     '</span>' +
     pill +

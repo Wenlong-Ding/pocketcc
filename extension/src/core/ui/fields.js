@@ -11,15 +11,16 @@ import { getTypeModule } from './field-types/index.js';
  * @param {string} chkHTML checkbox 片段
  * @param {boolean} expandable 是否可展开（否则箭头隐藏）
  * @param {string} [extraHTML] 标题与 checkbox 之间的行内按钮片段（如「唤出」，事件由 wire.js 委托绑定）
+ * @param {boolean} [open] 卡片是否默认展开（右栏功能设置区默认展开，不再需要二次点开）
  * @returns {string}
  */
-export function cardHead(label, chkHTML, expandable, extraHTML) {
+export function cardHead(label, chkHTML, expandable, extraHTML, open) {
   const title =
     `<span class="pc-chev${expandable ? '' : ' invisible'}">▶</span>` +
     `<span class="pc-sec-title">${label}</span>`;
   // 可展开卡片的标题做成真实 button（键盘 Enter/Space 可折叠）；checkbox 作为兄弟节点不被包进按钮（交互元素不得嵌套）
   const toggle = expandable
-    ? `<button type="button" class="pc-sec-toggle" aria-expanded="false">${title}</button>`
+    ? `<button type="button" class="pc-sec-toggle" aria-expanded="${open ? 'true' : 'false'}">${title}</button>`
     : title;
   return `<div class="pc-sec-head">${toggle}${extraHTML || ''}${chkHTML}</div>`;
 }
@@ -57,9 +58,9 @@ export function refreshFieldBox(box) {
 }
 
 /**
- * descriptor fields -> 行 HTML（checkbox / text 只读惰性求值 / 数字输入 / 下拉 / 一行多控件 / 区间规则）。
- * fd.section 变化时插入分组小标题（如联盟集结按战锤/惧星/难民营分段），容器带 data-id=功能 id。
- * fd.showIf(cfg) 为假时该行不占位（只在行根打 data-dep，真实显隐由 refreshFieldVisibility 切 hidden）。
+ * 展开设置面板的字段分区：fd.status 为 true 的只读状态字段集中输出到顶部 .pc-statuszone（逐项独立成行，
+ * 不输出任何「状态/设置」标题，也不受 section 分组影响）；其余字段按原 section/collapsible 规则输出设置区。
+ * 条件字段（fd.showIf(cfg)）状态区与设置区共用同一 data-dep 就地显隐机制。
  * @param {string} fid 功能 id
  * @param {object} f descriptor
  * @returns {string}
@@ -76,10 +77,23 @@ export function buildFieldsHTML(fid, f) {
     }
     return getTypeModule('number').render(c[fd.key], fd, c, fid); // 无 type 顶层字段兜底（number module，T4）
   };
+  // 条件字段（fd.showIf(cfg)）：不改 fieldHTML 各分支，只在行根补一个 data-dep 标记（值=字段 key，
+  //   data-depfid=功能 id），显隐交 refreshFieldVisibility 就地切 hidden —— 不重建 DOM，已绑好的控件事件全部存活
+  const withDep = (html, fd) =>
+    fd.showIf
+      ? html.replace(/<([a-zA-Z][\w-]*)/, `<$1 data-dep="${escAttr(fd.key)}" data-depfid="${fid}"`)
+      : html;
+  const out = [];
+  const statusFields = (f.fields || []).filter((fd) => fd.status);
+  const settingFields = (f.fields || []).filter((fd) => !fd.status);
+  if (statusFields.length) {
+    out.push('<div class="pc-statuszone">');
+    for (const fd of statusFields) out.push(withDep(fieldHTML(fd), fd));
+    out.push('</div>');
+  }
   let lastSection;
   let bodyOpen = false; // 当前是否有一个可折叠子分组的 body 处于打开（待闭合）状态
-  const out = [];
-  for (const fd of f.fields) {
+  for (const fd of settingFields) {
     if (fd.section && fd.section !== lastSection) {
       if (bodyOpen) {
         out.push('</div>');
@@ -103,17 +117,7 @@ export function buildFieldsHTML(fid, f) {
       }
     }
     lastSection = fd.section || null;
-    const html = fieldHTML(fd);
-    // 条件字段（fd.showIf(cfg)）：不改 fieldHTML 各分支，只在行根补一个 data-dep 标记（值=字段 key，
-    //   data-depfid=功能 id），显隐交 refreshFieldVisibility 就地切 hidden —— 不重建 DOM，已绑好的控件事件全部存活
-    out.push(
-      fd.showIf
-        ? html.replace(
-            /<([a-zA-Z][\w-]*)/,
-            `<$1 data-dep="${escAttr(fd.key)}" data-depfid="${fid}"`,
-          )
-        : html,
-    );
+    out.push(withDep(fieldHTML(fd), fd));
   }
   if (bodyOpen) out.push('</div>');
   return out.join('');

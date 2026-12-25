@@ -1,5 +1,4 @@
-// 分发打包一条龙（仅构建期，零第三方依赖）：
-//   npm run pack:release ／ npm run pack:snapshot
+// 扩展出壳打包（仅构建期，零第三方依赖；统一入口：npm run pack:extension:shell -- --channel=<snapshot|release>）：
 // 职责：跑 release 构建 → 组装 extension/out/<通道>/pocketcc-extension/ 分发目录（正式即 extension/out/release/pocketcc-extension/）
 // （目录名固定、不带版本：朋友按同一路径加载，发版时原地覆盖；版本仍写进包内 manifest.version）。
 // --channel=<release|snapshot> 决目录与扩展 ID（缺省 release），--out-dir=<目录> 只覆写目录；
